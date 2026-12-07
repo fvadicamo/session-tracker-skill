@@ -5,8 +5,8 @@ A navigable map of all your Claude Code sessions, across every machine you work 
 its intent, open and closed tasks, status and relations (fork, pilot/piloted), queryable from a
 dashboard, and a closure procedure that gives each session a canonical name.
 
-It ships as a Claude Code plugin: a skill (`SKILL.md`), a `SessionStart` hook, and the `stk`
-dispatcher that does the deterministic part (scan, notes, sync, index, close). The semantic part
+It ships as a Claude Code plugin: a skill (`SKILL.md`, invoked as `/stk`), a `SessionStart` hook,
+and the `stk` dispatcher that does the deterministic part (scan, notes, sync, index, close). The semantic part
 (extracting what a session was about, judging its status) is done by Claude during a *pass*.
 
 This README explains **how it works** (architecture, data flow, configuration). The operating
@@ -36,11 +36,18 @@ claude plugin marketplace add fvadicamo/session-tracker-skill   # or the path of
 claude plugin install session-tracker@session-tracker-skill
 ```
 
+A catalogue that lists the plugin works the same way, with its own name after the `@`. In Claude
+Code the skill is `/stk` (full name `/session-tracker:stk`, which always works, also when another
+command on the machine is called `stk`); Claude also loads it on its own when you ask about your
+sessions.
+
 The plugin's `bin/` is in the PATH of Claude's Bash shell only, so the shim is installed from a
-Claude Code session (`! stk shim install`), or from a terminal through the install record:
+Claude Code session (`! stk shim install`), or from a terminal through the install record, from
+whatever marketplace the plugin came:
 
 ```
-"$(jq -r '.plugins["session-tracker@session-tracker-skill"][0].installPath' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json")"/bin/stk shim install
+p=$(jq -r '.plugins | to_entries[] | select(.key | startswith("session-tracker@")) | .value[0].installPath' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" | head -n1)
+"${p:?session-tracker is not installed}"/bin/stk shim install
 ```
 
 It writes `~/.local/bin/stk`, for ssh (`-u`, `primary-check`) and for your terminal: put
