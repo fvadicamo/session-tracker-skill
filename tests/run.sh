@@ -547,7 +547,7 @@ if has "$OUTW" 'starts with `foo-`'; then ok "hook W1: subject foo from the cont
 if has "$OUTW" 'a story session -> foo-<slug>-<action>'; then ok "hook W1: entry comment injected"; else ko "hook W1: entry comment missing"; fi
 if has "$OUTW" 'test subject'; then ok "hook W1: also the comment on the key's line"; else ko "hook W1: comment on the key's line lost"; fi
 if has "$OUTW" 'setup | fix | update | migration'; then ok "hook W1: set of actions read from naming.md"; else ko "hook W1: set of actions missing"; fi
-if has "$OUTW" 'read references/naming.md of the stk skill and'; then ok "hook W1: asks to read naming.md and the map"; else ko "hook W1: read command missing"; fi
+if has "$OUTW" 'read references/naming.md of the session-tracker:stk skill and'; then ok "hook W1: asks to read naming.md and the map"; else ko "hook W1: read command missing"; fi
 if has "$OUTW" 'After the subject comes the issue number without #'; then ok "hook W1: the issue number after the subject"; else ko "hook W1: issue number not named"; fi
 # W2: real-target -> the subject is NOT the repo
 OUTW=$(hookctx 99999999-0000-0000-0000-000000000012 /x/infra)
@@ -1453,6 +1453,10 @@ if jq -e '.name=="session-tracker-skill" and (.plugins|length)==1 and .plugins[0
 HCMD=$(jq -r '.hooks.SessionStart[0].hooks[0].command // empty' "$ADROOT/hooks/hooks.json" 2>/dev/null)
 if has "$HCMD" '"${CLAUDE_PLUGIN_ROOT}"/bin/stk hook' && [ "$(jq '.hooks.SessionStart|length' "$ADROOT/hooks/hooks.json")" = "1" ] && [ -z "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$ADROOT/hooks/hooks.json")" ]; then ok "plugin AD1: hooks.json: a single SessionStart without matcher that calls \"\${CLAUDE_PLUGIN_ROOT}\"/bin/stk hook (stk decides by source)"; else ko "plugin AD1: hooks.json: [$HCMD]"; fi
 eq "plugin AD1: the SKILL.md at the root names the skill stk (without a name the install would name it like the cache folder)" "$(fmget "$ADROOT/SKILL.md" name)" "stk"
+# AD1: every place the SessionStart text names the skill uses the qualified name (a personal skill called stk wins the bare one)
+ADOLD=$(cat "$ADROOT/bin/stk" "$ADROOT/helpers/naming.py" | grep -c -e 'the session-tracker skill' -e 'of the stk skill' -e 'md of the stk' || true)
+ADNEW=$(cat "$ADROOT/bin/stk" "$ADROOT/helpers/naming.py" | grep -c 'the session-tracker:stk skill' || true)
+eq "plugin AD1: the hook text names the skill session-tracker:stk in all 8 places, no old or bare form" "$ADOLD/$ADNEW" "0/8"
 if [ ! -e "$ADROOT/skills" ]; then ok "plugin AD1: no skills/ folder at the root (with one, the SKILL.md at the root would not load)"; else ko "plugin AD1: skills/ exists"; fi
 if [ -x "$ADROOT/bin/stk" ] && [ -x "$ADROOT/shim/stk" ] && [ "$(sed -n 2p "$ADROOT/shim/stk")" = "# session-tracker shim v1" ]; then ok "plugin AD1: bin/stk and shim/stk executable, shim marker on line 2"; else ko "plugin AD1: executables or marker"; fi
 if command -v claude >/dev/null 2>&1; then

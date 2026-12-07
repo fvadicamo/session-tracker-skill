@@ -406,21 +406,21 @@ def context_text(ctx, actions, map_path, errors=(), policy="warn", map_present=T
     # with no map (default path missing, not declared) there is nothing to read but the
     # generic rules: the clause must not send the model to a file that does not exist
     if map_present:
-        check = (f"Before proposing a name read references/naming.md of the stk skill and {map_path}, "
+        check = (f"Before proposing a name read references/naming.md of the session-tracker:stk skill and {map_path}, "
                  "and cite in the proposal the map row applied: "
                  "a name already in the title or in the record does not count as conforming until it is compared with that row.")
     else:
-        check = ("Before proposing a name read references/naming.md of the stk skill: "
+        check = ("Before proposing a name read references/naming.md of the session-tracker:stk skill: "
                  "a name already in the title or in the record does not count as conforming until it is compared with its rules.")
     tail = (f" The name ends with an action of the closed set of references/naming.md ({acts}). "
             "After the subject comes the issue number without #, if the session works on an issue, then the theme. "
             f"stk close --name takes the same value without wip-, {guard}. " + check)
     if k == "none":
         return (f"Naming context: no cwd or naming-map.yaml missing in {map_path}; apply ONLY the generic rules "
-                f"of references/naming.md of the stk skill and derive the subject from the content (actions: {acts}).")
+                f"of references/naming.md of the session-tracker:stk skill and derive the subject from the content (actions: {acts}).")
     if not map_present:
         return (f"Naming context for the cwd {cwd}: no naming map ({map_path} missing). Apply ONLY the generic rules "
-                "of references/naming.md of the stk skill and derive the subject from the content of the work "
+                "of references/naming.md of the session-tracker:stk skill and derive the subject from the content of the work "
                 f"(by default the basename `{ctx['basename']}`, otherwise the real target). Every proposed name "
                 "(/rename wip-<name> and stk close --name) starts with the subject." + tail)
     if k in ("map", "prefix"):
