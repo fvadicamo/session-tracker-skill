@@ -1,5 +1,5 @@
 ---
-name: session-tracker
+name: stk
 description: |-
   Map, classify and navigate the user's Claude Code SESSIONS across nodes:
   open, dormant or closed, parent/child and pilot/piloted trees, an archive

@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [2.0.0] - 2026-12-07
+
+### Changed
+
+- **Breaking**: the skill is now called `stk`, the name of the dispatcher, so in Claude Code it is
+  `/stk` (full name `/session-tracker:stk`); it was `session-tracker`
+  (`/session-tracker:session-tracker`), which no longer resolves. Commands, config, data and hook
+  are unchanged. The `SessionStart` context names it `session-tracker:stk`, which stays
+  unambiguous when another skill on the machine is called `stk`.
+- Upgrading from 1.0.0: `claude plugin marketplace update session-tracker-skill`, then
+  `claude plugin update session-tracker@session-tracker-skill` (a marketplace pinned to a tag
+  moves to the new tag first, from the source its settings entry lists). Anything of yours that
+  names `session-tracker:session-tracker` (a skill, a `CLAUDE.md`, the file set in
+  `hook_extra_context_file`, a permission rule) needs `session-tracker:stk` instead.
+
+### Fixed
+
+- README: the terminal command that installs the shim read the install record under this repo's
+  marketplace only, and printed `null/bin/stk` for an install from another catalogue; it now
+  selects the record by plugin name and stops with a message when the plugin is not installed
+  (#37).
+
 ## [1.0.0] - 2026-11-21
 
 First public release of session-tracker as a Claude Code plugin.
