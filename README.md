@@ -43,7 +43,7 @@ sessions.
 
 The plugin's `bin/` is in the PATH of Claude's Bash shell only, so the shim is installed from a
 Claude Code session (`! stk shim install`), or from a terminal through the install record, from
-whatever marketplace the plugin came:
+whatever marketplace the plugin came from:
 
 ```
 p=$(jq -r '.plugins | to_entries[] | select(.key | startswith("session-tracker@")) | .value[0].installPath' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" | head -n1)

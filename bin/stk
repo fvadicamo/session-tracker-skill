@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # stk — session-tracker: map, tree and state of the Claude Code sessions
 # across nodes. Deterministic dispatcher (no LLM): the semantic extraction and
-# the orchestration of the pass live in the `session-tracker` skill (SKILL.md).
+# the orchestration of the pass live in the `stk` skill (SKILL.md).
 #
 # Usage:
 #   stk [flags] <subcommand> [args]
