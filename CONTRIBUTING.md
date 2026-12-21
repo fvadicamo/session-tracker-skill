@@ -93,11 +93,22 @@ hostname, user name or home path in a committed file.
 - Open an issue with the template that fits (bug or feature). A good bug report has the
   command, the config in use (or "no config"), and the output; the temporary-environment
   recipe above makes a reproduction safe to share.
+- A security problem does not go in a public issue: see [SECURITY.md](SECURITY.md).
 - Open a pull request from a branch. CI runs the test suite, `claude plugin validate` and
   gitleaks; all three must be green.
 - The version lives in `.claude-plugin/plugin.json`; a release bumps it and tags the commit
   `vX.Y.Z`. Users who install from GitHub stay on the version they installed until they
   update explicitly.
+
+## Backlog and triage
+
+- **The backlog is the open issues.**
+- Every issue carries at least one of `bug`, `enhancement` or `documentation`: the templates set
+  the first two, the maintainer sets the label of a blank issue at triage.
+- A new issue's title starts with the command or area it concerns (`close:`, `index:`, `hook:`),
+  so the list reads by area without area labels.
+- What a release will contain is a **milestone** named after the version (`v2.1.0`).
+- A pull request that fixes an issue says so (`Fixes #N`), so the issue closes with the merge.
 
 ## License
 
