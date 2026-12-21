@@ -102,12 +102,12 @@ hostname, user name or home path in a committed file.
 
 ## Backlog and triage
 
-- **The backlog is the open issues**: there is no other list of work to do in this repo.
-- Every issue is labelled `bug`, `enhancement` or `documentation`.
-- The title starts with the command or area it concerns (`close:`, `index:`, `hook:`), so the
-  list reads by area without area labels.
-- What a release will contain is a **milestone** named after the version (`v2.1.0`); an issue
-  without a milestone is accepted but not scheduled.
+- **The backlog is the open issues.**
+- Every issue carries at least one of `bug`, `enhancement` or `documentation`: the templates set
+  the first two, the maintainer sets the label of a blank issue at triage.
+- A new issue's title starts with the command or area it concerns (`close:`, `index:`, `hook:`),
+  so the list reads by area without area labels.
+- What a release will contain is a **milestone** named after the version (`v2.1.0`).
 - A pull request that fixes an issue says so (`Fixes #N`), so the issue closes with the merge.
 
 ## License

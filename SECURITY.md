@@ -8,11 +8,9 @@ reporting): only the maintainer sees the report, and the fix can be prepared bef
 is public.
 
 A useful report says what an attacker can do, and how: the command or input, the config in use,
-and the version (the `plugin` line of `stk doctor`). The temporary-environment recipe in
-[CONTRIBUTING.md](CONTRIBUTING.md) keeps a reproduction free of your own data.
+and the version (`claude plugin list`). The reproduction recipe of the bug report template, which
+runs `stk` in temporary folders, keeps it free of your own data.
 
 ## Supported versions
 
-Only the latest release gets fixes. The tracker runs with your own permissions: it reads your
-Claude Code transcripts, writes to your data folder and to the canon, and reaches other hosts only
-over your own ssh, when the config names a canon or nodes elsewhere.
+Only the latest release gets fixes.
