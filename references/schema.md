@@ -72,7 +72,7 @@ Every event carries `node` (= owner of the shard).
 
 ### `<node>/events/<xx>/<session-id>.jsonl`
 
-Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -s 'sort_by(.ts)'`.
+Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. To remove a line on purpose (a redaction), edit both the shard and the log in the canon, and the log in the staging of the node: a line left in one of them comes back. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -s 'sort_by(.ts)'`.
 
 ## `index.jsonl` (derived)
 

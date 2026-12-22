@@ -2028,6 +2028,12 @@ printf '{"ts":"2026-01-01T00:00:00Z","event":"note","session_id":"../../../evil"
 eq "events AG4: publish exits 0" "$rc" "0"
 if [ -f "$AGN/events/__/_________evil.jsonl" ] && [ -z "$(find "$T/ag-new" -name 'evil*')" ]; then ok "events AG4: an id with a path stays inside the folder"; else ko "events AG4: $(find "$T/ag-new" -name '*evil*' | tr '\n' ' ')"; fi
 eq "events AG4: lines without a session are kept" "$(paste -sd, - < "$AGN/events/_n/_no_session.jsonl")" "not json,[1]"
+# the markers of a git conflict in a shard do not reach the log; a line without a date keeps its place
+cp "$AGN/events/ab/$AG1.jsonl" "$T/ag-shard.jsonl"; { echo '<<<<<<< HEAD'; cat "$T/ag-shard.jsonl"; printf '=======\n{"ts":"2026-01-03T00:00:00Z","event":"note","session_id":"%s","text":"theirs"}\n>>>>>>> side\n' "$AG1"; } > "$AGN/events/ab/$AG1.jsonl"
+ag new publish --no-push >/dev/null 2>&1
+if grep -q theirs "$AGN/events.jsonl" && ! grep -qE '^(<<<<<<<|=======|>>>>>>>)' "$AGN/events.jsonl"; then ok "events AG4: events of a conflicted shard reach the log, the markers do not"; else ko "events AG4: $(grep -nE '^(<<<|===|>>>)|theirs' "$AGN/events.jsonl" | cut -c1-60 | tr '\n' ' ')"; fi
+if head -1 "$AGN/events.jsonl" | jq -e .event >/dev/null 2>&1; then ok "events AG4: a line that is not an event does not move to the top of the log"; else ko "events AG4: first line: $(head -1 "$AGN/events.jsonl" | cut -c1-60)"; fi
+cp "$T/ag-shard.jsonl" "$AGN/events/ab/$AG1.jsonl"; ag new publish --no-push >/dev/null 2>&1
 # AG5: pull and publish do not carry the shards through the staging
 ag new sync pull >/dev/null 2>&1
 if [ ! -e "$T/ag-new/local/shard/events" ]; then ok "events AG5: pull does not bring the shards into the staging"; else ko "events AG5: shards in the staging"; fi
@@ -2058,14 +2064,20 @@ if [ "$rc" = 0 ] && aghead merge | grep -qx side.txt && ! aghead merge | grep -q
 agold hand; git -C "$T/ag-hand/repo" rm -q --cached store/index.jsonl store/testnode/events.jsonl store/alpha/events.jsonl; ag hand publish --no-push >/dev/null 2>&1
 if aghead hand | grep -qE '(index|events)\.jsonl$'; then ko "migration AG6: files untracked by hand are committed again"; else ok "migration AG6: files untracked by hand stay out"; fi
 # a .gitignore without a final newline; a leftover temporary file
-agrepo nl; printf 'mine' > "$T/ag-nl/repo/store/.gitignore"; mkdir -p "$T/ag-nl/repo/store/testnode"; : > "$T/ag-nl/repo/store/testnode/events.jsonl.1.tmp"; ag nl note --session "$AG1" --kind intent x >/dev/null; ag nl publish --no-push >/dev/null 2>&1
+agrepo nl; printf 'mine' > "$T/ag-nl/repo/store/.gitignore"; mkdir -p "$T/ag-nl/repo/store/testnode"; : > "$T/ag-nl/repo/store/testnode/events.jsonl.1.tmp"; : > "$T/ag-nl/repo/store/testnode/.events.jsonl.Ab12Cd"; ag nl note --session "$AG1" --kind intent x >/dev/null; ag nl publish --no-push >/dev/null 2>&1
 eq "events AG6: a .gitignore without final newline keeps its last pattern" "$(head -2 "$T/ag-nl/repo/store/.gitignore" | paste -sd, -)" "mine,.stk.lock"
-if aghead nl | grep -qE 'stk.lock|tmp$|index.jsonl'; then ko "events AG6: lock, index or temporary file committed"; else ok "events AG6: lock, index and temporary files are not committed"; fi
+if aghead nl | grep -qE 'stk.lock|tmp$|Ab12Cd$|index.jsonl'; then ko "events AG6: lock, index or temporary file committed"; else ok "events AG6: lock, index and temporary files are not committed"; fi
 # an encryption rule on the name of the log does not cover the shards: refuse
 agrepo enc; git -C "$T/ag-enc/repo" config filter.enc.clean cat; printf 'store/*/events.jsonl filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc note --session "$AG1" --kind intent x >/dev/null
 AGO=$(ag enc publish --no-push 2>&1); rc=$?
 if [ "$rc" != 0 ] && has "$AGO" "extend the rule" && [ ! -e "$T/ag-enc/repo/store/testnode/events" ]; then ok "events AG6: shards outside the log's encryption rule are refused"; else ko "events AG6: rc=$rc $AGO"; fi
 printf 'store/** filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc publish --no-push >/dev/null 2>&1; eq "events AG6: a rule on the folder is accepted" "$?" "0"
+printf 'store/** filter=enc\nstore/*/events.jsonl -filter\n' > "$T/ag-enc/repo/.gitattributes"; ag enc publish --no-push >/dev/null 2>&1; eq "events AG6: a log without filter and encrypted shards are accepted" "$?" "0"
+# the untrack commit is signed when the repo signs its commits
+if command -v ssh-keygen >/dev/null 2>&1; then
+    agold sign; ssh-keygen -q -t ed25519 -N '' -f "$T/ag-key" </dev/null; for kv in gpg.format=ssh "user.signingkey=$T/ag-key.pub" commit.gpgsign=true; do git -C "$T/ag-sign/repo" config "${kv%%=*}" "${kv#*=}"; done; ag sign publish --no-push >/dev/null 2>&1
+    eq "migration AG6: with commit.gpgsign both commits are signed" "$(git -C "$T/ag-sign/repo" log -2 --format=%H | while read -r h; do git -C "$T/ag-sign/repo" cat-file commit "$h" | grep -c '^gpgsig'; done | paste -sd, -)" "1,1"
+else skip "migration AG6: ssh-keygen not available"; fi
 # AG7: canon_git=off leaves the store without shards (they exist for git only)
 agrepo off; ag off note --session "$AG1" --kind intent "one" >/dev/null; AGENV STK_CANON_GIT=off STK_LOCAL="$T/ag-off/local" STK_CANON_PATH="$T/ag-off/repo/store" bash "$STK" publish >/dev/null 2>&1
 if [ -f "$T/ag-off/repo/store/testnode/events.jsonl" ] && [ ! -e "$T/ag-off/repo/store/testnode/events" ]; then ok "events AG7: canon_git=off, no shards"; else ko "events AG7: canon_git=off wrote shards"; fi
