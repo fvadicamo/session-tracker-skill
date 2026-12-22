@@ -74,7 +74,7 @@ Driving a remote tmux or Claude session (this skill only calls `stk` on a remote
   digest).
 - **The canon** (the central store): `index.jsonl` (global index) + `<node>/events.jsonl`
   (append-only shard of the node) + `<node>/<encoded-project>/<sid>.md` (one record per
-  session). With `canon_mode=local` (the default) it is `<data_dir>/store` on this node; with
+  session); what of it git versions is in `references/schema.md`. With `canon_mode=local` (the default) it is `<data_dir>/store` on this node; with
   `canon_mode=ssh` it lives on `canon_host`.
 
 Session identity = `{node, session_id}`. `node` is the node's slug, which is also the ssh

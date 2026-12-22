@@ -105,8 +105,10 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
 [3] THE CANON           <data_dir>/store (canon_mode=local, default)
     (central store)        or <canon_host>:<canon_path> (canon_mode=ssh)
                            <node>/<encoded>/<sid>.md   one record per session
-                           <node>/events.jsonl         append-only shard of the node
-                           index.jsonl                 derived global index
+                           <node>/events.jsonl         append-only shard of the node (gitignored)
+                           <node>/events/<xx>/<sid>.jsonl   the same events, one file per
+                                                       session, written for git (canon_git=auto)
+                           index.jsonl                 derived global index (gitignored)
                            naming-map.yaml             global naming data
         |  (canon_git=auto)  git commit  ->  git push
 ```
@@ -258,7 +260,18 @@ Details of the commit:
 - **serialized with flock** (`STK_CANON_LOCK`, default `$STK_CANON_PATH/.stk.lock`): several
   sessions running `publish` or `index` in parallel neither corrupt `index.jsonl` nor collide on
   the repo's `.git/index.lock`;
-- the lockfile is gitignored in the sessions folder, it never lands in a commit.
+- the lockfile, `index.jsonl` and `<node>/events.jsonl` are gitignored in the sessions folder and
+  never land in a commit. The last two are rewritten whole at every publish: in a repo that
+  encrypts them (git-crypt) git cannot delta the versions, and each publish would add a full copy
+  to the history (measured: 2300 commits, 5.8 GB, against about 25 MB for everything else). The
+  commit carries the events as `<node>/events/<xx>/<session-id>.jsonl`, `<xx>` being the first two
+  characters of the id: a publish rewrites only the files of the sessions it touches. The first
+  publish of a store that tracked the two files untracks them in a commit of its own and leaves
+  them on disk; what is already in the history stays there until you rewrite it.
+- on a fresh clone of the store the first `publish` regenerates the index from the records and
+  completes each `<node>/events.jsonl` from its shards.
+- `publish` stops, and commits nothing, if `.gitattributes` gives `<node>/events.jsonl` a filter
+  that `<node>/events/` does not get: the shards would be committed in clear.
 
 ## Are a secondary node's records aligned?
 

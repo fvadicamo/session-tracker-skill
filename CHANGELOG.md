@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [2.1.0] - 2026-12-22
+
+### Changed
+
+- `publish` with `canon_git=auto` no longer commits `index.jsonl` and `<node>/events.jsonl`: they
+  stay on disk, where every reader finds them as before, and are gitignored. The commit carries
+  the events split per session, `<node>/events/<xx>/<session-id>.jsonl`. Both files were
+  rewritten at every publish, and in a repo that encrypts them (git-crypt) each publish added a
+  full copy to the history.
+- Upgrading: the first publish untracks the two files, in a commit of its own; with a merge or a
+  rebase in progress it stops. If `.gitattributes` encrypts `<node>/events.jsonl` by name, extend
+  the rule to `<node>/events/**` first: publish refuses until you do. Other clones of that repo
+  lose their copy of the two files at the next `git pull`; the history keeps the old versions
+  until you rewrite it. Upgrade every node: one still on 2.0.0 can publish to the same canon, but
+  it may put back an older copy of its shards, which the next publish from 2.1.0 completes.
+
 ## [2.0.0] - 2026-12-07
 
 ### Changed
