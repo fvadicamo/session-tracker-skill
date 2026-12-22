@@ -30,7 +30,10 @@
 #                 end-of-block batch: sync publish + index and, only with
 #                 canon_git=auto, git commit of the sessions subtree in the repo that
 #                 contains the canon + PUSH (default: on). With canon_git=off
-#                 (the default) it stops after the index. --no-push for the local
+#                 (the default) it stops after the index. The commit carries the
+#                 records and the events split per session (<node>/events/<xx>/<id>.jsonl);
+#                 index.jsonl and <node>/events.jsonl stay on disk, gitignored.
+#                 --no-push for the local
 #                 commit only (deliberate staging). index and commit are serialized
 #                 via flock (see STK_CANON_LOCK). --push is accepted as a synonym
 #                 of the default.
@@ -595,6 +598,8 @@ cmd_link() {
 # not yet published (close/note/branch) from the clobber of the older canon.
 # (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
 # nobody edits it locally.)
+# <node>/events/ (the event log split per session, see publish) belongs to the canon: neither
+# direction carries it, or a stale copy in the staging would overwrite the canon's shards.
 # _rq <value>: quotes a value for the shell on the canon host (every piece of canon_path, the
 # lock and the commit message that goes into an ssh command string): a path with a space or
 # a `;` must reach the host as one word and never as a second command. A leading `~/` stays
@@ -619,13 +624,13 @@ cmd_sync() {
         local canon="$STK_CANON_PATH/$node/"
         mkdir -p "$canon"
         case "$mode" in
-            pull)    _rsync_or_die "pull: the node's slice" rsync -au "$canon" "$SHARD/"
+            pull)    _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$canon" "$SHARD/"
                      mkdir -p "$STK_LOCAL/canon"
                      _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
                      if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
                          mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
                      fi;;
-            publish) rsync -a "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
+            publish) rsync -a --exclude=/events/ "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
             both)    cmd_sync pull; cmd_sync publish;;
             *) die "sync: invalid mode '$mode' (pull|publish|both)";;
         esac
@@ -646,7 +651,7 @@ cmd_sync() {
                  esac
                  probe=0; _canon_probe "$STK_CANON_PATH/$node" || probe=$?
                  case "$probe" in
-                     0) _rsync_or_die "pull: the node's slice" rsync -au "$remote" "$SHARD/";;
+                     0) _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$remote" "$SHARD/";;
                      1) echo "[stk] pull: no slice for $node on the canon yet (first round for this node)";;
                      3) die "pull: $STK_CANON_PATH/$node on $STK_CANON_HOST sits under a folder this account cannot traverse";;
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
@@ -662,7 +667,7 @@ cmd_sync() {
                      3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
                  esac;;
-        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; rsync -a "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
+        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; rsync -a --exclude=/events/ "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
         both)    cmd_sync pull; cmd_sync publish;;
         *) die "sync: invalid mode '$mode' (pull|publish|both)";;
     esac
@@ -753,9 +758,83 @@ cmd_publish() {
 canon="$1"; msg="$2"; do_push="$3"
 root=$(git -C "$canon" rev-parse --show-toplevel 2>/dev/null) || {
     echo "[stk] publish: $canon is not in a git repo, commit skipped"; exit 0; }
-# the lockfile lives in the canon: keep it out of the commits
-if [ ! -f "$canon/.gitignore" ] || ! grep -qxF '.stk.lock' "$canon/.gitignore" 2>/dev/null; then
-    echo '.stk.lock' >> "$canon/.gitignore"
+# Files that stay on disk and out of the commits: the lockfile, the index (derived, `stk index`
+# regenerates it) and the single event log of each node. The last two are rewritten at every
+# publish and grow forever: where git cannot delta them (git-crypt, any encrypting filter) each
+# publish would add a full copy to the history. Git gets the events as one small file per session.
+for p in '.stk.lock' '/index.jsonl' '/*/events.jsonl'; do
+    grep -qxF -- "$p" "$canon/.gitignore" 2>/dev/null || printf '%s\n' "$p" >> "$canon/.gitignore"
+done
+uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[stk] publish: event shards FAILED, nothing committed" >&2; exit 1; }
+# <node>/events.jsonl -> <node>/events/<xx>/<session_id>.jsonl, xx = first two characters of the id
+# (a flat folder would rewrite a tree object with thousands of entries at every commit). A shard
+# only gains lines: a log that went backwards does not remove what is already there. If the log is
+# missing (a fresh clone of the store) it is rebuilt from the shards.
+import glob, json, os, re, sys
+root = sys.argv[1]
+
+def complete_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as fh:
+        # a last line without newline is a write in progress: the next publish takes it
+        return [l + b"\n" for l in fh.read().split(b"\n")[:-1] if l.strip()]
+
+def write(path, lines):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "wb") as fh:
+        fh.writelines(lines)
+    os.replace(tmp, path)
+
+def event(line):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return {}
+    return ev if isinstance(ev, dict) else {}
+
+def key(line):
+    ev = event(line)
+    pilot = ev.get("pilot")
+    sid = ev.get("session_id") or (pilot.get("session_id") if isinstance(pilot, dict) else None)
+    # `note --session` takes any string: the name must stay inside the folder
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(sid or ""))[:100] or "_no_session"
+
+for node in sorted(d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d)):
+    log = os.path.join(node, "events.jsonl")
+    if not os.path.exists(log):
+        lines = [l for f in glob.glob(os.path.join(node, "events", "*", "*.jsonl")) for l in complete_lines(f)]
+        if lines:
+            write(log, sorted(lines, key=lambda l: str(event(l).get("ts") or "")))
+        continue
+    by_session = {}
+    for line in complete_lines(log):
+        by_session.setdefault(key(line), []).append(line)
+    for sid, lines in by_session.items():
+        shard = os.path.join(node, "events", sid[:2], sid + ".jsonl")
+        have = complete_lines(shard)
+        known = set(have)
+        new = [l for l in lines if l not in known]
+        if new:
+            os.makedirs(os.path.dirname(shard), exist_ok=True)
+            write(shard, have + new)
+PYSHARD
+# A store of an earlier version has those files tracked: untrack them once, in a commit of its own.
+# On a private index, because `git commit -- <path>` below takes the listed paths from the disk and
+# would add back a file that `git rm --cached` has just removed.
+# -f: `stk index` has just rewritten index.jsonl, and `git rm` refuses a file whose staged version
+# differs from both HEAD and the disk. With --cached nothing is deleted from the disk.
+untrack() { git -C "$canon" rm -q -f --cached --ignore-unmatch -- index.jsonl ':(glob)*/events.jsonl'; }
+if [ -n "$(git -C "$canon" ls-files -- index.jsonl ':(glob)*/events.jsonl')" ]; then
+    if git -C "$root" rev-parse -q --verify HEAD >/dev/null; then
+        private=$(git -C "$root" rev-parse --absolute-git-dir)/stk-index.$$
+        ( export GIT_INDEX_FILE="$private"
+          git -C "$root" read-tree HEAD && untrack \
+          && { git -C "$root" diff --cached --quiet || git -C "$root" commit -q -m "chore(session-tracker): keep the index and the event logs out of git"; } )
+        rc=$?; rm -f "$private"
+        [ "$rc" = 0 ] || { echo "[stk] publish: cannot untrack the index and the event logs" >&2; exit 1; }
+    fi
+    untrack || { echo "[stk] publish: cannot untrack the index and the event logs" >&2; exit 1; }
 fi
 git -C "$root" add -- "$canon"
 if git -C "$root" diff --cached --quiet -- "$canon"; then
