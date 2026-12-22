@@ -773,8 +773,9 @@ for d in "$canon"/*/; do
     n=$(basename "$d")
     was=$(git -C "$canon" check-attr filter -- "$n/events.jsonl"); was=${was##*: }
     now=$(git -C "$canon" check-attr filter -- "$n/events/00/x.jsonl"); now=${now##*: }
-    case "$was" in unspecified|unset|set|"$now") continue;; esac   # no filter on the log, or the same one
-    {
+    # no filter on the log, or the same one. No `case` here: bash 3.2 cannot parse its unbalanced
+    # parenthesis inside the command substitution that holds this script.
+    [ "$was" = unspecified ] || [ "$was" = unset ] || [ "$was" = set ] || [ "$was" = "$now" ] || {
         echo "[stk] publish: .gitattributes gives $n/events.jsonl the filter '$was' and $n/events/ '$now': extend the rule to $n/events/**, nothing committed" >&2; exit 1; }
 done
 uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[stk] publish: event shards FAILED, nothing committed" >&2; exit 1; }
