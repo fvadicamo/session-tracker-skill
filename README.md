@@ -269,7 +269,9 @@ Details of the commit:
   publish of a store that tracked the two files untracks them in a commit of its own and leaves
   them on disk; what is already in the history stays there until you rewrite it.
 - on a fresh clone of the store the first `publish` regenerates the index from the records and
-  each missing `<node>/events.jsonl` from its shards.
+  completes each `<node>/events.jsonl` from its shards.
+- `publish` stops, and commits nothing, if `.gitattributes` gives `<node>/events.jsonl` a filter
+  that `<node>/events/` does not get: the shards would be committed in clear.
 
 ## Are a secondary node's records aligned?
 

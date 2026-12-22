@@ -2012,6 +2012,17 @@ cp "$T/ag-full.jsonl" "$AGL"; printf '{"ts":"2026-01-01T00:00:00Z","event":"note
 eq "events AG3: a line without newline is not split yet" "$(wc -l < "$AGN/events/cd/$AG2.jsonl" | tr -d ' ')" "2"
 printf 'rn"}\n' >> "$AGL"; ag new publish --no-push >/dev/null 2>&1
 eq "events AG3: it is taken when it is complete" "$(jq -r .text "$AGN/events/cd/$AG2.jsonl" | paste -sd, -)" "two,three,torn"
+# the canon alone loses its log while the staging holds an event not published yet: pull must not replace it
+ag new note --session "$AG1" --kind future "unpublished" >/dev/null; rm "$AGN/events.jsonl"; mv "$AGL" "$T/ag-hold.jsonl"
+AGENV STK_NODE=bravo STK_LOCAL="$T/ag-bravo" STK_CANON_PATH="$T/ag-new/repo/store" bash "$STK" publish --no-push >/dev/null 2>&1; mv "$T/ag-hold.jsonl" "$AGL"
+if [ -s "$AGN/events.jsonl" ]; then ok "events AG3: another node's publish rebuilds the missing log"; else ko "events AG3: log not rebuilt by another node"; fi
+ag new sync pull >/dev/null 2>&1
+if grep -q unpublished "$AGL"; then ok "events AG3: a rebuilt log does not replace a staging with unpublished events"; else ko "events AG3: unpublished event lost at pull"; fi
+ag new publish --no-push >/dev/null 2>&1
+# a new staging on an existing store: the log goes back to the whole history
+cp "$AGL" "$T/ag-full.jsonl"; tail -1 "$T/ag-full.jsonl" > "$AGL"; ag new publish --no-push >/dev/null 2>&1
+eq "events AG3: a short log is completed from the shards" "$(sort "$AGN/events.jsonl")" "$(sort "$T/ag-full.jsonl")"
+cp "$T/ag-full.jsonl" "$AGL"
 # AG4: an id that is a path, and a line that is not JSON, stay inside the node's events folder
 printf '{"ts":"2026-01-01T00:00:00Z","event":"note","session_id":"../../../evil","text":"p"}\nnot json\n[1]\n' >> "$AGL"; ag new publish --no-push >/dev/null 2>&1; rc=$?
 eq "events AG4: publish exits 0" "$rc" "0"
@@ -2037,6 +2048,24 @@ if [ -f "$AGR/store/index.jsonl" ] && [ -f "$AGR/store/alpha/events.jsonl" ] && 
 eq "migration AG6: work staged elsewhere stays staged and uncommitted" "$(git -C "$AGR" status --porcelain)" "M  other.txt"
 N1=$(agcount old); ag old publish --no-push >/dev/null 2>&1; eq "migration AG6: it happens once" "$(agcount old)" "$N1"
 if ls "$AGR/.git/" | grep -q stk-index; then ko "migration AG6: private index left behind"; else ok "migration AG6: no private index left behind"; fi
+# a merge in progress is not concluded, and nothing is lost: the publish stops and the next one migrates
+agold merge; AGR="$T/ag-merge/repo"; git -C "$AGR" commit -qm two; git -C "$AGR" checkout -q -b side HEAD~1; echo s > "$AGR/side.txt"; git -C "$AGR" add side.txt; git -C "$AGR" commit -qm side; git -C "$AGR" checkout -q -; git -C "$AGR" merge -q --no-commit --no-ff side >/dev/null 2>&1
+N1=$(agcount merge); ag merge publish --no-push >/dev/null 2>&1; rc=$?
+if [ "$rc" != 0 ] && [ -f "$AGR/.git/MERGE_HEAD" ] && [ "$(agcount merge)" = "$N1" ]; then ok "migration AG6: with a merge in progress publish stops and the merge survives"; else ko "migration AG6: merge in progress: rc=$rc commits=$(agcount merge) want=$N1"; fi
+git -C "$AGR" commit -qm merged; ag merge publish --no-push >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && aghead merge | grep -qx side.txt && ! aghead merge | grep -qE '(index|events)\.jsonl$'; then ok "migration AG6: after the merge it migrates"; else ko "migration AG6: after the merge: rc=$rc"; fi
+# the files already removed from the index by hand, still in HEAD
+agold hand; git -C "$T/ag-hand/repo" rm -q --cached store/index.jsonl store/testnode/events.jsonl store/alpha/events.jsonl; ag hand publish --no-push >/dev/null 2>&1
+if aghead hand | grep -qE '(index|events)\.jsonl$'; then ko "migration AG6: files untracked by hand are committed again"; else ok "migration AG6: files untracked by hand stay out"; fi
+# a .gitignore without a final newline; a leftover temporary file
+agrepo nl; printf 'mine' > "$T/ag-nl/repo/store/.gitignore"; mkdir -p "$T/ag-nl/repo/store/testnode"; : > "$T/ag-nl/repo/store/testnode/events.jsonl.1.tmp"; ag nl note --session "$AG1" --kind intent x >/dev/null; ag nl publish --no-push >/dev/null 2>&1
+eq "events AG6: a .gitignore without final newline keeps its last pattern" "$(head -2 "$T/ag-nl/repo/store/.gitignore" | paste -sd, -)" "mine,.stk.lock"
+if aghead nl | grep -qE 'stk.lock|tmp$|index.jsonl'; then ko "events AG6: lock, index or temporary file committed"; else ok "events AG6: lock, index and temporary files are not committed"; fi
+# an encryption rule on the name of the log does not cover the shards: refuse
+agrepo enc; git -C "$T/ag-enc/repo" config filter.enc.clean cat; printf 'store/*/events.jsonl filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc note --session "$AG1" --kind intent x >/dev/null
+AGO=$(ag enc publish --no-push 2>&1); rc=$?
+if [ "$rc" != 0 ] && has "$AGO" "extend the rule" && [ ! -e "$T/ag-enc/repo/store/testnode/events" ]; then ok "events AG6: shards outside the log's encryption rule are refused"; else ko "events AG6: rc=$rc $AGO"; fi
+printf 'store/** filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc publish --no-push >/dev/null 2>&1; eq "events AG6: a rule on the folder is accepted" "$?" "0"
 # AG7: canon_git=off leaves the store without shards (they exist for git only)
 agrepo off; ag off note --session "$AG1" --kind intent "one" >/dev/null; AGENV STK_CANON_GIT=off STK_LOCAL="$T/ag-off/local" STK_CANON_PATH="$T/ag-off/repo/store" bash "$STK" publish >/dev/null 2>&1
 if [ -f "$T/ag-off/repo/store/testnode/events.jsonl" ] && [ ! -e "$T/ag-off/repo/store/testnode/events" ]; then ok "events AG7: canon_git=off, no shards"; else ko "events AG7: canon_git=off wrote shards"; fi
@@ -2054,8 +2083,11 @@ assert s.count(old) >= 1, f"{old}: not found"
 open(dst, "w").write(s.replace(old, new))
 EOF
 }
-agmut index 'export GIT_INDEX_FILE="$private"' ':'; agold m1; AGSTK="$T/ag-mut-index/bin/stk" ag m1 publish --no-push >/dev/null 2>&1
-if [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  other.txt" ]; then ok "mutation AG6: without the private index the staged work is touched (AG6 measures it)"; else ko "mutation AG6: the mutant passes"; fi
+agmut index 'export GIT_INDEX_FILE="$gitdir/stk-index.$$"' ':'; agold m1; AGSTK="$T/ag-mut-index/bin/stk" ag m1 publish --no-push >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  other.txt" ]; then ok "mutation AG6: without the private index the staged work is touched (AG6 measures it)"; else ko "mutation AG6: the mutant passes"; fi
+agmut date 'os.utime(log, ns=(date, date))' 'pass'; agrepo m4; ag m4 note --session "$AG1" --kind intent x >/dev/null; ag m4 publish --no-push >/dev/null 2>&1; ag m4 note --session "$AG1" --kind future unpublished >/dev/null
+rm "$T/ag-m4/repo/store/testnode/events.jsonl"; touch -t 202601010000 "$T/ag-m4/local/shard/events.jsonl"; AGENV AGSTK= STK_NODE=bravo STK_LOCAL="$T/ag-bravo4" STK_CANON_PATH="$T/ag-m4/repo/store" bash "$T/ag-mut-date/bin/stk" publish --no-push >/dev/null 2>&1; ag m4 sync pull >/dev/null 2>&1
+if ! grep -q unpublished "$T/ag-m4/local/shard/events.jsonl"; then ok "mutation AG3: with a log dated now the pull drops the unpublished event (AG3 measures the date)"; else ko "mutation AG3: the mutant keeps it"; fi
 agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --session "$AG1" --kind intent x >/dev/null
 printf '{"event":"note","session_id":"../../../evil"}\n' >> "$T/ag-m2/local/shard/events.jsonl"; AGSTK="$T/ag-mut-path/bin/stk" ag m2 publish --no-push >/dev/null 2>&1
 if [ -n "$(find "$T/ag-m2" -name 'evil*')" ]; then ok "mutation AG4: without the cleanup the id escapes the folder (AG4 measures it)"; else ko "mutation AG4: the mutant stays inside"; fi

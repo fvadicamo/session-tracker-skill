@@ -762,16 +762,28 @@ root=$(git -C "$canon" rev-parse --show-toplevel 2>/dev/null) || {
 # regenerates it) and the single event log of each node. The last two are rewritten at every
 # publish and grow forever: where git cannot delta them (git-crypt, any encrypting filter) each
 # publish would add a full copy to the history. Git gets the events as one small file per session.
-for p in '.stk.lock' '/index.jsonl' '/*/events.jsonl'; do
+if [ -s "$canon/.gitignore" ] && [ -n "$(tail -c 1 "$canon/.gitignore")" ]; then echo >> "$canon/.gitignore"; fi
+for p in '.stk.lock' '/index.jsonl' '/*/events.jsonl' '*.jsonl.*.tmp'; do
     grep -qxF -- "$p" "$canon/.gitignore" 2>/dev/null || printf '%s\n' "$p" >> "$canon/.gitignore"
+done
+# A rule of .gitattributes that encrypts the log by its name would leave the shards in clear.
+for d in "$canon"/*/; do
+    [ -f "$d/events.jsonl" ] || continue
+    n=$(basename "$d")
+    was=$(git -C "$canon" check-attr filter -- "$n/events.jsonl"); was=${was##*: }
+    now=$(git -C "$canon" check-attr filter -- "$n/events/00/x.jsonl"); now=${now##*: }
+    [ "$was" = unspecified ] || [ "$was" = "$now" ] || {
+        echo "[stk] publish: .gitattributes gives $n/events.jsonl the filter '$was' and $n/events/ '$now': extend the rule to $n/events/**, nothing committed" >&2; exit 1; }
 done
 uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[stk] publish: event shards FAILED, nothing committed" >&2; exit 1; }
 # <node>/events.jsonl -> <node>/events/<xx>/<session_id>.jsonl, xx = first two characters of the id
 # (a flat folder would rewrite a tree object with thousands of entries at every commit). A shard
-# only gains lines: a log that went backwards does not remove what is already there. If the log is
-# missing (a fresh clone of the store) it is rebuilt from the shards.
-import glob, json, os, re, sys
-root = sys.argv[1]
+# only gains lines: a log that went backwards does not remove what is already there. Lines that only
+# the shards have (fresh clone of the store, new staging) go back into the log. The log then keeps
+# its date, or takes the one of its last event if it was missing: `sync pull` is `rsync -u`, and a
+# log dated now would replace a staging log that holds events not yet published.
+import datetime, glob, json, os, re, sys
+root = glob.escape(sys.argv[1])
 
 def complete_lines(path):
     if not os.path.exists(path):
@@ -800,42 +812,65 @@ def key(line):
     # `note --session` takes any string: the name must stay inside the folder
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(sid or ""))[:100] or "_no_session"
 
+def ts(line):
+    return str(event(line).get("ts") or "")
+
+def epoch(stamp):
+    try:
+        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() - 1
+    except ValueError:
+        return 0
+
 for node in sorted(d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d)):
     log = os.path.join(node, "events.jsonl")
-    if not os.path.exists(log):
-        lines = [l for f in glob.glob(os.path.join(node, "events", "*", "*.jsonl")) for l in complete_lines(f)]
-        if lines:
-            write(log, sorted(lines, key=lambda l: str(event(l).get("ts") or "")))
-        continue
+    date = os.stat(log).st_mtime_ns if os.path.exists(log) else None
+    lines = complete_lines(log)
     by_session = {}
-    for line in complete_lines(log):
+    for line in lines:
         by_session.setdefault(key(line), []).append(line)
-    for sid, lines in by_session.items():
+    for sid, mine in by_session.items():
         shard = os.path.join(node, "events", sid[:2], sid + ".jsonl")
         have = complete_lines(shard)
         known = set(have)
-        new = [l for l in lines if l not in known]
+        new = [l for l in mine if l not in known]
         if new:
             os.makedirs(os.path.dirname(shard), exist_ok=True)
             write(shard, have + new)
+    known = set(lines)
+    shards = sorted(glob.glob(os.path.join(glob.escape(node), "events", "*", "*.jsonl")))
+    back = [l for f in shards for l in complete_lines(f) if l not in known]
+    if back:
+        lines = sorted(lines + back, key=ts)
+        write(log, lines)
+        if date is None:
+            date = int(epoch(ts(lines[-1])) * 10**9)
+        os.utime(log, ns=(date, date))
 PYSHARD
 # A store of an earlier version has those files tracked: untrack them once, in a commit of its own.
 # On a private index, because `git commit -- <path>` below takes the listed paths from the disk and
-# would add back a file that `git rm --cached` has just removed.
+# would add back a file that `git rm --cached` has just removed; with commit-tree and update-ref,
+# because `git commit` would conclude a merge in progress and would overwrite a commit made meanwhile.
 # -f: `stk index` has just rewritten index.jsonl, and `git rm` refuses a file whose staged version
 # differs from both HEAD and the disk. With --cached nothing is deleted from the disk.
+tracked() { git -C "$canon" ls-files -- index.jsonl ':(glob)*/events.jsonl'; }
 untrack() { git -C "$canon" rm -q -f --cached --ignore-unmatch -- index.jsonl ':(glob)*/events.jsonl'; }
-if [ -n "$(git -C "$canon" ls-files -- index.jsonl ':(glob)*/events.jsonl')" ]; then
-    if git -C "$root" rev-parse -q --verify HEAD >/dev/null; then
-        private=$(git -C "$root" rev-parse --absolute-git-dir)/stk-index.$$
-        ( export GIT_INDEX_FILE="$private"
-          git -C "$root" read-tree HEAD && untrack \
-          && { git -C "$root" diff --cached --quiet || git -C "$root" commit -q -m "chore(session-tracker): keep the index and the event logs out of git"; } )
-        rc=$?; rm -f "$private"
-        [ "$rc" = 0 ] || { echo "[stk] publish: cannot untrack the index and the event logs" >&2; exit 1; }
-    fi
-    untrack || { echo "[stk] publish: cannot untrack the index and the event logs" >&2; exit 1; }
-fi
+gitdir=$(git -C "$root" rev-parse --absolute-git-dir)
+migrate() {
+    local head tree new
+    head=$(git -C "$root" rev-parse -q --verify HEAD) || return 0
+    export GIT_INDEX_FILE="$gitdir/stk-index.$$"
+    git -C "$root" read-tree "$head" || return 1
+    [ -n "$(tracked)" ] || return 0
+    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+        [ ! -e "$gitdir/$f" ] || { echo "[stk] publish: $root has a merge, rebase, cherry-pick or revert in progress" >&2; return 1; }
+    done
+    untrack && tree=$(git -C "$root" write-tree) \
+    && new=$(git -C "$root" commit-tree "$tree" -p "$head" -m "chore(session-tracker): keep the index and the event logs out of git") \
+    && git -C "$root" update-ref -m "stk publish: untrack" HEAD "$new" "$head"
+}
+rc=0; ( migrate ) || rc=$?; rm -f "$gitdir/stk-index.$$"
+if [ "$rc" = 0 ] && [ -n "$(tracked)" ]; then untrack || rc=$?; fi
+[ "$rc" = 0 ] || { echo "[stk] publish: cannot untrack the index and the event logs, nothing committed" >&2; exit 1; }
 git -C "$root" add -- "$canon"
 if git -C "$root" diff --cached --quiet -- "$canon"; then
     echo "[stk] publish: no changes to commit ($canon)"

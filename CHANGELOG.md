@@ -13,9 +13,12 @@ All notable changes to this project are documented here. The format follows
   the events split per session, `<node>/events/<xx>/<session-id>.jsonl`. Both files were
   rewritten at every publish, and in a repo that encrypts them (git-crypt) each publish added a
   full copy to the history.
-- Upgrading: nothing to do by hand. The first publish untracks the two files, in a commit of its
-  own. Other clones of that repo lose their copy of them at the next `git pull`; the history keeps
-  the old versions until you rewrite it. Nodes on 2.0.0 and 2.1.0 can publish to the same canon.
+- Upgrading: the first publish untracks the two files, in a commit of its own; with a merge or a
+  rebase in progress it stops. If `.gitattributes` encrypts `<node>/events.jsonl` by name, extend
+  the rule to `<node>/events/**` first: publish refuses until you do. Other clones of that repo
+  lose their copy of the two files at the next `git pull`; the history keeps the old versions
+  until you rewrite it. Upgrade every node: one still on 2.0.0 can publish to the same canon, but
+  it may put back an older copy of its shards, which the next publish from 2.1.0 completes.
 
 ## [2.0.0] - 2026-12-07
 
