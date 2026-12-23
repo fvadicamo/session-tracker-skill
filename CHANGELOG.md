@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [2.2.0] - Unreleased
+
+### Added
+
+- Each record carries what its session consumed, in the new `usage` field, and `index.jsonl` with
+  it: tokens by model from the transcript, subagents included, and next to them the cost Claude
+  Code estimates, with how much of the session it covers. `publish` measures the sessions of the
+  node whose transcript changed since the last time, so the first one after the upgrade fills
+  every record that still has a transcript. The numbers stay when Claude Code deletes it. Limits of
+  the two sources: `references/schema.md` (#39).
+- Upgrading: a pass run by 2.1.0 on a record drops the field; the next `publish` from 2.2.0 puts
+  it back if the transcript is still there.
+
 ## [2.1.0] - 2026-12-22
 
 ### Changed

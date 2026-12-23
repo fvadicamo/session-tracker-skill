@@ -28,8 +28,8 @@ description: |-
   primary-check|repo-status|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
-  NOT for driving a remote tmux or Claude session, and NOT for token
-  accounting.
+  NOT for driving a remote tmux or Claude session, and NOT for usage
+  reports by day or plan limits.
 ---
 
 # session-tracker
@@ -61,8 +61,8 @@ sessions (same `project_path` or branch, fork, pilot).
 
 ## When not to use it
 
-Driving a remote tmux or Claude session (this skill only calls `stk` on a remote node through
-`-u <alias>`), and token or cost accounting: not covered.
+Driving a remote tmux or Claude session (only `stk` runs there, through `-u <alias>`), and usage
+reports by day or plan (a record carries its session's `usage`, see `references/schema.md`).
 
 ## Architecture (summary)
 

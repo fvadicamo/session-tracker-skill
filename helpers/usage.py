@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+# stk usage helper: writes the token consumption of each session in the `usage` field of its
+# record (references/schema.md). Run by `stk publish` on the local shard, before the sync:
+#   uv run --with pyyaml --python 3.12 -q python usage.py --shard <dir> --projects <dir>
+# Only the records whose transcript exists and changed since `measured_at` are measured.
+#
+# The tokens come from the transcript, the cost from the `cost-state` line the harness writes at
+# exit. Neither source is always complete (measured in issue #39), so they stay apart:
+#   - a request spans several `assistant` lines: the LAST one per requestId counts (in subagent
+#     files the earlier ones may be partial);
+#   - a forked session copies the parent's calls, marked `forkedFrom`: skipped;
+#   - without the expected keys the source is `unknown-format`, never a zero.
+import argparse, glob, json, os, sys, tempfile
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timezone
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import config as stkconfig  # noqa: E402
+
+# name in the record -> key in the transcript, key in cost-state's modelUsage
+FIELDS = {"input": ("input_tokens", "inputTokens"),
+          "output": ("output_tokens", "outputTokens"),
+          "cache_read": ("cache_read_input_tokens", "cacheReadInputTokens"),
+          "cache_write": ("cache_creation_input_tokens", "cacheCreationInputTokens")}
+
+
+def is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def epoch(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def total(rows):
+    rows = list(rows)   # read once per field: a generator would be empty from the second on
+    return {f: sum(r[f] for r in rows) for f in FIELDS}
+
+
+def lines(path):
+    """the `assistant` and `cost-state` entries of a transcript, in order"""
+    with open(path, "rb") as fh:
+        for raw in fh:
+            if b'"assistant"' not in raw and b'"cost-state"' not in raw:
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:   # the last line of a live session may be half written
+                continue
+            if isinstance(d, dict) and d.get("type") in ("assistant", "cost-state"):
+                yield d
+
+
+def subagent_files(path):
+    return sorted(glob.glob(os.path.join(glob.escape(path[:-6]), "**", "*.jsonl"), recursive=True))
+
+
+def measure(path):
+    """the `usage` field for the transcript <project>/<sid>.jsonl and its subagents"""
+    req, known = {}, True      # requestId -> (model, is_sub, counts, timestamp)
+    cost, after = None, False  # last cost-state of the main transcript; requests after it
+    for p in [path] + subagent_files(path):
+        for d in lines(p):
+            if d["type"] == "cost-state":
+                if p == path:
+                    cost, after = d, False
+                continue
+            msg = d.get("message") if isinstance(d.get("message"), dict) else {}
+            if d.get("forkedFrom") or msg.get("model") == "<synthetic>":
+                continue
+            u = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+            rid = d.get("requestId") or msg.get("id")
+            if not rid or not msg.get("model") or not all(is_num(u.get(k)) for k, _ in FIELDS.values()):
+                known = False
+                continue
+            if p == path:
+                after = True
+            elif rid in req and not req[rid][1]:   # a call of the main transcript repeated in a subagent file, with a partial count
+                continue
+            req[rid] = (msg["model"], p != path, {f: u[k] for f, (k, _) in FIELDS.items()}, d.get("timestamp"))
+    out = {"source": "transcript" if req else "no-requests"}
+    if not known:
+        out["source"] = "unknown-format"
+    elif req:
+        out["by_model"] = {m: total(c for m2, _, c, _ in req.values() if m2 == m)
+                           for m in sorted({r[0] for r in req.values()})}
+        if any(r[1] for r in req.values()):
+            out["subagents"] = total(c for _, sub, c, _ in req.values() if sub)
+    out["cost_state"] = cost_state(cost, after, req, known)
+    return out
+
+
+def cost_state(cost, after, req, known):
+    if cost is None:
+        return {"coverage": "absent"}
+    models = cost.get("modelUsage")
+    try:
+        theirs = {f: sum(m[k] for m in models.values()) for f, (_, k) in FIELDS.items()}
+        usd, start = cost["totalCostUSD"] + 0, cost["startTime"] / 1000
+        early = any(epoch(r[3]) < start for r in req.values())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {"coverage": "unknown-format"}
+    ours = total(r[2] for r in req.values())
+    partial = (after or early or not known or bool(cost.get("hasUnknownModelCost"))
+               or any(ours[f] > theirs[f] for f in FIELDS))
+    return {"coverage": "partial" if partial else "complete", "cost_usd": round(usd, 4)}
+
+
+def stringify_datetimes(o):
+    if isinstance(o, dict): return {k: stringify_datetimes(v) for k, v in o.items()}
+    if isinstance(o, list): return [stringify_datetimes(v) for v in o]
+    if isinstance(o, datetime):
+        s = o.isoformat()
+        return s[:-6] + "Z" if s.endswith("+00:00") else s
+    return o
+
+
+def stamp(path):
+    st = os.stat(path)
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def read_record(md):
+    """(frontmatter dict, body, stamp of the file read); ValueError without a usable frontmatter"""
+    st = stamp(md)
+    parts = stkconfig.split_frontmatter(open(md, encoding="utf-8").read())
+    fm = yaml.safe_load(parts[0]) if parts else None
+    if not isinstance(fm, dict):
+        raise ValueError("no frontmatter")
+    return fm, parts[1], st
+
+
+def write_record(md, fm, body, st):
+    """False, and nothing written, when the record changed after it was read"""
+    text = yaml.safe_dump(stringify_datetimes(fm), allow_unicode=True, sort_keys=False,
+                          default_flow_style=None, width=1000)
+    # exclusive temporary file, then an atomic rename that keeps the mode (same rule as close.py)
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(md)}.", suffix=".tmp", dir=os.path.dirname(md))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("---\n" + text + "---\n" + body)
+        os.chmod(tmp, os.stat(md).st_mode & 0o777)
+        # a note or a close of another session wins: no lock covers the records, so this check
+        # sits right before the rename, and the next publish measures the session again
+        if stamp(md) != st:
+            return False
+        os.replace(tmp, md)
+        return True
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def is_fresh(usage, transcript):
+    """measured after the last write of the transcript and of its subagents (the same second
+    counts as not)"""
+    try:
+        at = epoch(str(stringify_datetimes(usage["measured_at"])))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return all(int(os.path.getmtime(p)) < at for p in [transcript] + subagent_files(transcript))
+
+
+def update(md, usage):
+    """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
+    fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
+    old = fm.get("usage") if isinstance(fm.get("usage"), dict) else {}
+    kept = bool(old.get("by_model")) and "by_model" not in usage
+    if kept:   # no counts any more: the earlier ones stay, the cost is the one of now
+        usage = {**{k: old[k] for k in ("source", "by_model", "subagents") if k in old},
+                 "cost_state": usage["cost_state"], "measured_at": usage["measured_at"]}
+    same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
+    if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
+        return "unchanged"
+    fm["usage"] = usage
+    if not write_record(md, fm, body, st):
+        return "busy"
+    return "kept" if kept else "updated"
+
+
+def job(path):
+    """(measure, error): one unreadable transcript does not stop the others"""
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # before reading: what is written meanwhile is measured next time
+    try:
+        return {**measure(path), "measured_at": at}, None
+    except Exception as e:
+        return None, e
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shard", required=True)
+    ap.add_argument("--projects", required=True)
+    a = ap.parse_args()
+    transcripts = {os.path.basename(p)[:-6]: p for p in glob.glob(os.path.join(glob.escape(a.projects), "*", "*.jsonl"))}
+    todo, count = [], {"updated": 0, "failed": 0}
+
+    def failed(md, why):
+        count["failed"] += 1
+        print(f"[stk] usage: {os.path.basename(md)[:-3]} not measured: {type(why).__name__}: {' '.join(str(why).split())}", file=sys.stderr)
+
+    for md in sorted(glob.glob(os.path.join(glob.escape(a.shard), "*", "*.md"))):
+        path = transcripts.get(os.path.basename(md)[:-3])
+        if not path:
+            continue
+        try:
+            if not is_fresh(read_record(md)[0].get("usage"), path):
+                todo.append((md, path))
+        except Exception as e:   # a broken record is reported and does not stop the others
+            failed(md, e)
+    if todo:
+        with ProcessPoolExecutor(min(8, os.cpu_count() or 1, len(todo))) as ex:
+            for (md, _), (usage, err) in zip(todo, ex.map(job, [p for _, p in todo])):
+                try:
+                    if err:
+                        raise err
+                    done = update(md, usage)
+                except Exception as e:
+                    failed(md, e)
+                    continue
+                count[done] = count.get(done, 0) + 1
+                if done in ("kept", "busy"):
+                    why = f"transcript now {usage['source']}, earlier token counts kept" if done == "kept" else "record written meanwhile, left to the next publish"
+                    print(f"[stk] usage: {os.path.basename(md)[:-3]}: {why}", file=sys.stderr)
+    print(f"[stk] usage: {count['updated']} records updated" + (f", {count['failed']} failed" if count["failed"] else ""))
+    return 1 if count["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
