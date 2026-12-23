@@ -166,13 +166,17 @@ def update(md, usage):
     """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
     fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
     old = fm.get("usage") if isinstance(fm.get("usage"), dict) else {}
-    if old.get("by_model") and "by_model" not in usage:
-        return "kept"
+    kept = bool(old.get("by_model")) and "by_model" not in usage
+    if kept:   # no counts any more: the earlier ones stay, the cost is the one of now
+        usage = {**{k: old[k] for k in ("source", "by_model", "subagents") if k in old},
+                 "cost_state": usage["cost_state"], "measured_at": usage["measured_at"]}
     same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
     if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
         return "unchanged"
     fm["usage"] = usage
-    return "updated" if write_record(md, fm, body, st) else "busy"
+    if not write_record(md, fm, body, st):
+        return "busy"
+    return "kept" if kept else "updated"
 
 
 def job(path):
@@ -216,8 +220,9 @@ def main():
                     failed(md, e)
                     continue
                 count[done] = count.get(done, 0) + 1
-                if done == "kept":
-                    print(f"[stk] usage: {os.path.basename(md)[:-3]}: transcript now {usage['source']}, earlier numbers kept", file=sys.stderr)
+                if done in ("kept", "busy"):
+                    why = f"transcript now {usage['source']}, earlier token counts kept" if done == "kept" else "record written meanwhile, left to the next publish"
+                    print(f"[stk] usage: {os.path.basename(md)[:-3]}: {why}", file=sys.stderr)
     print(f"[stk] usage: {count['updated']} records updated" + (f", {count['failed']} failed" if count["failed"] else ""))
     return 1 if count["failed"] else 0
 

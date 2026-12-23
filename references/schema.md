@@ -51,7 +51,7 @@ usage:                             # tokens and cost, written by `stk publish` (
     claude-opus-5-5: {input: 440, output: 99011, cache_read: 40259139, cache_write: 633456}
   subagents: {input: 12, output: 3400, cache_read: 510000, cache_write: 42000}
   cost_state: {coverage: complete, cost_usd: 12.4}
-  measured_at: <iso>
+  measured_at: <iso>               # when these numbers were written: a later measure with the same ones does not touch it
 ---
 ## extracted
 goal: ...
@@ -68,7 +68,7 @@ internal_branches: ...  # side tracks/sub-tasks opened in the same session
 
 ### `usage`
 
-Written by `stk publish` (`helpers/usage.py`) for the records of the node whose transcript exists and changed after `measured_at`; a merge or a close leaves it as it is, and a transcript that no longer gives counts does not replace the ones already there, so the last measure outlives the transcript. Two sources, kept apart because neither is always complete:
+Written by `stk publish` (`helpers/usage.py`) for the records of the node whose transcript exists and changed after `measured_at`; a merge or a close leaves it as it is, and a transcript that no longer gives counts does not replace the ones already there (only `cost_state` follows it), so the last measure outlives the transcript. Two sources, kept apart because neither is always complete:
 
 - **Tokens, from the transcript.** `by_model` includes the subagents, `subagents` is their share of it (absent without subagents). Thinking is inside `output`. The calls a forked session copied from its parent are not counted. `source`: `transcript`; `no-requests` (no call in the transcript); `unknown-format` (the expected keys are missing: no counts, which is not zero consumption). In interactive sessions the transcript misses some calls: measured on about 1,470 sessions, it has 92% of the output, 97% of the cache reads and under 1% of the uncached input that Claude Code counts.
 - **Cost, from the `cost-state` line** Claude Code writes in the transcript at exit: an estimate at list price, never recomputed from the tokens. `coverage`: `complete`; `partial` (it leaves out part of the session, or a model has no known price); `absent` (no line yet: the session is still open, or did not exit cleanly); `unknown-format`. A session that closes its own record is `absent`, or `partial` if resumed, until the first publish of the node after it exits.

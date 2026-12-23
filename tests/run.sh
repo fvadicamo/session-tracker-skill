@@ -2167,7 +2167,7 @@ else skip "usage AH8: running as root, no file is unreadable"; fi
 AHQ="$T/ah9/claude/projects/-q"; AHW="$T/ah9/local/shard/-q"; mkdir -p "$AHQ" "$AHW"
 ah9(){ $PY "${1:-$H/usage.py}" --shard "$T/ah9/local/shard" --projects "$T/ah9/claude/projects" 2>&1; }
 ahq(){ printf -- '---\nsession_id: %s\nstatus: active\n---\n## extracted\n\n## user_notes\n' "$1" > "$AHW/$1.md"; }
-for s in idle sub both turn; do ahl r1 50 > "$AHQ/$s.jsonl"; ahq $s; mkdir -p "$AHQ/$s/subagents"; done
+for s in idle sub both turn; do ahl r1 50 > "$AHQ/$s.jsonl"; ahq $s; mkdir -p "$AHQ/$s/subagents"; done; ahc 1000 >> "$AHQ/turn.jsonl"
 ahl s1 7 > "$AHQ/sub/subagents/agent-1.jsonl"; ahl r1 6 > "$AHQ/both/subagents/agent-1.jsonl"
 chmod 640 "$AHW/idle.md"; ah9 >/dev/null
 eq "usage AH9: the mode of the record is kept" "$(ls -l "$AHW/idle.md" | cut -c1-10)" "-rw-r-----"
@@ -2177,7 +2177,7 @@ eq "usage AH9: with the same numbers the record is not rewritten" "$(cat "$AHW/i
 touch -t 202612010000 "$AHQ/sub.jsonl"; ahl s2 5000 >> "$AHQ/sub/subagents/agent-1.jsonl"; touch -t 203001010000 "$AHQ/sub/subagents/agent-1.jsonl"; ah9 >/dev/null
 eq "usage AH9: a change in a subagent file alone is measured" "$(ahu sub "$AHW" .subagents.output)" "5007"
 printf '{"type":"assistant","requestId":"r3","message":{"model":"model-a","usage":{"tokens_out":9}}}\n' >> "$AHQ/turn.jsonl"; touch -t 203001010000 "$AHQ/turn.jsonl"; AHO=$(ah9)
-if [ "$(ahu turn "$AHW" '.by_model["model-a"].output')" = 50 ] && has "$AHO" "turn: transcript now unknown-format, earlier numbers kept"; then ok "usage AH9: an unknown format does not erase the numbers already there"; else ko "usage AH9: $AHO $(ahu turn "$AHW")"; fi
+if [ "$(ahu turn "$AHW" '.by_model["model-a"].output')" = 50 ] && has "$AHO" "turn: transcript now unknown-format, earlier token counts kept" && [ "$(ahu turn "$AHW" .cost_state.coverage)" = '"partial"' ]; then ok "usage AH9: an unknown format does not erase the counts already there, and the cost is no longer complete"; else ko "usage AH9: $AHO $(ahu turn "$AHW")"; fi
 ahl r1 5 > "$AHQ/aaa.jsonl"; ahl r1 5 > "$AHQ/zzz.jsonl"; ahq zzz; printf -- '---\nstarted_at: 2026-13-45\n---\n' > "$AHW/aaa.md"; AHO=$(ah9)
 if [ "$(ahu zzz "$AHW" '.by_model["model-a"].output')" = 5 ] && has "$AHO" "aaa not measured: ValueError"; then ok "usage AH9: a broken record is reported and the others are measured"; else ko "usage AH9: $AHO"; fi
 # a note that lands between the read of the record and its rewrite is not lost
