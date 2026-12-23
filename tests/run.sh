@@ -2106,6 +2106,112 @@ if [ -n "$(find "$T/ag-m2" -name 'evil*')" ]; then ok "mutation AG4: without the
 agmut excl ' --exclude=/events/' ''; agrepo m3; ag m3 note --session "$AG1" --kind intent x >/dev/null; ag m3 publish --no-push >/dev/null 2>&1; AGSTK="$T/ag-mut-excl/bin/stk" ag m3 sync pull >/dev/null 2>&1
 if [ -e "$T/ag-m3/local/shard/events" ]; then ok "mutation AG5: without the exclude the shards reach the staging (AG5 measures it)"; else ko "mutation AG5: the mutant does not carry them"; fi
 
+echo "== AH: usage (tokens from the transcript, cost from cost-state, written by publish, kept by merge and close, projected by index) =="
+AHP="$T/ah/claude/projects/-ah"; AHS="$T/ah/local/shard/-ah"; mkdir -p "$AHP" "$AHS"
+ah(){ env -u STK_CANON_GIT STK_LOCAL="$T/ah/local" STK_CANON_PATH="$T/ah/canon" CLAUDE_DIR="$T/ah/claude" bash "${AHSTK:-$STK}" "$@"; }
+# frontmatter key as JSON; the delimiter is a line, the fixtures carry a `---` inside a value
+ahf(){ $PY -c "import yaml,sys,json,re;print(json.dumps(yaml.safe_load(re.split(r'(?m)^---$',open(sys.argv[1]).read())[1]).get(sys.argv[2]),default=str))" "$1" "$2" | jq -c "${3:-.}"; }
+ahu(){ ahf "${2:-$AHS}/$1.md" usage "${3:-.}"; }
+# ahl <requestId> <output> [extra json] [timestamp]: one assistant line; input 1, cache read 100, cache write 10
+ahl(){ local x='{}'; [ -z "${3:-}" ] || x="$3"; jq -nc --arg r "$1" --argjson o "$2" --argjson x "$x" --arg t "${4:-2026-12-01T10:00:00.000Z}" '{type:"assistant",requestId:$r,timestamp:$t,message:{model:"model-a",id:("m"+$r),usage:{input_tokens:1,output_tokens:$o,cache_read_input_tokens:100,cache_creation_input_tokens:10}}} * $x'; }
+# ahc <output> [startTime ms] [extra json]: a cost-state line (2026-12-01T09:00:00Z by default)
+ahc(){ local x='{}'; [ -z "${3:-}" ] || x="$3"; jq -nc --argjson o "$1" --argjson s "${2:-1796115600000}" --argjson x "$x" '{type:"cost-state",totalCostUSD:1.25,startTime:$s,hasUnknownModelCost:false,modelUsage:{"model-a":{inputTokens:900,outputTokens:$o,cacheReadInputTokens:9000,cacheCreationInputTokens:900}}} * $x'; }
+ahr(){ printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nname: "a --- b"\nstatus: done\nstatus_source: user\nlast_activity_at: 2026-12-01T10:00:00Z\n---\n## extracted\ngoal: g\n\n## user_notes\n- keep --- me  <!-- nid:ah -->\n' "$1" > "$AHS/$1.md"; touch -t 202612010000 "$AHP/$1.jsonl" 2>/dev/null; }
+# full: duplicate lines with DIFFERENT counts, a synthetic line, a subagent, a nested subagent
+{ ahl r1 5; ahl r1 50; ahl r2 7; ahl r9 999 '{"message":{"model":"<synthetic>"}}'; ahc 1000; } > "$AHP/full.jsonl"
+mkdir -p "$AHP/full/subagents/workflows/wf_1"; { ahl s1 2; ahl s1 30; } > "$AHP/full/subagents/agent-1.jsonl"; ahl s2 4 '{"message":{"model":"model-b"}}' > "$AHP/full/subagents/workflows/wf_1/agent-2.jsonl"
+{ ahl p1 500 '{"forkedFrom":{"sessionId":"full"}}'; ahl c1 8; } > "$AHP/fork.jsonl"
+{ ahl r1 5; printf '{"type":"assistant","requestId":"r2","message":{"model":"model-a","usage":{"tokens_out":9}}}\n'; ahc 1000; } > "$AHP/odd.jsonl"
+printf '{"type":"user","uuid":"u1"}\n' > "$AHP/none.jsonl"
+{ ahl r1 5; ahc 1000; ahl r2 7; } > "$AHP/after.jsonl"
+{ ahl r1 5 '{}' 2026-12-01T08:00:00.000Z; ahl r2 7; ahc 1000; } > "$AHP/early.jsonl"
+{ ahl r1 5000; ahc 1000; } > "$AHP/more.jsonl"
+{ ahl r1 5; ahc 1000 1796115600000 '{"hasUnknownModelCost":true}'; } > "$AHP/noprice.jsonl"
+{ ahl r1 5; printf '{"type":"cost-state","total":3}\n'; } > "$AHP/oddcost.jsonl"
+{ ahl r1 5; ahc 1000; printf '{"type":"assistant","requestId":"r2","mess'; } > "$AHP/halfline.jsonl"
+for s in full fork odd none after early more noprice oddcost halfline; do ahr $s; done
+printf -- '---\nsession_id: gone\nstatus: done\nusage:\n  source: transcript\n  by_model:\n    model-a: {input: 1, output: 2, cache_read: 3, cache_write: 4}\n---\n## extracted\n' > "$AHS/gone.md"
+AHB=$(sed -n '/^## extracted/,$p' "$AHS/full.md")
+ah publish > "$T/ah.out" 2>&1; eq "usage AH1: publish exits 0" "$?" "0"
+eq "usage AH1: last line per request, subagents included, synthetic lines out" "$(ahu full "" .by_model)" '{"model-a":{"input":3,"output":87,"cache_read":300,"cache_write":30},"model-b":{"input":1,"output":4,"cache_read":100,"cache_write":10}}'
+eq "usage AH1: the subagents' share" "$(ahu full "" .subagents)" '{"input":2,"output":34,"cache_read":200,"cache_write":20}'
+eq "usage AH1: complete cost" "$(ahu full "" .cost_state)" '{"coverage":"complete","cost_usd":1.25}'
+eq "usage AH1: the rest of the record is untouched" "$(ahf "$AHS/full.md" name)|$(sed -n '/^## extracted/,$p' "$AHS/full.md")" "\"a --- b\"|$AHB"
+eq "usage AH2: a fork does not count the parent's calls" "$(ahu fork "" .by_model)" '{"model-a":{"input":1,"output":8,"cache_read":100,"cache_write":10}}'
+eq "usage AH2: no cost-state, coverage absent and no cost" "$(ahu fork "" .cost_state)" '{"coverage":"absent"}'
+eq "usage AH3: missing keys: unknown-format, no counts" "$(ahu odd "" '[.source,has("by_model"),.cost_state.coverage]')" '["unknown-format",false,"partial"]'
+eq "usage AH3: a session without calls says so" "$(ahu none "" '[.source,has("by_model")]')" '["no-requests",false]'
+for s in after early more noprice; do eq "usage AH4: cost-state is partial ($s)" "$(ahu $s "" .cost_state.coverage)" '"partial"'; done
+eq "usage AH4: a cost-state without the expected keys" "$(ahu oddcost "" .cost_state)" '{"coverage":"unknown-format"}'
+eq "usage AH4: a half written last line is skipped" "$(ahu halfline "" '[.source,.by_model["model-a"].output,.cost_state.coverage]')" '["transcript",5,"complete"]'
+eq "usage AH5: a record without a transcript keeps its numbers" "$(ahu gone "" '.by_model["model-a"].output')" "2"
+eq "usage AH5: the index carries the field" "$(jq -c 'select(.session_id=="full").usage.by_model["model-b"].output' "$T/ah/canon/index.jsonl")" "4"
+if grep -q '10 records updated' "$T/ah.out"; then ok "usage AH5: publish says how many it measured"; else ko "usage AH5: $(cat "$T/ah.out")"; fi
+AHC=$(cat "$AHS/full.md"); ah publish > "$T/ah.out" 2>&1
+if grep -q ' 0 records updated' "$T/ah.out" && [ "$AHC" = "$(cat "$AHS/full.md")" ]; then ok "usage AH6: an unchanged transcript is not measured again"; else ko "usage AH6: $(grep usage "$T/ah.out")"; fi
+# the cost-state written at exit, after the closure: no uuid, so scan does not see it; publish does
+ahc 1000 >> "$AHP/fork.jsonl"; ah publish > "$T/ah.out" 2>&1
+eq "usage AH6: the cost that arrives at exit completes the record" "$(ahu fork "" .cost_state.coverage)" '"complete"'
+ah close --session full --status dropped >/dev/null 2>&1
+eq "usage AH7: close keeps the field" "$(ahf "$AHS/full.md" status)|$(ahu full "" '.by_model["model-b"].output')" "\"dropped\"|4"
+printf '{"session_id":"full","encoded_project":"-ah","project":"ah","project_path":"/ah","last_activity_at":"2026-12-01T10:00:00Z","last_uuid":"u1","n_events":5,"forked_from":null}\n' > "$T/ah/local/manifest.jsonl"
+printf '{"session_id":"full","goal":"g","summary":"s","proposed_status":"done"}\n' > "$T/ah.dg"
+STK_LOCAL="$T/ah/local" $PY "$H/merge.py" "$T/ah.dg" >/dev/null 2>&1
+eq "usage AH7: the merge keeps the field" "$(ahf "$AHS/full.md" n_events)|$(ahu full "" '.by_model["model-b"].output')" "5|4"
+# one transcript that cannot be read: reported, the others measured, the publish goes on
+if [ "$(id -u)" != 0 ]; then
+    touch "$AHP/after.jsonl" "$AHP/more.jsonl"; chmod 000 "$AHP/more.jsonl"; ah publish > "$T/ah.out" 2>&1; rc=$?; chmod 644 "$AHP/more.jsonl"
+    if [ "$rc" = 0 ] && grep -q 'more not measured' "$T/ah.out" && grep -qE '[0-9]+ records updated, 1 failed' "$T/ah.out" && grep -q 'index.jsonl: 11 sessions' "$T/ah.out"; then ok "usage AH8: an unreadable transcript is reported and does not stop the publish"; else ko "usage AH8: rc=$rc $(cat "$T/ah.out")"; fi
+else skip "usage AH8: running as root, no file is unreadable"; fi
+# AH9: a second round, on its own shard: what must not be rewritten, lost or stopped
+AHQ="$T/ah9/claude/projects/-q"; AHW="$T/ah9/local/shard/-q"; mkdir -p "$AHQ" "$AHW"
+ah9(){ $PY "${1:-$H/usage.py}" --shard "$T/ah9/local/shard" --projects "$T/ah9/claude/projects" 2>&1; }
+ahq(){ printf -- '---\nsession_id: %s\nstatus: active\n---\n## extracted\n\n## user_notes\n' "$1" > "$AHW/$1.md"; }
+for s in idle sub both turn; do ahl r1 50 > "$AHQ/$s.jsonl"; ahq $s; mkdir -p "$AHQ/$s/subagents"; done
+ahl s1 7 > "$AHQ/sub/subagents/agent-1.jsonl"; ahl r1 6 > "$AHQ/both/subagents/agent-1.jsonl"
+chmod 640 "$AHW/idle.md"; ah9 >/dev/null
+eq "usage AH9: the mode of the record is kept" "$(ls -l "$AHW/idle.md" | cut -c1-10)" "-rw-r-----"
+eq "usage AH9: a call repeated in a subagent file counts once, as in the main transcript" "$(ahu both "$AHW" '[.by_model["model-a"].output,has("subagents")]')" "[50,false]"
+AHC=$(cat "$AHW/idle.md"); touch -t 203001010000 "$AHQ/idle.jsonl"; printf '{"type":"user"}\n' >> "$AHQ/idle.jsonl"; touch -t 203001010000 "$AHQ/idle.jsonl"; sleep 1; ah9 >/dev/null
+eq "usage AH9: with the same numbers the record is not rewritten" "$(cat "$AHW/idle.md")" "$AHC"
+touch -t 202612010000 "$AHQ/sub.jsonl"; ahl s2 5000 >> "$AHQ/sub/subagents/agent-1.jsonl"; touch -t 203001010000 "$AHQ/sub/subagents/agent-1.jsonl"; ah9 >/dev/null
+eq "usage AH9: a change in a subagent file alone is measured" "$(ahu sub "$AHW" .subagents.output)" "5007"
+printf '{"type":"assistant","requestId":"r3","message":{"model":"model-a","usage":{"tokens_out":9}}}\n' >> "$AHQ/turn.jsonl"; touch -t 203001010000 "$AHQ/turn.jsonl"; AHO=$(ah9)
+if [ "$(ahu turn "$AHW" '.by_model["model-a"].output')" = 50 ] && has "$AHO" "turn: transcript now unknown-format, earlier numbers kept"; then ok "usage AH9: an unknown format does not erase the numbers already there"; else ko "usage AH9: $AHO $(ahu turn "$AHW")"; fi
+ahl r1 5 > "$AHQ/aaa.jsonl"; ahl r1 5 > "$AHQ/zzz.jsonl"; ahq zzz; printf -- '---\nstarted_at: 2026-13-45\n---\n' > "$AHW/aaa.md"; AHO=$(ah9)
+if [ "$(ahu zzz "$AHW" '.by_model["model-a"].output')" = 5 ] && has "$AHO" "aaa not measured: ValueError"; then ok "usage AH9: a broken record is reported and the others are measured"; else ko "usage AH9: $AHO"; fi
+# a note that lands between the read of the record and its rewrite is not lost
+cat > "$T/ah9/race.py" <<'EOF'
+import sys; sys.path.insert(0, sys.argv[1]); import usage
+real = usage.yaml.safe_dump
+def dump(*a, **k):
+    with open(sys.argv[2], "a") as fh: fh.write("- a note\n")
+    return real(*a, **k)
+usage.yaml.safe_dump = dump
+print(usage.update(sys.argv[2], {"source": "no-requests", "measured_at": "2026-12-01T00:00:00Z"}))
+EOF
+ahq race; eq "usage AH9: a record written meanwhile is left alone" "$($PY "$T/ah9/race.py" "$H" "$AHW/race.md")|$(grep -c 'a note' "$AHW/race.md")|$(ls -A "$AHW" | grep -c tmp)" "busy|1|0"
+rm -rf "$T/ah9/h"; mkdir "$T/ah9/h"; cp "$H"/*.py "$T/ah9/h/"; sedi 's/if stamp(md) != st:/if False:/' "$T/ah9/h/usage.py"
+ahq race; eq "mutation AH9: without the check the note is lost" "$($PY "$T/ah9/race.py" "$T/ah9/h" "$AHW/race.md")|$(grep -c 'a note' "$AHW/race.md")" "updated|0"
+cp "$H/usage.py" "$T/ah9/h/"; sedi 's/if same(old) == same(usage):/if False:/' "$T/ah9/h/usage.py"; ah9 "$T/ah9/h/usage.py" >/dev/null
+if [ "$(cat "$AHW/idle.md")" != "$AHC" ]; then ok "mutation AH9: without the comparison the record changes at every publish"; else ko "mutation AH9: the mutant leaves the record alone"; fi
+# mutations: without each rule the matching number changes, and the control (`none`) does not
+ahmut(){ rm -rf "$T/ah-mut"; mkdir -p "$T/ah-mut/s/-ah"; cp "$H"/*.py "$T/ah-mut/"; cp "$AHS"/*.md "$T/ah-mut/s/-ah/"; $PY - "$T/ah-mut" "$1" "$2" <<'EOF'
+import sys, glob, re; d, old, new = sys.argv[1:4]; p = d + "/usage.py"; s = open(p).read()
+assert s.count(old) == 1, f"{old}: {s.count(old)}"
+open(p, "w").write(s.replace(old, new))
+for md in glob.glob(d + "/s/-ah/*.md"):
+    t = open(md).read(); open(md, "w").write(re.sub(r"(?m)^usage:\n(  .*\n)+", "", t))
+EOF
+$PY "$T/ah-mut/usage.py" --shard "$T/ah-mut/s" --projects "$T/ah/claude/projects" >/dev/null 2>&1; }
+ahm(){ local got; got=$(ahu "$2" "$T/ah-mut/s/-ah" "$3"); if [ -n "$got" ] && [ "$got" != "$4" ] && [ "$(ahu none "$T/ah-mut/s/-ah" .source)" = '"no-requests"' ]; then ok "mutation $1"; else ko "mutation $1: the mutant passes (got='$got')"; fi; }
+ahmut 'req[rid] = (' 'req[rid] = req.get(rid) or ('; ahm "AH1: keeping the first line changes the total" full '.by_model["model-a"].output' 87
+ahmut 'd.get("forkedFrom") or ' ''; ahm "AH2: without the forkedFrom rule the parent's calls are counted" fork '.by_model["model-a"].output' 8
+ahmut 'known = False' 'pass'; ahm "AH3: without the format check the counts are silently short" odd .source '"unknown-format"'
+ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state looks complete" after .cost_state.coverage '"partial"'
+ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
+ahmut 'any(ours[f] > theirs[f] for f in FIELDS)' 'False'; ahm "AH4: without the comparison cost-state looks complete" more .cost_state.coverage '"partial"'
+
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

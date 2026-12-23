@@ -27,7 +27,8 @@
 #                 publish: local shard -> canon (<canon_path>/<node>/).
 #   index         regenerates the global index.jsonl on the canon (uv+pyyaml).
 #   publish [--no-push]
-#                 end-of-block batch: sync publish + index and, only with
+#                 end-of-block batch: token usage of the node's sessions into their
+#                 records (`usage`, see references/schema.md) + sync publish + index and, only with
 #                 canon_git=auto, git commit of the sessions subtree in the repo that
 #                 contains the canon + PUSH (default: on). With canon_git=off
 #                 (the default) it stops after the index. The commit carries the
@@ -688,7 +689,7 @@ fields = ["schema","session_id","node","project","project_path","git_branch","la
           "name","name_source","class",
           "status","status_source","dormancy_risk","tags","links","forked_from","distill_target","children",
           "pilots","piloted_by","started_at","last_activity_at","last_indexed_at",
-          "last_indexed_uuid","n_events"]
+          "last_indexed_uuid","n_events","usage"]
 rows = []
 for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     try:
@@ -744,6 +745,12 @@ cmd_publish() {
             *) die "publish: unknown flag '$1'";;
         esac
     done
+    # Token consumption of the node's sessions, in their records: here and not in the pass because
+    # the harness writes its cost at exit, after the closure, on a line `scan` does not see.
+    # A session that cannot be measured is reported and does not stop the publish.
+    _paths_check
+    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/usage.py" --shard "$SHARD" --projects "$CLAUDE_DIR/projects" \
+        || echo "[stk] publish: token usage not updated for every session (see above), publishing anyway" >&2
     cmd_sync publish
     cmd_index
     if [[ "$STK_CANON_GIT" == off ]]; then

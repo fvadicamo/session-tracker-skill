@@ -141,7 +141,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
-| `publish [--no-push]` | end-of-block pass: `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only); with `canon_git=off` (default) it stops at the index | local, canon, git |
+| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
 | `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), what `stk` resolves to in PATH, tools. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on every alias of `remote_aliases` and every slug of `known_nodes` other than this node | config |
 | `shim (install [--dest <path>] [--force] \| resolve)` | `install`: writes the shim to `<path>` (default `~/.local/bin/stk`); replaces its own shim or a symlink to a session-tracker `bin/stk`; anything else only with `--force`. `resolve`: prints the `bin/stk` the shim would run here | node |
@@ -402,7 +402,8 @@ development setup and the privacy guard.
 
 - Driving a remote tmux or Claude session is not covered: `stk -u <alias>` only runs `stk`
   there over ssh.
-- Token and cost accounting is not covered.
+- Each record carries the tokens and the estimated cost of its session (`usage`, see
+  `references/schema.md`). Reports by day, by project or against a plan limit are not covered.
 
 ## License
 

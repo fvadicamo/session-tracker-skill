@@ -13,6 +13,7 @@
 #   - links = kept as they are (written only by `stk close --add-link`)
 #   - pilots = union(existing, new pilot_candidates)
 #   - piloted_by = kept (written only by incoming link events)
+#   - usage = kept (written only by helpers/usage.py, at publish)
 #   - ## user_notes = sacred (kept byte for byte)
 #   - ## extracted = always rewritten from the digest (it is the "LLM source")
 import json, os, re, sys
@@ -253,6 +254,9 @@ for sid, dg in digests.items():
         fm_out["links"] = links
     if distill_target:
         fm_out["distill_target"] = distill_target
+
+    if existing_fm.get("usage"):
+        fm_out["usage"] = existing_fm["usage"]
 
     fm_out = stringify_datetimes(fm_out)
     fm_yaml = yaml.safe_dump(fm_out, allow_unicode=True, sort_keys=False,
