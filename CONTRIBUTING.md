@@ -91,8 +91,8 @@ hostname, user name or home path in a committed file.
 ## Issues and pull requests
 
 - Open an issue with the template that fits (bug or feature). A good bug report has the
-  command, the config in use (or "no config"), and the output; the temporary-environment
-  recipe above makes a reproduction safe to share.
+  command, the config in use (or "no config"), and the output; the recipe in the bug report
+  template runs `stk` in temporary folders, so a reproduction is safe to share.
 - A security problem does not go in a public issue: see [SECURITY.md](SECURITY.md).
 - Open a pull request from a branch. CI runs the test suite, `claude plugin validate` and
   gitleaks; all three must be green.
@@ -107,7 +107,7 @@ hostname, user name or home path in a committed file.
   the first two, the maintainer sets the label of a blank issue at triage.
 - A new issue's title starts with the command or area it concerns (`close:`, `index:`, `hook:`),
   so the list reads by area without area labels.
-- What a release will contain is a **milestone** named after the version (`v2.1.0`).
+- Work planned for a release is a **milestone** named after the version (`vX.Y.Z`).
 - A pull request that fixes an issue says so (`Fixes #N`), so the issue closes with the merge.
 
 ## License

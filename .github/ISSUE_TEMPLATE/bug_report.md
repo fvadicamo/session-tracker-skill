@@ -15,6 +15,8 @@ The command, what you expected, what you got.
 A sequence that reproduces it in a temporary environment, so it is safe to paste:
 
 ```
+# pin the installed plugin first: with an empty Claude home the shim would not find it
+r=$(stk --stk-shim-resolve) && export STK_PLUGIN_ROOT=${r%/bin/stk}
 export CLAUDE_CONFIG_DIR=$(mktemp -d) STK_LOCAL=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d)
 mkdir -p "$XDG_CONFIG_HOME/session-tracker"
 # config, if any:
