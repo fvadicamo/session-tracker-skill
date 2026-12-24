@@ -2299,8 +2299,8 @@ STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000
 cp "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md "$AIS/today.md"
 ai6
 eq "query AI6: 20 old dated records and today's undated one: the notice says an undated row was cut" "$(grep -c 'today' "$AI/q.out")|$(tail -1 "$AI/q.out")" "0|1 more rows cut, 1 of them undated: narrow the term"
-AIM=${AIQ/', \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated'/}; ai6 "$AIM"
-eq "mutation AI6: without the count the cut undated row is not told" "$(grep -c 'rows cut' "$AI/q.out")|$(grep -c 'undated' "$AI/q.out")" "1|0"
+AIM=${AIQ/ of them undated/}; ai6 "$AIM"   # no `/` in the pattern: bash 3.2 cuts it there even when quoted
+eq "mutation AI6: without those words the cut undated row is not told" "$(grep -c 'rows cut' "$AI/q.out")|$(grep -c 'undated' "$AI/q.out")" "1|0"
 rm "$AIS"/r1[0-9].md "$AIS"/r2[2-9].md
 for i in u1 u2; do printf -- '---\nsession_id: %s\nlast_activity_at: ""\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/$i.md"; done
 ai6
