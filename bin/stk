@@ -34,7 +34,9 @@
 #                 (the default) it stops after the index. The commit carries the
 #                 records and the events split per session (<node>/events/<xx>/<id>.jsonl);
 #                 index.jsonl and <node>/events.jsonl stay on disk, gitignored.
-#                 --no-push for the local
+#                 Without an upstream for the current branch (no remote, detached HEAD) it
+#                 commits, says so and exits 0. A failed push exits 3 (committed, not
+#                 pushed; the next publish retries it). --no-push for the local
 #                 commit only (deliberate staging). index and commit are serialized
 #                 via flock (see STK_CANON_LOCK). --push is accepted as a synonym
 #                 of the default.
@@ -631,7 +633,7 @@ cmd_sync() {
                      if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
                          mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
                      fi;;
-            publish) rsync -a --exclude=/events/ "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
+            publish) _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
             both)    cmd_sync pull; cmd_sync publish;;
             *) die "sync: invalid mode '$mode' (pull|publish|both)";;
         esac
@@ -668,7 +670,7 @@ cmd_sync() {
                      3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
                  esac;;
-        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; rsync -a --exclude=/events/ "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
+        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
         both)    cmd_sync pull; cmd_sync publish;;
         *) die "sync: invalid mode '$mode' (pull|publish|both)";;
     esac
@@ -732,8 +734,8 @@ PY
 # git commit of the canon subtree in the repository that hosts the canon. Not meant to
 # run at every close: it is launched at the end of a session/pass. Idempotent: if the
 # subtree did not change it creates no commit. Pushes by DEFAULT; --no-push for the
-# local commit on the canon only. With canon_git=off (the product default) it stops
-# after the index: no commit, no push.
+# local commit on the canon only. Exit 3 = committed, push failed. With canon_git=off
+# (the product default) it stops after the index: no commit, no push.
 cmd_publish() {
     # Push by default (see header): --no-push for the local commit only,
     # --push is accepted as a synonym of the default.
@@ -888,19 +890,49 @@ migrate() {
 rc=0; ( migrate ) || rc=$?; rm -f "$gitdir/stk-index.$$"
 if [ "$rc" = 0 ] && [ -n "$(tracked)" ]; then untrack || rc=$?; fi
 [ "$rc" = 0 ] || { echo "[stk] publish: cannot untrack the index and the event logs, nothing committed" >&2; exit 1; }
+# What the push lacks, empty if the current branch has an upstream. The configuration decides, not the
+# remote-tracking ref: that one can be missing and the push still creates it.
+no_upstream() {
+    local b
+    b=$(git -C "$root" symbolic-ref -q --short HEAD) || { echo "HEAD is detached, check out a branch with an upstream"; return 0; }
+    [ -n "$(git -C "$root" config "branch.$b.remote")" ] && [ -n "$(git -C "$root" config "branch.$b.merge")" ] && return 0
+    if [ -z "$(git -C "$root" remote)" ]; then echo "no remote and no upstream for branch $b: git remote add <remote> <url>, then git push -u <remote> $b"
+    else echo "branch $b has no upstream: git push -u <remote> $b"; fi
+}
+# Commits that the upstream does not have; without a remote-tracking ref of it, commits on no remote.
+pending() {
+    if git -C "$root" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then [ "$(git -C "$root" rev-list --count '@{u}..HEAD')" -gt 0 ]
+    else [ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>/dev/null)" ]; fi
+}
+# push_commits <suffix of the ok line>. A failed push exits 3, which nothing else in publish uses:
+# committed, not pushed. The text of git goes under the failure line, without the user and password
+# of a URL (git hides most of them, not a token written as the user name). Through a file, not a
+# substitution: a helper left in the background by ssh would keep a pipe open.
+push_commits() {
+    local missing out rc=0
+    missing=$(no_upstream)
+    if [ -n "$missing" ]; then
+        echo "[stk] publish: the commit is local, not pushed: $missing (--no-push silences this)"; return 0
+    fi
+    out="$gitdir/stk-push.$$"
+    git -C "$root" push -q >"$out" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then echo "[stk] publish: push ok$1"
+    else echo "[stk] publish: push FAILED: the commit is done, rerun publish to retry the push" >&2; fi
+    sed -e 's#://[^ ]*@#://***@#g' -e 's#look up [^ ]*@#look up ***@#' "$out" >&2; rm -f "$out"
+    [ "$rc" = 0 ] || exit 3
+}
 git -C "$root" add -- "$canon"
 if git -C "$root" diff --cached --quiet -- "$canon"; then
     echo "[stk] publish: no changes to commit ($canon)"
-    # a push that failed on an earlier publish left commits behind: retry it now, or the canon's
-    # remote stays behind until a new commit happens to be made
-    if [ "$do_push" = 1 ] && git -C "$root" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 \
-       && [ "$(git -C "$root" rev-list --count '@{u}..HEAD')" -gt 0 ]; then
-        git -C "$root" push -q && echo "[stk] publish: push ok (commits an earlier push had left behind)" || { echo "[stk] publish: push FAILED" >&2; exit 1; }
+    # a push that failed on an earlier publish left commits behind: retry it now, or the remote of the
+    # canon stays behind until a new commit happens to be made
+    if [ "$do_push" = 1 ] && pending; then
+        push_commits " (commits an earlier push had left behind)"
     fi
 elif git -C "$root" commit -q -m "$msg" -- "$canon"; then
     echo "[stk] publish: commit '$msg' -> $root"
     if [[ "$do_push" == 1 ]]; then
-        git -C "$root" push -q && echo "[stk] publish: push ok" || { echo "[stk] publish: push FAILED" >&2; exit 1; }
+        push_commits ""
     fi
 else
     echo "[stk] publish: git commit FAILED" >&2
