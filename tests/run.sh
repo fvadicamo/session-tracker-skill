@@ -2252,26 +2252,43 @@ air(){ printf -- '---\nsession_id: %s\nstatus: done\n---\n%b' "$1" "$2" > "$AIS/
 air both '## extracted\ngoal: tune the Zebraword cache\nsummary: x: quokkaword done\nopen: []\n\n## user_notes\n'
 air notes '## extracted\ngoal: \nopen: []\n\n## user_notes\ngoal: notesword\nsummary: notesword\n'
 air bare '## extracted\n\n## user_notes\n'
+air dup '## extracted\ngoal: firstword\nsummary: firstsum\ngoal: lastword\nsummary: lastsum\n\n## user_notes\n'
 # the record that close --summary itself writes
 STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "y: closedword" >/dev/null 2>&1
 sed 's/^session_id: .*/session_id: closed/' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/closed.md"
 aix(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon4" bash "${AISTK:-$STK}" index >/dev/null 2>"$AI/x.err" || ko "index AI4: $(cat "$AI/x.err")"; }
-# the jq program is the one printed in SKILL.md, with its placeholder Y replaced
-AIQ=$(sed -n "s/^- \*where did I discuss Y\*:.*\`jq -c '\(.*\)' index\.jsonl\`.*/\1/p" "$H/../SKILL.md")
-aiq(){ jq -c "${AIQ/Y/$1}" "$AI/canon4/index.jsonl" | jq -r .session_id | sort | tr '\n' ' '; }
+# the jq program is the one printed in SKILL.md; its argument Y is the term
+AIQ=$(sed -n "s/^- \*where did I discuss Y\*:.*\`jq -rn --arg q 'Y' '\(.*\)' index\.jsonl\`.*/\1/p" "$H/../SKILL.md")
+aiq(){ jq -rn --arg q "$1" "$AIQ" "$AI/canon4/index.jsonl" | cut -f2 | sort | tr '\n' ' '; }
 aix
-if has "$AIQ" 'test("Y"'; then ok "index AI4: the query is read from SKILL.md"; else ko "index AI4: query not found in SKILL.md: '$AIQ'"; fi
+if has "$AIQ" 'test($q; "i")'; then ok "index AI4: the query is read from SKILL.md"; else ko "index AI4: query not found in SKILL.md: '$AIQ'"; fi
 eq "index AI4: the query finds a goal, ignoring case" "$(aiq zebraword)" "both "
 eq "index AI4: ... and a summary with a colon in it" "$(aiq quokkaword)" "both "
 eq "index AI4: ... and the summary written by close" "$(aiq closedword)" "closed "
 eq "index AI4: an absent term finds nothing" "$(aiq absentword)" ""
 eq "index AI4: the same words in user_notes are not goal or summary" "$(aiq notesword)" ""
-eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id!="both" and .session_id!="closed") | [has("goal"),has("summary")]' "$AI/canon4/index.jsonl" | sort -u)" "[false,false]"
-eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "4"
+eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id=="notes" or .session_id=="bare") | [has("goal"),has("summary")]' "$AI/canon4/index.jsonl" | sort -u)" "[false,false]"
+eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "5"
+aif(){ jq -r 'select(.session_id=="dup") | "\(.goal) \(.summary)"' "$AI/canon4/index.jsonl"; }
+eq "index AI4: the first goal and summary line of the section wins" "$(aif)" "firstword firstsum"
+sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
+AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
 sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
-AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|4"
+AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
 sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
+# AI5: the documented query is bounded: newest first, 20 rows, short pieces, and it says what it cut
+AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
+for i in {10..34}; do printf -- '---\nsession_id: r%s\nnode: testnode\nname: n%s\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword %s\n' "$i" "$i" "$i" "$AILONG" > "$AIS/r$i.md"; done
+STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon5" bash "$STK" index >/dev/null 2>&1
+ai5(){ jq -rn --arg q MANYWORD "${1:-$AIQ}" "$AI/canon5/index.jsonl"; }
+ai5 > "$AI/q.out"
+eq "query AI5: 20 rows, newest first" "$(grep -c manyword "$AI/q.out")|$(sed -n '1p;20p' "$AI/q.out" | cut -f2 | tr '\n' ' ')" "20|r34 r15 "
+eq "query AI5: the last line says how many were cut" "$(tail -1 "$AI/q.out")" "5 more rows cut: narrow the term"
+eq "query AI5: node, id, name, date and 100 characters of text" "$(awk -F'\t' 'NR==1{print $1, $2, $3, $4, length($5), NF}' "$AI/q.out")" "testnode r34 n34 2034-06-01 100 5"
+AIM=${AIQ/length > 20/length > 999}; eq "mutation AI5: without the notice a cut answer reads as complete" "$(ai5 "$AIM" | grep -c 'rows cut')" "0"
+head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon5/index.jsonl"; ai5 > "$AI/q.out"
+eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
