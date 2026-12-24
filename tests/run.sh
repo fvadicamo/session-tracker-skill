@@ -2212,6 +2212,29 @@ ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state 
 ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
 ahmut 'any(ours[f] > theirs[f] for f in FIELDS)' 'False'; ahm "AH4: without the comparison cost-state looks complete" more .cost_state.coverage '"partial"'
 
+echo "== AI: results that read as nothing wrong (check without a map, dashboard without an index, goal and summary in the index) =="
+AI="$T/ai"; mkdir -p "$AI/claude/projects/-x-foo-repo" "$AI/mut/bin" "$AI/empty"; cp -R "$H" "$AI/mut/helpers"; ln -s "$H/../references" "$AI/mut/references"
+printf 'contexts:\n  foo-repo: foo\n' > "$AI/map.yaml"
+# AI1: check without --naming-map is "not checked" (2), not a pass
+ain(){ AIO=$($PY "${AIH:-$H}/naming.py" check --cwd /x/foo-repo --naming-md "$H/../references/naming.md" "$@" 2>/dev/null); AIRC=$?; }
+ain --name bar-x-fix
+if [ "$AIRC" = 2 ] && has "$AIO" "subject not checked" && has "$AIO" "--naming-map"; then ok "naming AI1: without --naming-map exit 2, says what to pass"; else ko "naming AI1: rc=$AIRC $AIO"; fi
+ain --name foo-x-fix --naming-map ""; eq "naming AI1: an empty --naming-map is the same" "$AIRC" "2"
+ain --name wip-x-fix; eq "naming AI1: a record invariant is still a rejection without a map" "$AIRC" "1"
+ain --name foo-x-fix --naming-map "$AI/map.yaml"; eq "naming AI1: control, with the map the right subject passes" "$AIRC" "0"
+ain --name bar-x-fix --naming-map "$AI/map.yaml"; eq "naming AI1: control, with the map the wrong subject is rejected" "$AIRC" "1"
+ain --name bar-x-fix --naming-map "$AI/no-such-map.yaml"; eq "naming AI1: control, a default map that does not exist keeps the generic rules" "$AIRC" "0"
+sedi 's/^    if not a.naming_map:$/    if False:/' "$AI/mut/helpers/naming.py"
+AIH="$AI/mut/helpers"; ain --name bar-x-fix; unset AIH
+eq "mutation AI1: without the guard the unchecked subject exits 0" "$AIRC" "0"
+# AI2: close always passes the map path: same behaviour as before, with and without a map file
+printf '{"type":"user","timestamp":"2026-06-07T08:00:00Z","cwd":"/x/foo-repo","uuid":"u1"}\n' > "$AI/claude/projects/-x-foo-repo/ai000000-0000-0000-0000-000000000001.jsonl"
+aic(){ AIO=$(STK_LOCAL="$AI/$1" CLAUDE_DIR="$AI/claude" STK_CANON_PATH="$AI/canon" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --name "$2" 2>&1); AIRC=$?; }
+mkdir -p "$AI/nomap" "$AI/withmap"; cp "$AI/map.yaml" "$AI/withmap/naming-map.yaml"
+aic nomap bar-x-fix; if [ "$AIRC" = 0 ] && ! has "$AIO" "not runnable"; then ok "close AI2: without a map on the node the guard runs and accepts"; else ko "close AI2: rc=$AIRC $AIO"; fi
+aic withmap bar-x-fix; if [ "$AIRC" != 0 ] && has "$AIO" "not the subject 'foo'"; then ok "close AI2: with a map the wrong subject is refused"; else ko "close AI2: rc=$AIRC $AIO"; fi
+aic withmap foo-x-fix; eq "close AI2: with a map the right subject is accepted" "$AIRC" "0"
+
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
