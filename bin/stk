@@ -34,9 +34,10 @@
 #                 (the default) it stops after the index. The commit carries the
 #                 records and the events split per session (<node>/events/<xx>/<id>.jsonl);
 #                 index.jsonl and <node>/events.jsonl stay on disk, gitignored.
-#                 Without an upstream for the current branch (no remote, detached HEAD) it
-#                 commits, says so and exits 0. A failed push exits 3 (committed, not
-#                 pushed; the next publish retries it). --no-push for the local
+#                 Where git has no destination (no remote, detached HEAD, no upstream and no
+#                 setting that pushes without one) it commits, says so and exits 0. A
+#                 failed push exits 3 (committed, not pushed; the next publish retries
+#                 it). --no-push for the local
 #                 commit only (deliberate staging). index and commit are serialized
 #                 via flock (see STK_CANON_LOCK). --push is accepted as a synonym
 #                 of the default.
@@ -890,19 +891,33 @@ migrate() {
 rc=0; ( migrate ) || rc=$?; rm -f "$gitdir/stk-index.$$"
 if [ "$rc" = 0 ] && [ -n "$(tracked)" ]; then untrack || rc=$?; fi
 [ "$rc" = 0 ] || { echo "[stk] publish: cannot untrack the index and the event logs, nothing committed" >&2; exit 1; }
-# What the push lacks, empty if the current branch has an upstream. The configuration decides, not the
-# remote-tracking ref: that one can be missing and the push still creates it.
-no_upstream() {
-    local b
+# What the push lacks, empty if git has somewhere to push the current branch. With an upstream the push
+# runs and git has the last word. Without one git is asked: a dry run with every transport refused goes
+# through its own rules (push.default, push.autoSetupRemote, remote.pushDefault, pushRemote) and stops
+# before the network, so reaching the transport means that there is a destination.
+no_destination() {
+    local b probe
     b=$(git -C "$root" symbolic-ref -q --short HEAD) || { echo "HEAD is detached, check out a branch with an upstream"; return 0; }
     [ -n "$(git -C "$root" config "branch.$b.remote")" ] && [ -n "$(git -C "$root" config "branch.$b.merge")" ] && return 0
+    probe=$(GIT_ALLOW_PROTOCOL=none LC_ALL=C git -C "$root" push --dry-run 2>&1)
+    [[ $probe != *transport*not\ allowed* ]] || return 0
     if [ -z "$(git -C "$root" remote)" ]; then echo "no remote and no upstream for branch $b: git remote add <remote> <url>, then git push -u <remote> $b"
     else echo "branch $b has no upstream: git push -u <remote> $b"; fi
 }
-# Commits that the upstream does not have; without a remote-tracking ref of it, commits on no remote.
+# Commits the push has not delivered, counted from the first of these that exists: what git says it
+# pushes to, the branch on a push remote set apart from the upstream, the upstream. With none of them,
+# commits on no remote.
 pending() {
-    if git -C "$root" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then [ "$(git -C "$root" rev-list --count '@{u}..HEAD')" -gt 0 ]
-    else [ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>/dev/null)" ]; fi
+    local b r ref
+    if b=$(git -C "$root" symbolic-ref -q --short HEAD); then
+        r=$(git -C "$root" config "branch.$b.pushRemote" || git -C "$root" config remote.pushDefault)
+        for ref in "$(git -C "$root" for-each-ref --format='%(push)' "refs/heads/$b")" "${r:+refs/remotes/$r/$b}" '@{u}'; do
+            if [ -n "$ref" ] && git -C "$root" rev-parse -q --verify "$ref" >/dev/null 2>&1; then
+                [ "$(git -C "$root" rev-list --count "$ref..HEAD")" -gt 0 ]; return
+            fi
+        done
+    fi
+    [ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>/dev/null)" ]
 }
 # push_commits <suffix of the ok line>. A failed push exits 3, which nothing else in publish uses:
 # committed, not pushed. The text of git goes under the failure line, without the user and password
@@ -910,7 +925,7 @@ pending() {
 # substitution: a helper left in the background by ssh would keep a pipe open.
 push_commits() {
     local missing out rc=0
-    missing=$(no_upstream)
+    missing=$(no_destination)
     if [ -n "$missing" ]; then
         echo "[stk] publish: the commit is local, not pushed: $missing (--no-push silences this)"; return 0
     fi

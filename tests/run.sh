@@ -2270,11 +2270,31 @@ AJRC=0; AJOUT=$(AJENV PATH="$AJ/bin:$PATH" STK_CANON_MODE=ssh STK_CANON_HOST=hub
 if [ "$AJRC" = 3 ] && has "$AJOUT" "push FAILED"; then ok "push AJ7: canon_mode=ssh keeps exit 3"; else ko "push AJ7: ssh: rc=$AJRC $AJOUT"; fi
 AJRC=0; AJOUT=$(AJENV PATH="$AJ/bin:$PATH" STK_LOCAL="$AJ/d/local" STK_CANON_PATH="$AJ/d/repo/store" bash "$STK" -u testnode publish 2>&1) || AJRC=$?
 if [ "$AJRC" = 3 ] && has "$AJOUT" "push FAILED"; then ok "push AJ7: stk -u <alias> publish keeps exit 3"; else ko "push AJ7: -u: rc=$AJRC $AJOUT"; fi
+# git settings that push a branch without upstream keep pushing, and their retry follows the same rule
+# ajremote <store> <name>...: empty bare remotes, no upstream
+ajremote(){ local n="$1" r; shift; for r in "$@"; do git init -q --bare "$AJ/$n/$r.git"; ajg "$n" remote add "$r" "$AJ/$n/$r.git"; done; }
+ajtip(){ git -C "$AJ/$1/$2.git" rev-parse -q --verify refs/heads/main 2>/dev/null; }
+# ajsent <label> <store> <remote>: the last publish pushed, and the remote holds HEAD
+ajsent(){ if [ "$AJRC" = 0 ] && has "$AJOUT" "push ok" && [ "$(ajtip "$2" "$3")" = "$(ajg "$2" rev-parse HEAD)" ]; then ok "push AJ9: $1 pushes"; else ko "push AJ9: $1: rc=$AJRC $AJOUT"; fi; }
+ajnew s1; ajremote s1 origin; ajg s1 config push.autoSetupRemote true; aj s1; ajsent "push.autoSetupRemote" s1 origin
+ajnew s2; ajremote s2 fork; ajg s2 config push.default current; aj s2; ajsent "push.default=current" s2 fork
+ajnew s3; ajremote s3 origin; ajg s3 config push.default matching; ajg s3 commit -q --allow-empty -m base; ajg s3 push -q origin main >/dev/null 2>&1; aj s3; ajsent "push.default=matching" s3 origin
+ajnew s4; ajremote s4 origin fork; ajg s4 config remote.pushDefault fork; aj s4; ajsent "remote.pushDefault" s4 fork
+ajnew s5; ajremote s5 origin fork; ajg s5 config branch.main.pushRemote fork; aj s5; ajsent "branch.<name>.pushRemote" s5 fork
+ajnew s6; ajremote s6 origin; ajg s6 config push.default nothing; aj s6
+if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed: branch main has no upstream" && [ -z "$(ajtip s6 origin)" ]; then ok "push AJ9: control, push.default=nothing without upstream is the notice"; else ko "push AJ9: nothing: rc=$AJRC $AJOUT"; fi
+# retry without upstream: git has a destination, so an unchanged publish pushes
+ajnew s7; ajremote s7 origin; ajg s7 config push.default current; mv "$AJ/s7/origin.git" "$AJ/s7/away"; aj s7; AJ7=$AJRC; mv "$AJ/s7/away" "$AJ/s7/origin.git"; aj s7
+if [ "$AJ7" = 3 ] && has "$AJOUT" "no changes to commit"; then ajsent "the retry under push.default=current" s7 origin; else ko "push AJ9: retry setup: rc=$AJ7 $AJOUT"; fi
+# a push remote apart from the upstream: the upstream stays behind, which is not a pending push
+ajnew s8; ajremote s8 origin fork; ajg s8 commit -q --allow-empty -m base; ajg s8 push -q -u origin main >/dev/null 2>&1; ajg s8 config remote.pushDefault fork; aj s8; ajsent "a push remote apart from the upstream" s8 fork
+aj s8
+if [ "$AJRC" = 0 ] && ! has "$AJOUT" "push ok"; then ok "push AJ9: control, delivered to the push remote is not pending although the upstream is behind"; else ko "push AJ9: triangular idle: rc=$AJRC $AJOUT"; fi
 # mutations
 ajmut(){ mkmut "aj$1" "" "" ""; sedi "$2" "$T/mut-aj$1/bin/stk"; AJSTK="$T/mut-aj$1/bin/stk"; if cmp -s "$STK" "$AJSTK"; then ko "mutation AJ: sed $1 changed nothing"; fi; }
 ajmut up 's/if \[ -n "$missing" \]; then$/if false; then/'; ajnew m1; aj m1
 if [ "$AJRC" = 3 ]; then ok "mutation AJ1: without the upstream check a store with no remote fails at every publish"; else ko "mutation AJ1: rc=$AJRC $AJOUT"; fi
-ajmut ref 's/else \[ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>\/dev\/null)" \]; fi$/else false; fi/'; aj a
+ajmut ref 's/^    \[ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>\/dev\/null)" \]$/    false/'; aj a
 if [ "$AJRC" = 0 ] && ! has "$AJOUT" "not pushed"; then ok "mutation AJ1: without the count of commits on no remote the unchanged publish says nothing"; else ko "mutation AJ1: unchanged: rc=$AJRC $AJOUT"; fi
 ajmut code 's/|| exit 3$/|| exit 1/'; ajnew m2; ajbare m2; rm -rf "$AJ/m2/remote.git"; aj m2
 if [ "$AJRC" = 1 ]; then ok "mutation AJ4: without the dedicated code a failed push reads like any failure"; else ko "mutation AJ4: rc=$AJRC"; fi
@@ -2283,6 +2303,10 @@ if has "$AJOUT" "FAKETOKEN"; then ok "mutation AJ5: without the filter the token
 ajmut rsync 's/_rsync_or_die "publish: the node.s slice" //g'
 AJP="$PATH"; PATH="$AJ/bin3:$PATH"; aj a; PATH="$AJP"
 if [ "$AJRC" = 3 ]; then ok "mutation AJ6: with a bare rsync its exit 3 reads as committed, not pushed"; else ko "mutation AJ6: rc=$AJRC $AJOUT"; fi
+ajmut ask '/^    probe=$(GIT_ALLOW_PROTOCOL=none/d'; ajnew s9; ajremote s9 origin; ajg s9 config push.autoSetupRemote true; aj s9
+if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed" && [ -z "$(ajtip s9 origin)" ]; then ok "mutation AJ9: without asking git a store that can push stops pushing"; else ko "mutation AJ9: rc=$AJRC $AJOUT"; fi
+ajmut apart 's/"${r:+refs\/remotes\/$r\/$b}" //'; aj s8
+if has "$AJOUT" "push ok"; then ok "mutation AJ9: without the push remote's branch a delivered commit is pushed again"; else ko "mutation AJ9: apart: rc=$AJRC $AJOUT"; fi
 unset AJSTK
 
 echo

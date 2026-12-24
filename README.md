@@ -254,9 +254,10 @@ history, the push comes later (`stk publish`, or a manual push of the repo).
 
 When the push cannot happen, the commit is still there:
 
-- **no upstream** for the current branch (no remote, a remote without upstream, or a detached
-  HEAD): `publish` skips the push, says that the commit is local and what is missing, and exits 0;
-  it repeats the notice as long as commits are on no remote (`--no-push` silences it);
+- **git has no destination** (no remote, a detached HEAD, or no upstream and no setting that
+  pushes without one, such as `push.autoSetupRemote`, `push.default=current` or a push remote):
+  `publish` skips the push, says that the commit is local and what is missing, and exits 0; it
+  repeats the notice while there are commits to deliver (`--no-push` silences it);
 - **the push fails**: `publish` prints git's own error under the failure line (without the user
   and password of a URL) and **exits 3**, a code it uses for nothing else; rerunning `publish`
   retries the push. There is no automatic retry.
