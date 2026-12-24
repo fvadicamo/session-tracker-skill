@@ -2463,7 +2463,8 @@ akrun note --session "$V1" --kind past x
 eq "AK: a long record does not end note in SIGPIPE" "$AKRC" "0"
 akmut pipe "sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' \"\$rec\")" "sed -n 's/^project_path:[[:space:]]*//p' \"\$rec\" | head -1)"
 akrun note --session "$V1" --kind past x
-eq "mutation AK: with head the long record ends in 141" "$AKRC" "141"
+# 141, or the write error of sed where the caller ignores SIGPIPE (a CI runner)
+if [ "$AKRC" != 0 ]; then ok "mutation AK: with head the long record ends note with an error"; else ko "mutation AK: with head the long record passes"; fi
 AKSTK=""; rm "$AKS/-rec/$V1.md"
 
 # an agent file directly in a project folder is not a session, typed whole either
