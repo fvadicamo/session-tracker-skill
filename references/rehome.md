@@ -90,7 +90,7 @@ mv "$OLD/$SID.jsonl.new" "$NEW/$SID.jsonl" && chmod 600 "$NEW/$SID.jsonl" \
 
 # 4. publication: publish ALREADY does sync + index, and with canon_git=auto it commits and
 #    PUSHES by default (with the product default, canon_git=off, it stops after the index);
-#    exit 3 = committed, push failed: rerun it
+#    exit 3 = committed, push failed: fix the cause, then rerun it
 stk publish            # --no-push for the local commit only
 ```
 

@@ -258,9 +258,12 @@ When the push cannot happen, the commit is still there:
   pushes without one, such as `push.autoSetupRemote`, `push.default=current` or a push remote):
   `publish` skips the push, says that the commit is local and what is missing, and exits 0; it
   repeats the notice while there are commits to deliver (`--no-push` silences it);
-- **the push fails**: `publish` prints git's own error under the failure line (without the user
-  and password of a URL) and **exits 3**, a code it uses for nothing else; rerunning `publish`
-  retries the push. There is no automatic retry.
+- **the push fails**: git's own messages are printed as they come, then the failure line, and
+  `publish` **exits 3**, a code it uses for nothing else. The commit is done: fix the cause, then
+  rerun `publish` to push it. There is no automatic retry;
+- **git succeeds but leaves HEAD out** (`push.default=matching` without the branch on the remote,
+  a `remote.<name>.push` refspec for other branches): `publish` says that the commit is local and
+  not pushed, and exits 0.
 
 Details of the commit:
 
