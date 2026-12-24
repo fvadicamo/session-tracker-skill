@@ -2277,18 +2277,41 @@ sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$S
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
 sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
-# AI5: the documented query is bounded: newest first, 20 rows, short pieces, and it says what it cut
+# AI5: the documented query is bounded: dated rows newest first, 20 rows, short pieces, and it says what it cut
 AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
 for i in {10..34}; do printf -- '---\nsession_id: r%s\nnode: testnode\nname: n%s\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword %s\n' "$i" "$i" "$i" "$AILONG" > "$AIS/r$i.md"; done
 STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon5" bash "$STK" index >/dev/null 2>&1
 ai5(){ jq -rn --arg q MANYWORD "${1:-$AIQ}" "$AI/canon5/index.jsonl"; }
 ai5 > "$AI/q.out"
 eq "query AI5: 20 rows, newest first" "$(grep -c manyword "$AI/q.out")|$(sed -n '1p;20p' "$AI/q.out" | cut -f2 | tr '\n' ' ')" "20|r34 r15 "
-eq "query AI5: the last line says how many were cut" "$(tail -1 "$AI/q.out")" "5 more rows cut: narrow the term"
+eq "query AI5: the last line says how many were cut" "$(tail -1 "$AI/q.out")" "5 more rows cut, 0 of them undated: narrow the term"
 eq "query AI5: node, id, name, date and 100 characters of text" "$(awk -F'\t' 'NR==1{print $1, $2, $3, $4, length($5), NF}' "$AI/q.out")" "testnode r34 n34 2034-06-01 100 5"
 AIM=${AIQ/length > 20/length > 999}; eq "mutation AI5: without the notice a cut answer reads as complete" "$(ai5 "$AIM" | grep -c 'rows cut')" "0"
 head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon5/index.jsonl"; ai5 > "$AI/q.out"
 eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
+# AI6: records without a date (the ones close creates) sort last: the notice says they were cut
+AIS="$AI/canon6/testnode/-p"; mkdir -p "$AIS"
+ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>&1; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
+aiold(){ printf -- '---\nsession_id: r%s\nnode: testnode\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword\n' "$1" "$1" > "$AIS/r$1.md"; }
+for i in {10..29}; do aiold "$i"; done
+# today's session, as close --summary writes it: no date at all
+STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "manyword today" >/dev/null 2>&1
+cp "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md "$AIS/today.md"
+ai6
+eq "query AI6: 20 old dated records and today's undated one: the notice says an undated row was cut" "$(grep -c 'today' "$AI/q.out")|$(tail -1 "$AI/q.out")" "0|1 more rows cut, 1 of them undated: narrow the term"
+AIM=${AIQ/', \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated'/}; ai6 "$AIM"
+eq "mutation AI6: without the count the cut undated row is not told" "$(grep -c 'rows cut' "$AI/q.out")|$(grep -c 'undated' "$AI/q.out")" "1|0"
+rm "$AIS"/r1[0-9].md "$AIS"/r2[2-9].md
+for i in u1 u2; do printf -- '---\nsession_id: %s\nlast_activity_at: ""\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/$i.md"; done
+ai6
+eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2 "$AI/q.out" | head -2 | tr '\n' ' ')|$(awk -F'\t' '$4==""' "$AI/q.out" | grep -c .)|$(grep -c . "$AI/q.out")" "r21 r20 |3|5"
+# a name or a date of the wrong type does not stop jq before the notice
+for i in {10..19} {22..38}; do aiold "$i"; done
+printf -- '---\nsession_id: bad\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' > "$AIS/bad.md"
+ai6
+eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2=="bad"{print $3, $4}' "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
+AIM=${AIQ//| tostring/}; ai6 "$AIM"
+eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

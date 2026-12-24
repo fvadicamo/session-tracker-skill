@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - `index.jsonl` carries `goal` and `summary` of each record, so the documented "where did I discuss
   Y" query finds them; before, it matched nothing and read as "never discussed". The query in
-  `SKILL.md` is now a compact list, newest first, that says when rows were cut (#34).
+  `SKILL.md` is now a compact list, dated records newest first and undated ones after them, that says when rows were cut
+  and how many of those have no date (#34).
 - Upgrading: `stk index` or `stk publish` covers the existing records. Every publish rebuilds the
   whole index with the version of the node that runs it: upgrade every node, or one still on 2.2.0
   drops the two fields again.
