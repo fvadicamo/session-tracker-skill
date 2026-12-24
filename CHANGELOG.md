@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `--session` in `close`, `note`, `branch` and `link --pilot` needs the id of a known session of
+  this node, or a unique prefix of one. Unknown and ambiguous ids, and sessions that only another
+  node has, are refused with exit 1 and nothing is written; before, they silently created a stray
+  record (#9). `close` and `note` accept `--allow-unknown` to create a stub on purpose; `--current`
+  is unchanged. In a batch `close`, an unresolved id is skipped and the exit is 1.
+
 ### Fixed
 
 - `index.jsonl` carries `goal` and `summary` of each record, so the documented "where did I discuss
@@ -19,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   traceback (#3).
 - `helpers/naming.py check` without `--naming-map` exits 2 and says that the subject was not
   checked, instead of 0. `stk close` always passes the map and does not change (#1).
+- A stub under `_unindexed` whose id is the beginning of a real session's id no longer takes that
+  session's place in `close` and `note` (#9).
+- `branch` no longer writes a second record for a session whose transcript is gone, and a subagent
+  file is not accepted as a session.
 
 ## [2.2.0] - 2026-12-24
 

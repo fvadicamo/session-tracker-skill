@@ -160,7 +160,7 @@ new events (from the watermark) and ask: new open tasks? a new branch? a status 
 the record. Run by hand or on a schedule for a dormancy sweep.
 
 ### Notes between passes (no LLM)
-`stk note --current --kind <intent|past|present|future> "<text>"` (or `--session <id>`).
+`stk note --current --kind <intent|past|present|future> "<text>"` (or `--session <id|unique prefix>`).
 Immediate append to the shard plus a stub md, without waiting for a pass. Capture the intent
 while it is fresh.
 
@@ -302,8 +302,8 @@ When the user says "close this session" (even with open questions left), run thi
 before invoking `stk close`:
 
 1. **Identify the session**: normally the current one (`stk close --current`); otherwise
-   `--session <id>`. To close several sessions with the **same** outcome at once (drop a group
-   of empty artifacts, mark a series of experiments `done`) repeat `--session <id>` (batch): they
+   `--session <id|unique prefix>` (unknown is refused; `--allow-unknown` stubs it). To close several
+   sessions with the **same** outcome (empty artifacts, a series of experiments) repeat it (batch): they
    share `--status/--add-tag/--add-link/--rationale`, while the per-session fields
    (`--name/--class/--distill-target/--summary`) are rejected in a batch (do those one by one).
    For a session that lives on another node: `stk -u <alias> close --session <id> ...`.
