@@ -20,10 +20,11 @@
 #                 --session here, in close, branch (trunk side) and link --pilot takes the id of a
 #                 transcript or of a record (staging or canon mirror), or a prefix of exactly one of
 #                 them; an ambiguous prefix or an id that matches nothing is refused (exit 1, nothing
-#                 written), and so is a session that only the mirror has, under another node. A
-#                 record only under _unindexed, with no transcript, whose id begins another known id
-#                 is ignored. --allow-unknown (note and close) creates the orphan stub for an unknown
-#                 id. --current is never refused.
+#                 written), and so is a session that only the mirror has, under another node. A stub
+#                 (a record only under _unindexed, with no transcript) whose id begins the id of a
+#                 real session is ignored. --allow-unknown (note and close) creates the orphan stub
+#                 for an unknown id, also when only other stubs start with it. --current is never
+#                 refused.
 #   link  --pilot <id> --piloted <node>:<sid|?> [--label <s>] [--confidence <c>]
 #                 records (as an event) the pilot->piloted link. The materialization
 #                 of pilots[]/piloted_by[] in the records happens in the merge of the pass.
@@ -413,7 +414,8 @@ _sid_here() {
     for f in "$STK_LOCAL"/canon/*/*/"$sid".md; do
         [[ -f "$f" ]] || continue
         f="${f%/*}"; f="${f%/*}"; f="${f##*/}"
-        SID_ERR="'$sid' is a session of node $f (canon mirror), not of $node: act on it there (stk -u $f close|note)"
+        SID_ERR="'$sid' is a session of node $f (canon mirror), not of $node: run the command on that node"
+        SID_HINT=" (close and note also work from here: stk -u $f close|note, where $f is your ssh alias for that node)"
         return 1
     done
     return 0
@@ -421,9 +423,9 @@ _sid_here() {
 
 # _resolve_sid <typed> [allow-unknown]: the session that `--session <typed>` names, in
 # RESOLVED_SID. A transcript or record with exactly that id wins; otherwise the one session whose
-# id starts with it. One exception: a record found only under _unindexed, with no transcript,
-# whose id is the beginning of another known id is a leftover stub of a mistyped or shortened id:
-# it neither wins nor counts. Returns 1 with the reason in SID_ERR on an ambiguous prefix, on a
+# id starts with it. A record found only under _unindexed, with no transcript, is a stub. A stub
+# whose id begins the id of a real session is a leftover of a mistyped or shortened id: it neither
+# wins nor counts. With allow-unknown, a prefix that only stubs start with is a new id. Returns 1 with the reason in SID_ERR on an ambiguous prefix, on a
 # session of another node, or on an id that matches nothing unless allow-unknown is set. An id is
 # data, never a pattern: it is quoted in the globs and compared as a literal string.
 _resolve_sid() {
@@ -437,17 +439,19 @@ _resolve_sid() {
     for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
     for f in "$STK_LOCAL/canon/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
     # Every known id that starts with the typed one, without the leftover stubs. -L and the
-    # trailing slash: symlinked folders are followed, as the globs above do. The first awk marks
-    # an id 1 if it has a transcript or a record outside _unindexed; sorted, an id comes right
-    # before the longer ones that start with it, and the second awk drops it there if marked 0.
+    # trailing slash: symlinked folders are followed, as the globs above do. s[id] is 1 for a real
+    # session (a transcript, or a record outside _unindexed; a project folder is never _unindexed),
+    # 0 for a stub.
     m=$( { find -L "$CLAUDE_DIR/projects/" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -name 'agent-*' 2>/dev/null || true
            find -L "$SHARD/" -mindepth 2 -maxdepth 2 -name '*.md' 2>/dev/null || true
            find -L "$STK_LOCAL/canon/" -mindepth 3 -maxdepth 3 -name '*.md' 2>/dev/null || true
-         } | P="$typed" awk '{ k = split($0, a, "/"); id = a[k]; t = sub(/\.jsonl$/, "", id); sub(/\.md$/, "", id)
+         } | P="$typed" NEW="$allow" awk '{ k = split($0, a, "/"); id = a[k]; sub(/\.(jsonl|md)$/, "", id)
                  if (index(id, ENVIRON["P"]) != 1) next
-                 if (t || a[k-1] != "_unindexed") s[id] = 1; else s[id] += 0 }
-               END { for (id in s) print id "\t" s[id] }' | LC_ALL=C sort \
-           | awk -F '\t' 'prev != "" && (solid + 0 || index($1, prev) != 1) { print prev } { prev = $1; solid = $2 } END { if (prev != "") print prev }' )
+                 if (a[k-1] != "_unindexed") { s[id] = 1; real = 1 } else s[id] += 0 }
+               END { if (ENVIRON["NEW"] != "" && !real && !(ENVIRON["P"] in s)) exit
+                     for (i in s) { drop = 0
+                         if (!s[i]) for (j in s) if (s[j] && j != i && index(j, i) == 1) { drop = 1; break }
+                         if (!drop) print i } }' | LC_ALL=C sort )
     case $'\n'"$m"$'\n' in *$'\n'"$typed"$'\n'*) m="$typed";; esac
     if [[ -z "$m" ]]; then
         SID_ERR="no session '$typed': no transcript and no record has that id or starts with it"

@@ -162,10 +162,12 @@ paths with real ones.
 this node, one with a transcript or a record (staging, or this node's part of the canon mirror), or
 a prefix that only one id starts with. An ambiguous prefix or an unknown id is refused (exit 1,
 nothing written). A session that the mirror has only under another node is refused too: act on it
-there, with `stk -u <node> close` or `note`. A record that sits only under `_unindexed`, has no
-transcript and whose id is the beginning of another one (a stub left by a shortened id) is ignored.
-`--current` is never refused. To create an orphan stub for an id that has neither transcript nor
-record, pass `--allow-unknown` to `note` or `close`.
+on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
+`<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
+that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
+session's id is ignored. `--current` is never refused. To create an orphan stub for an id that has
+neither transcript nor record, pass `--allow-unknown` to `note` or `close`: it also creates it when
+only other stubs start with that id.
 
 **See what is still open (the typical question):**
 ```sh

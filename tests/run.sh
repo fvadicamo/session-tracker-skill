@@ -2415,6 +2415,52 @@ akmut hook '--session ${sid} --allow-unknown --kind' '--session ${sid} --kind'
 akcmd; eq "mutation AK: without the flag the hook's command is refused" "$AKRC" "1"
 AKSTK=""; akcmd
 eq "AK: the hook's command records the intent without the transcript" "$AKRC|$(akev "$AKH" note)" "0|1"
+# the stub rule sets a stub aside only for a real session, never for another stub
+akrun note --session import --allow-unknown --kind past a; akrun note --session import-2 --allow-unknown --kind past b
+akrun close --session import --status done
+eq "AK: of two stubs made on purpose the typed one is closed" "$AKRC|$(fmget "$AKS/_unindexed/import.md" status)|$(fmget "$AKS/_unindexed/import-2.md" status)" "0|done|unknown"
+akmut stubs 'if (s[j] && j != i' 'if (j != i'
+akrun close --session import --status dropped
+eq "mutation AK: if a stub sets a stub aside the other one is closed" "$(fmget "$AKS/_unindexed/import-2.md" status)" "dropped"
+AKSTK=""; rm "$AKS/_unindexed/import.md"
+akrun note --session import --kind past a
+if [ "$AKRC" = 0 ] && has "$AKO" "testnode:import-2"; then ok "AK: a plain prefix of the only stub resolves to it, like any unique prefix"; else ko "AK: plain prefix of a stub: $AKO"; fi
+akmut newid 'ENVIRON["NEW"] != "" && !real' '0 && !real'
+akrun note --session import --allow-unknown --kind past a
+if has "$AKO" "testnode:import-2" && [ ! -e "$AKS/_unindexed/import.md" ]; then ok "mutation AK: without the rule --allow-unknown writes on the other stub"; else ko "mutation AK: new id mutant: $AKO"; fi
+AKSTK=""; akrun note --session import --allow-unknown --kind past a
+if [ "$AKRC" = 0 ] && has "$AKO" "testnode:import" && ! has "$AKO" "testnode:import-2" && [ -f "$AKS/_unindexed/import.md" ]; then ok "AK: --allow-unknown creates the typed id when only a longer stub has it"; else ko "AK: allow-unknown new id: $AKO"; fi
+
+# the other-node message: -u is offered for close and note only
+AK0=$(aksnap)
+akrefused "link on another node's session" "run the command on that node" link --pilot "$O1" --piloted other:x
+if ! has "$AKO" "stk -u"; then ok "AK: link is not told to use -u"; else ko "AK: link message: $AKO"; fi
+akrefused "branch on another node's session" "run the command on that node" branch --session "$O1" --name t
+if ! has "$AKO" "stk -u"; then ok "AK: branch is not told to use -u"; else ko "AK: branch message: $AKO"; fi
+akrefused "close on another node's session names the ssh alias" "stk -u other close|note, where other is your ssh alias" close --session "$O1" --status done
+
+# the node check, one place at a time: a transcript here, then a staging record, each with a mirror record elsewhere
+N1=ac000000-0000-0000-0000-000000000001; aktr "$N1"; akrec "$AKM/other/-m/$N1.md"
+N2=ad000000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$N2.md"; akrec "$AKM/other/-m/$N2.md"
+akmut heretr '    _sid_transcript "$sid" && return 0
+' ''
+AK0=$(aksnap); akrefused "mutation, a node check that ignores the transcript" "a session of node other" note --session ac00 --kind past x
+AKSTK=""; akmut herest 'for f in "$SHARD"/*/"$sid".md "$STK_LOCAL' 'for f in "$STK_LOCAL'
+akrefused "mutation, a node check that ignores the staging record" "a session of node other" note --session ad00 --kind past x
+AKSTK=""
+for pair in "ac00:$N1:transcript" "ad00:$N2:staging record"; do
+    IFS=: read -r pre full what <<<"$pair"
+    akrun note --session "$pre" --kind past x
+    if [ "$AKRC" = 0 ] && has "$AKO" "testnode:$full"; then ok "AK: a $what here makes the session this node's"; else ko "AK: $what here: $AKO"; fi
+done
+
+# a transcript alone makes the longer session real for the stub rule
+T1=ae000000-0000-0000-0000-000000000001; aktr "$T1"; akrec "$AKS/_unindexed/ae000000.md"
+akmut trreal '{ k = split($0, a, "/"); id = a[k]; sub(' '{ k = split($0, a, "/"); id = a[k]; if (id ~ /\.jsonl$/) a[k-1] = "_unindexed"; sub('
+akrun note --session ae000000 --kind past x
+if has "$AKO" "testnode:ae000000" && ! has "$AKO" "testnode:$T1"; then ok "mutation AK: if a transcript does not count the leftover stub wins"; else ko "mutation AK: transcript mutant: $AKO"; fi
+AKSTK=""; akrun note --session ae000000 --kind past x
+if [ "$AKRC" = 0 ] && has "$AKO" "testnode:$T1"; then ok "AK: a session with only a transcript sets the stub aside"; else ko "AK: transcript-only session: $AKO"; fi
 kill "$AKG2" 2>/dev/null || true
 
 echo
