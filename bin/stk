@@ -25,7 +25,8 @@
 #                       mirror of the whole canon in $STK_LOCAL/canon
 #                       (global index.jsonl + all the nodes) for global queries.
 #                 publish: local shard -> canon (<canon_path>/<node>/).
-#   index         regenerates the global index.jsonl on the canon (uv+pyyaml).
+#   index         regenerates the global index.jsonl on the canon (uv+pyyaml): filterable
+#                 frontmatter fields, plus goal and summary from `## extracted`.
 #   publish [--no-push]
 #                 end-of-block batch: token usage of the node's sessions into their
 #                 records (`usage`, see references/schema.md) + sync publish + index and, only with
@@ -700,11 +701,22 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
         # the frontmatter ends at a delimiter LINE (same rule as helpers/config.py split_frontmatter;
         # inline because this script runs on the canon host, where the helpers are not): a `---`
         # inside a value is data
-        fm = re.split(r"(?m)^---[ \t]*$\n?", txt, maxsplit=2)[1]
-        data = yaml.safe_load(fm) or {}
+        parts = re.split(r"(?m)^---[ \t]*$\n?", txt, maxsplit=2)
+        data = yaml.safe_load(parts[1]) or {}
     except Exception as e:
         sys.stderr.write(f"[stk index] skip {md}: {e}\n"); continue
-    rows.append({k: data.get(k) for k in fields if k in data})
+    row = {k: data.get(k) for k in fields if k in data}
+    # goal and summary are lines of `## extracted` in the body, not frontmatter; the same words in
+    # `## user_notes` are not them. No text, no key.
+    section = ""
+    for ln in (parts[2] if len(parts) > 2 else "").splitlines():
+        if ln.startswith("## "):
+            section = ln[3:].strip()
+        elif section == "extracted":
+            k, sep, v = ln.partition(":")
+            if sep and k in ("goal", "summary") and v.strip():
+                row.setdefault(k, v.strip())
+    rows.append(row)
 rows.sort(key=lambda r: str(r.get("last_activity_at") or ""), reverse=True)
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)

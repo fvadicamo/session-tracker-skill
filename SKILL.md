@@ -227,7 +227,7 @@ local side.
 - *tree of X*: records with `forked_from.session_id == X` (the authoritative edge) plus the
   `pilots` branch. `children[]` is a convenience denormalization, materialized only when trunk
   and child fall in the same pass: navigate on `forked_from`, not on the reciprocal.
-- *where did I discuss Y*: text search on `goal` + `summary`.
+- *where did I discuss Y*: text search on `goal` + `summary`: `jq -c 'select((.goal // "") + " " + (.summary // "") | test("Y"; "i"))' index.jsonl`.
 - *find the session "X"* (by name): filter on `name` (indexed; reflects `/rename`, falls back
   to the AI title), then `goal` + `summary`.
 - *am I in the right place / where do I continue*: `stk where --current` (deterministic

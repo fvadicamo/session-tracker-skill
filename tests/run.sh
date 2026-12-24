@@ -1954,9 +1954,9 @@ mkdir -p "$T/af-canon12/testnode/-x-foo-repo"; AF12=ffff0000-0000-0000-0000-0000
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nproject: foo-repo\nproject_path: /x/foo-repo\nname: foo---bar\nname_source: user\nstatus: done\nstatus_source: user\nlast_activity_at: 2026-06-07T09:00:00Z\n---\n## extracted\n\n## user_notes\n' "$AF12" > "$T/af-canon12/testnode/-x-foo-repo/$AF12.md"
 af env STK_CANON_MODE=local STK_CANON_PATH="$T/af-canon12" STK_LOCAL="$T/af-local12" bash "$STK" index >/dev/null 2>&1
 eq "index AF12: a name with --- is indexed whole" "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | "\(.name) \(.status)"' "$T/af-canon12/index.jsonl")" "foo---bar done"
-mkmut index "" "" ""; sedi 's|fm = re.split(r"(?m)^---\[ \\t\]\*$\\n?", txt, maxsplit=2)\[1\]|fm = txt.split("---", 2)[1]|' "$T/mut-index/bin/stk"
+mkmut index "" "" ""; sedi 's|parts = re.split(r"(?m)^---\[ \\t\]\*$\\n?", txt, maxsplit=2)|parts = txt.split("---", 2)|' "$T/mut-index/bin/stk"
 af env STK_CANON_MODE=local STK_CANON_PATH="$T/af-canon12" STK_LOCAL="$T/af-local12" bash "$T/mut-index/bin/stk" index >/dev/null 2>&1
-if grep -q 'fm = txt.split("---", 2)\[1\]' "$T/mut-index/bin/stk" && [ "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")" != "foo---bar" ]; then ok "mutation AF12: the old split truncates the name in the index (AF12 measures the delimiter rule)"; else ko "mutation AF12: index mutant: $(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")"; fi
+if grep -q 'parts = txt.split("---", 2)' "$T/mut-index/bin/stk" && [ "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")" != "foo---bar" ]; then ok "mutation AF12: the old split truncates the name in the index (AF12 measures the delimiter rule)"; else ko "mutation AF12: index mutant: $(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")"; fi
 # hygiene: an empty stub whose project_path carries --- is still recognized as empty
 mkdir -p "$T/af-local13/shard/-x-a---b"; AF13=ffff0000-0000-0000-0000-0000000000c2
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nproject: a---b\nproject_path: /x/a---b\nstatus: unknown\nstatus_source: auto\nname: ""\nname_source: auto\nforked_from: null\n---\n## extracted\n\n## user_notes\n' "$AF13" > "$T/af-local13/shard/-x-a---b/$AF13.md"
@@ -2246,6 +2246,33 @@ if [ "$AIRC" = 0 ] && grep -q 'OPEN: 0 non-closed' "$AI/d.out"; then ok "dashboa
 rm "$AI/empty/index.jsonl"; sedi 's/^if not os.path.isfile(index):$/if False:/' "$AI/mut/helpers/dashboard.py"
 $PY "$AI/mut/helpers/dashboard.py" "$AI/empty" >/dev/null 2>"$AI/d.err"
 if grep -q Traceback "$AI/d.err"; then ok "mutation AI3: without the check it is a traceback"; else ko "mutation AI3: $(cat "$AI/d.err")"; fi
+# AI4: goal and summary of `## extracted` reach the index, and the query of SKILL.md finds them
+AIS="$AI/canon4/testnode/-p"; mkdir -p "$AIS"
+air(){ printf -- '---\nsession_id: %s\nstatus: done\n---\n%b' "$1" "$2" > "$AIS/$1.md"; }
+air both '## extracted\ngoal: tune the Zebraword cache\nsummary: x: quokkaword done\nopen: []\n\n## user_notes\n'
+air notes '## extracted\ngoal: \nopen: []\n\n## user_notes\ngoal: notesword\nsummary: notesword\n'
+air bare '## extracted\n\n## user_notes\n'
+# the record that close --summary itself writes
+STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "y: closedword" >/dev/null 2>&1
+sed 's/^session_id: .*/session_id: closed/' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/closed.md"
+aix(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon4" bash "${AISTK:-$STK}" index >/dev/null 2>"$AI/x.err" || ko "index AI4: $(cat "$AI/x.err")"; }
+# the jq program is the one printed in SKILL.md, with its placeholder Y replaced
+AIQ=$(sed -n "s/^- \*where did I discuss Y\*:.*\`jq -c '\(.*\)' index\.jsonl\`.*/\1/p" "$H/../SKILL.md")
+aiq(){ jq -c "${AIQ/Y/$1}" "$AI/canon4/index.jsonl" | jq -r .session_id | sort | tr '\n' ' '; }
+aix
+if has "$AIQ" 'test("Y"'; then ok "index AI4: the query is read from SKILL.md"; else ko "index AI4: query not found in SKILL.md: '$AIQ'"; fi
+eq "index AI4: the query finds a goal, ignoring case" "$(aiq zebraword)" "both "
+eq "index AI4: ... and a summary with a colon in it" "$(aiq quokkaword)" "both "
+eq "index AI4: ... and the summary written by close" "$(aiq closedword)" "closed "
+eq "index AI4: an absent term finds nothing" "$(aiq absentword)" ""
+eq "index AI4: the same words in user_notes are not goal or summary" "$(aiq notesword)" ""
+eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id!="both" and .session_id!="closed") | [has("goal"),has("summary")]' "$AI/canon4/index.jsonl" | sort -u)" "[false,false]"
+eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "4"
+sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
+AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|4"
+sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
+aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
+
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
