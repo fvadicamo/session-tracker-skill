@@ -20,7 +20,9 @@
 #                 --session here, in close, branch (trunk side) and link --pilot takes the id of a
 #                 transcript or of a record (staging or canon mirror), or a prefix of exactly one of
 #                 them; an ambiguous prefix or an id that matches nothing is refused (exit 1, nothing
-#                 written). --allow-unknown (note and close) creates the orphan stub for an unknown
+#                 written), and so is a session that only the mirror has, under another node. A
+#                 record only under _unindexed, with no transcript, whose id begins another known id
+#                 is ignored. --allow-unknown (note and close) creates the orphan stub for an unknown
 #                 id. --current is never refused.
 #   link  --pilot <id> --piloted <node>:<sid|?> [--label <s>] [--confidence <c>]
 #                 records (as an event) the pilot->piloted link. The materialization
@@ -387,30 +389,66 @@ _resolve_encoded() {
     [[ -z "$rec" ]] && rec=$(ls "$STK_LOCAL"/canon/*/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
     if [[ -n "$rec" ]]; then
         RESOLVED_ENCODED=$(basename "$(dirname "$rec")")
-        RESOLVED_CWD=$(sed -n 's/^project_path:[[:space:]]*//p' "$rec" | head -1)
+        # the first such line, by sed alone: with `| head -1` a long record ends in SIGPIPE
+        RESOLVED_CWD=$(sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' "$rec")
     fi
+    return 0
+}
+
+# _sid_transcript <sid>: 0 if a session has that transcript. A subagent file (agent-*) is not one.
+_sid_transcript() {
+    local f
+    [[ "$1" != agent-* ]] || return 1
+    for f in "$CLAUDE_DIR"/projects/*/"$1".jsonl; do [[ -f "$f" ]] && return 0; done
+    return 1
+}
+
+# _sid_here <sid> <node>: 1, with the reason in SID_ERR, if the session is known only in the canon
+# mirror under another node: a record written here would be a second one, and theirs would stay as
+# it is.
+_sid_here() {
+    local sid="$1" node="$2" f
+    _sid_transcript "$sid" && return 0
+    for f in "$SHARD"/*/"$sid".md "$STK_LOCAL/canon/$node"/*/"$sid".md; do [[ -f "$f" ]] && return 0; done
+    for f in "$STK_LOCAL"/canon/*/*/"$sid".md; do
+        [[ -f "$f" ]] || continue
+        f="${f%/*}"; f="${f%/*}"; f="${f##*/}"
+        SID_ERR="'$sid' is a session of node $f (canon mirror), not of $node: act on it there (stk -u $f close|note)"
+        return 1
+    done
     return 0
 }
 
 # _resolve_sid <typed> [allow-unknown]: the session that `--session <typed>` names, in
 # RESOLVED_SID. A transcript or record with exactly that id wins; otherwise the one session whose
-# id starts with it. Returns 1 with the reason in SID_ERR on an ambiguous prefix, or on an id that
-# matches nothing unless allow-unknown is set. An id is data, never a pattern: it is quoted in the
-# globs and compared as a literal string. Subagent transcripts are not sessions.
+# id starts with it. One exception: a record found only under _unindexed, with no transcript,
+# whose id is the beginning of another known id is a leftover stub of a mistyped or shortened id:
+# it neither wins nor counts. Returns 1 with the reason in SID_ERR on an ambiguous prefix, on a
+# session of another node, or on an id that matches nothing unless allow-unknown is set. An id is
+# data, never a pattern: it is quoted in the globs and compared as a literal string.
 _resolve_sid() {
-    local typed="$1" allow="${2:-}" f m n
+    local typed="$1" allow="${2:-}" f m n node
     RESOLVED_SID="$typed"; SID_HINT=""; SID_ERR="'$typed' is not a session id"
     case "$typed" in ''|.|..|*/*|*$'\n'*) return 1;; esac
-    # the whole id: no listing of the tree, and one loop per place, so a glob is expanded only if
-    # the earlier ones missed
-    for f in "$CLAUDE_DIR"/projects/*/"$typed".jsonl; do [[ -f "$f" ]] && return 0; done
-    for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" ]] && return 0; done
-    for f in "$STK_LOCAL"/canon/*/*/"$typed".md; do [[ -f "$f" ]] && return 0; done
-    # -L and the trailing slash: symlinked folders are followed, as the globs above do
+    # the whole id of a transcript, or of a record of this node in a project folder: no listing of
+    # the tree, and one loop per place, so a glob is expanded only if the earlier ones missed
+    _sid_transcript "$typed" && return 0
+    node=$(resolve_node)
+    for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
+    for f in "$STK_LOCAL/canon/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
+    # Every known id that starts with the typed one, without the leftover stubs. -L and the
+    # trailing slash: symlinked folders are followed, as the globs above do. The first awk marks
+    # an id 1 if it has a transcript or a record outside _unindexed; sorted, an id comes right
+    # before the longer ones that start with it, and the second awk drops it there if marked 0.
     m=$( { find -L "$CLAUDE_DIR/projects/" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -name 'agent-*' 2>/dev/null || true
            find -L "$SHARD/" -mindepth 2 -maxdepth 2 -name '*.md' 2>/dev/null || true
            find -L "$STK_LOCAL/canon/" -mindepth 3 -maxdepth 3 -name '*.md' 2>/dev/null || true
-         } | P="$typed" awk '{ sub(/.*\//, ""); sub(/\.(jsonl|md)$/, ""); if (index($0, ENVIRON["P"]) == 1) print }' | LC_ALL=C sort -u )
+         } | P="$typed" awk '{ k = split($0, a, "/"); id = a[k]; t = sub(/\.jsonl$/, "", id); sub(/\.md$/, "", id)
+                 if (index(id, ENVIRON["P"]) != 1) next
+                 if (t || a[k-1] != "_unindexed") s[id] = 1; else s[id] += 0 }
+               END { for (id in s) print id "\t" s[id] }' | LC_ALL=C sort \
+           | awk -F '\t' 'prev != "" && (solid + 0 || index($1, prev) != 1) { print prev } { prev = $1; solid = $2 } END { if (prev != "") print prev }' )
+    case $'\n'"$m"$'\n' in *$'\n'"$typed"$'\n'*) m="$typed";; esac
     if [[ -z "$m" ]]; then
         SID_ERR="no session '$typed': no transcript and no record has that id or starts with it"
         [[ -n "$allow" ]] || { SID_HINT=" (--allow-unknown creates an orphan stub for it)"; return 1; }
@@ -420,7 +458,7 @@ _resolve_sid() {
         return 1
     fi
     n=$(printf '%s\n' "$m" | wc -l | tr -d ' ')
-    if [[ "$n" -eq 1 ]]; then RESOLVED_SID="$m"; return 0; fi
+    if [[ "$n" -eq 1 ]]; then RESOLVED_SID="$m"; _sid_here "$m" "$node" || return 1; return 0; fi
     SID_ERR="'$typed' is ambiguous, $n sessions start with it: $(printf '%s\n' "$m" | awk 'NR<=5' | tr '\n' ' ')"
     [[ "$n" -le 5 ]] || SID_ERR="$SID_ERR(and $((n - 5)) more)"
     return 1
@@ -1188,12 +1226,7 @@ cmd_branch() {
     local node; node=$(resolve_node)
     local f encoded cwd
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
-    if [[ -n "$f" ]]; then
-        encoded=$(basename "$(dirname "$f")")
-        cwd=$(jq -rn 'reduce inputs as $e (null; if $e.cwd!=null then $e.cwd else . end)' "$f" 2>/dev/null)
-    else
-        encoded="_unindexed"; cwd=""
-    fi
+    _resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
     mkdir -p "$SHARD/$encoded"
     local helpers; helpers=$(_helpers_dir)
@@ -1544,7 +1577,7 @@ cmd_hook() {
     # evaluated once: the placement clause reuses the answer, so a bad value is logged once
     local ask_on=0; _hook_on hook_ask_intent "$STK_HOOK_ASK_INTENT" && ask_on=1
     if [[ $ask_on -eq 1 ]]; then
-        ctx="$ctx No intent recorded for this session of the session-tracker. As the FIRST turn, ask the user for the goal of the session in one sentence, then record it by running: stk note --session ${sid} --kind intent \"<goal>\". Do not repeat the question if the user ignores it."
+        ctx="$ctx No intent recorded for this session of the session-tracker. As the FIRST turn, ask the user for the goal of the session in one sentence, then record it by running: stk note --session ${sid} --allow-unknown --kind intent \"<goal>\". Do not repeat the question if the user ignores it."
     fi
     # Proposal of the canonical name (naming_policy warn|error): fires on EVERY fresh session
     # (startup included), not only on the branches at resume/clear. Same gate as the intent. As soon as

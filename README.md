@@ -158,11 +158,14 @@ stay local and talk to the canon over rsync and ssh.
 Every command is copy-paste. Replace `<sid>` with a session id and the
 paths with real ones.
 
-`--session` (in `note`, `close`, `branch` and `link --pilot`) takes the whole id of a session that
-has a transcript or a record (staging or canon mirror), or a prefix that only one of them starts
-with. An ambiguous prefix or an unknown id is refused (exit 1, nothing written). `--current` is
-never refused. To create an orphan stub for an id that has neither, pass `--allow-unknown` to
-`note` or `close`.
+`--session` (in `note`, `close`, `branch` and `link --pilot`) takes the whole id of a session of
+this node, one with a transcript or a record (staging, or this node's part of the canon mirror), or
+a prefix that only one id starts with. An ambiguous prefix or an unknown id is refused (exit 1,
+nothing written). A session that the mirror has only under another node is refused too: act on it
+there, with `stk -u <node> close` or `note`. A record that sits only under `_unindexed`, has no
+transcript and whose id is the beginning of another one (a stub left by a shortened id) is ignored.
+`--current` is never refused. To create an orphan stub for an id that has neither transcript nor
+record, pass `--allow-unknown` to `note` or `close`.
 
 **See what is still open (the typical question):**
 ```sh

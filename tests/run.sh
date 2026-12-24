@@ -1039,7 +1039,7 @@ case "$OUTB" in "Finally, if this session"*) ok "hook AB2: no leading space when
 # AB3: keys from the file: intent on, placement on, policy error -> clauses present and rejection text
 mkdir -p "$T/xdg-on/session-tracker"; printf 'hook_ask_intent = on\nhook_placement = on\nnaming_policy = error\n' > "$T/xdg-on/session-tracker/config"
 OUTB=$(abhook "$T/xdg-on" "${AB}05" startup)
-if has "$OUTB" "stk note --session ${AB}05 --kind intent"; then ok "hook AB3: hook_ask_intent=on from the file"; else ko "hook AB3: intent missing: $OUTB"; fi
+if has "$OUTB" "stk note --session ${AB}05 --allow-unknown --kind intent"; then ok "hook AB3: hook_ask_intent=on from the file"; else ko "hook AB3: intent missing: $OUTB"; fi
 if has "$OUTB" 'stk where --current' && ! has "$OUTB" 'primary-check'; then ok "hook AB3: placement on, primary-check off"; else ko "hook AB3: wrong clauses: $OUTB"; fi
 if has "$OUTB" 'rejects it if it does not respect'; then ok "hook AB3: with error the text says that close rejects"; else ko "hook AB3: text for error missing"; fi
 case "$OUTB" in "No intent recorded"*) ok "hook AB3: the intent opens the context";; *) ko "hook AB3: starts with: ${OUTB:0:30}";; esac
@@ -2215,7 +2215,7 @@ ahmut 'any(ours[f] > theirs[f] for f in FIELDS)' 'False'; ahm "AH4: without the 
 
 echo "== AK: --session takes a whole id or a unique prefix; an unknown or ambiguous one is refused and writes nothing (issue 9) =="
 AK="$T/ak"; AKP="$AK/claude/projects/-x-foo-repo"; AKS="$AK/local/shard"; AKM="$AK/local/canon"
-mkdir -p "$AKP" "$AK/claude/sessions" "$AKS/_unindexed" "$AKS/-rec" "$AKM/other/-m" "$AK/map"
+mkdir -p "$AKP" "$AK/claude/sessions" "$AKS/_unindexed" "$AKS/-rec" "$AKM/testnode/-m" "$AKM/testnode/_unindexed" "$AKM/other/-m" "$AK/map"
 printf 'contexts:\n  foo-repo: foo\n' > "$AK/map/naming-map.yaml"
 akenv(){ env -u CLAUDE_CODE_SESSION_ID STK_LOCAL="$AK/local" CLAUDE_DIR="$AK/claude" STK_CANON_PATH="$AK/canon" XDG_CONFIG_HOME="$T/ak-xdg" STK_NAMING_MAP="$AK/map/naming-map.yaml" STK_NAMING_POLICY=error "$@"; }
 akrun(){ AKO=$(akenv bash "${AKSTK:-$STK}" "$@" 2>&1); AKRC=$?; }
@@ -2226,7 +2226,7 @@ aksnap(){ (cd "$AKS" && find . -type f | LC_ALL=C sort | while IFS= read -r f; d
 akev(){ jq -r --arg s "$1" --arg e "$2" 'select(.session_id==$s and .event==$e)|.session_id' "$AKS/events.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 A1=aa110000-0000-0000-0000-000000000001; aktr "$A1"                               # transcript
 B1=bb110000-0000-0000-0000-000000000001; akrec "$AKS/_unindexed/$B1.md"           # staging, _unindexed only
-C1=cc110000-0000-0000-0000-000000000001; akrec "$AKM/other/-m/$C1.md"             # canon mirror only
+C1=cc110000-0000-0000-0000-000000000001; akrec "$AKM/testnode/-m/$C1.md"          # canon mirror only
 D1=dd110000-0000-0000-0000-000000000001; aktr "$D1"; akrec "$AKS/-rec/$D1.md"; akrec "$AKM/other/-m/$D1.md"   # one id, three places
 for i in 1 2 3 4 5 6 7; do aktr "ee110000-0000-0000-0000-00000000000$i"; done       # ambiguous
 mkdir -p "$AKP/$A1/subagents"; : > "$AKP/$A1/subagents/agent-fe01.jsonl"; : > "$AKP/agent-fd01.jsonl"
@@ -2305,7 +2305,7 @@ rm -f "$AKS"/*/aa11.md   # the mutant's junk record would now win as an exact id
 akmut refuse '[[ -n "$allow" ]] || {' 'true || {'
 akrun close --session 6666 --status done
 if [ "$AKRC" = 0 ] && [ -f "$AKS/_unindexed/6666.md" ]; then ok "mutation AK: without the refusal an unknown id makes a stub"; else ko "mutation AK: refusal mutant: $AKO"; fi
-akmut prefix 'RESOLVED_SID="$m"; return 0' 'return 0'
+akmut prefix 'RESOLVED_SID="$m"; _sid_here' '_sid_here'
 akrun note --session cc11 --kind intent x
 if has "$AKO" "testnode:cc11"; then ok "mutation AK: without the resolution the prefix is recorded as typed"; else ko "mutation AK: prefix mutant: $AKO"; fi
 akmut once 'continue 2; done' ':; done'
@@ -2315,6 +2315,107 @@ AKSTK=""
 akrun close --session aa11 --status superseded
 if [ "$AKRC" = 1 ] && has "$AKO" "is OPEN"; then ok "AK: control, the real stk still refuses the live tab"; else ko "AK: control: $AKO"; fi
 kill "$AKG" 2>/dev/null || true
+sleep 300 & AKG2=$!
+# a leftover stub (only under _unindexed, no transcript, its id the beginning of another) neither wins nor counts
+J1=12ab0000-0000-0000-0000-000000000001; aktr "$J1"
+akrec "$AKS/_unindexed/12ab0000.md"; akrec "$AKM/testnode/_unindexed/12ab0.md"
+printf '{"sessionId":"%s","pid":%s}' "$J1" "$AKG2" > "$AK/claude/sessions/2.json"
+AK0=$(aksnap)
+akrefused "a leftover stub does not take the real session's place past the open-tab guard" "$J1 is OPEN" close --session 12ab0000 --status done
+akmut junk 'a[k-1] != "_unindexed"' '1'
+akrun close --session 12ab0000 --status done
+if [ "$AKRC" = 0 ] && ! has "$AKO" "is OPEN" && [ "$(fmget "$AKS/_unindexed/12ab0000.md" status)" = done ]; then ok "mutation AK: without the stub rule the leftover is closed and the guard is passed over"; else ko "mutation AK: stub mutant: $AKO"; fi
+AKSTK=""; rm "$AK/claude/sessions/2.json"
+akrun note --session 12a --kind intent x
+if [ "$AKRC" = 0 ] && has "$AKO" "testnode:$J1"; then ok "AK: leftover stubs do not make a shorter prefix ambiguous"; else ko "AK: stubs and short prefix: $AKO"; fi
+aktr "12ab0000-0000-0000-0000-000000000002"; AK0=$(aksnap)
+akrefused "a stub that begins two sessions is the ambiguous case" "2 sessions start with it" close --session 12ab0000 --status done
+
+# the mirror: this node's part counts, a session that only another node has is refused
+O1=34cd0000-0000-0000-0000-000000000001; akrec "$AKM/other/-m/$O1.md"; AK0=$(aksnap)
+akrefused "another node's session, whole id" "a session of node other" close --session "$O1" --status done
+akrefused "another node's session, prefix and --allow-unknown" "stk -u other" note --session 34cd --allow-unknown --kind intent x
+akrun close --session bb11 --session "$O1" --status dropped
+if [ "$AKRC" = 1 ] && has "$AKO" "SKIP '$O1' is a session of node other" && [ ! -e "$AKS/-m/$O1.md" ]; then ok "AK batch: another node's session counts as unresolved"; else ko "AK batch: other node: rc=$AKRC $AKO"; fi
+akmut node '_sid_here "$m" "$node" || return 1; ' ''
+akrun close --session "$O1" --status done
+if [ "$AKRC" = 0 ] && [ -f "$AKS/-m/$O1.md" ]; then ok "mutation AK: without the node check a second record appears here"; else ko "mutation AK: node mutant: $AKO"; fi
+AKSTK=""; rm -f "$AKS/-m/$O1.md"
+
+# branch writes on the record there is, also when the transcript is gone
+R1=56ef0000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$R1.md"
+akrun branch --session "$R1" --name t
+eq "AK: branch updates the existing record, no second one" "$AKRC|$(fmget "$AKS/-rec/$R1.md" status)|$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "0|branched|1"
+akmut branch '_resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
+    local md="$SHARD/$encoded/$sid.md"
+    mkdir' 'encoded=_unindexed; cwd=""
+    local md="$SHARD/$encoded/$sid.md"
+    mkdir'
+akrun branch --session "$R1" --name t
+eq "mutation AK: without the lookup branch writes a second record" "$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "2"
+AKSTK=""; rm -f "$AKS/_unindexed/$R1.md"
+
+# a record with more project_path lines than a pipe holds
+V1=78aa0000-0000-0000-0000-000000000001
+{ printf -- '---\nsession_id: %s\nproject_path: /first\n---\n## user_notes\n' "$V1"; awk 'BEGIN { for (i = 0; i < 20000; i++) print "project_path: /later/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }'; } > "$AKS/-rec/$V1.md"
+akrun note --session "$V1" --kind past x
+eq "AK: a long record does not end note in SIGPIPE" "$AKRC" "0"
+akmut pipe "sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' \"\$rec\")" "sed -n 's/^project_path:[[:space:]]*//p' \"\$rec\" | head -1)"
+akrun note --session "$V1" --kind past x
+eq "mutation AK: with head the long record ends in 141" "$AKRC" "141"
+AKSTK=""; rm "$AKS/-rec/$V1.md"
+
+# an agent file directly in a project folder is not a session, typed whole either
+AK0=$(aksnap)
+akrefused "whole id of a subagent file" "no session 'agent-fd01'" close --session agent-fd01 --status done
+akmut agent '[[ "$1" != agent-* ]] || return 1' ':'
+akrun close --session agent-fd01 --status done
+eq "mutation AK: without the filter the subagent file is closed as a session" "$AKRC" "0"
+AKSTK=""; rm -f "$AKS"/*/agent-fd01.md
+
+# the whole id of a transcript or of a record in a project folder does not list the tree
+mkdir -p "$T/ak-find"; printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$T/ak-find.log" "$(command -v find)" > "$T/ak-find/find"; chmod +x "$T/ak-find/find"
+akrec "$AKM/testnode/-m/9a000000-0000-0000-0000-000000000003.md"; akrec "$AKS/-rec/9a000000-0000-0000-0000-000000000002.md"; aktr 9a000000-0000-0000-0000-000000000001
+aklisted(){ : > "$T/ak-find.log"; AKO=$(akenv env PATH="$T/ak-find:$PATH" bash "${AKSTK:-$STK}" note --session "$1" --kind past x 2>&1); wc -l < "$T/ak-find.log" | tr -d ' '; }
+for pair in "1:transcript" "2:staging record" "3:mirror record"; do
+    eq "AK: whole id of a ${pair#*:}, no listing" "$(aklisted "9a000000-0000-0000-0000-00000000000${pair%%:*}")" "0"
+done
+if [ "$(aklisted 9a000000-0000-0000-0000-000000000001)" = 0 ] && [ "$(aklisted ff11)" != 0 ]; then ok "AK: control, a prefix does list the tree"; else ko "AK: the fake find does not see the listing"; fi
+akfast(){ rm -f "$AKS"/*/"9a000000-0000-0000-0000-00000000000$3.md"; [ "$3" != 2 ] || akrec "$AKS/-rec/9a000000-0000-0000-0000-000000000002.md"; akmut "$1" "$2" 'true'; if [ "$(aklisted "9a000000-0000-0000-0000-00000000000$3")" != 0 ]; then ok "mutation AK: without the $1 lookup the whole id lists the tree"; else ko "mutation AK: $1 lookup mutant does not list"; fi; AKSTK=""; }
+akfast transcript '_sid_transcript "$typed" && return 0' 1
+akfast staging 'for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done' 2
+akfast mirror 'for f in "$STK_LOCAL/canon/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done' 3
+
+# an id with a newline is not a session id, even with a record by that name (the old code could write one)
+NL=$'nl1\nnl2'; akrec "$AKS/-rec/$NL.md"; AK0=$(aksnap)
+akrefused "an id with a newline" "is not a session id" link --pilot "$NL" --piloted other:x
+akmut newline "|*\$'\\n'*) return 1" ') return 1'
+akrun link --pilot "$NL" --piloted other:x
+eq "mutation AK: without the newline refusal the id goes into the log" "$AKRC" "0"
+AKSTK=""; rm "$AKS/-rec/$NL.md"
+
+# symlinked folders are listed too: projects, staging, mirror
+akln(){ mkdir -p "$T/ak-ln/$1"; ln -s "$T/ak-ln/$1" "$2"; }
+akln p "$AK/claude/projects/-ln"; akln s "$AKS/-ln"; akln m "$AKM/testnode/-ln"
+printf '{"type":"user","cwd":"/ln","uuid":"u1"}\n' > "$T/ak-ln/p/c1000000-0000-0000-0000-000000000001.jsonl"
+akrec "$AKS/-ln/c2000000-0000-0000-0000-000000000001.md"; akrec "$AKM/testnode/-ln/c3000000-0000-0000-0000-000000000001.md"
+for pair in 'c1:projects:find -L "$CLAUDE_DIR/projects/"' 'c2:staging:find -L "$SHARD/"' 'c3:mirror:find -L "$STK_LOCAL/canon/"'; do
+    pre=${pair%%:*}; rest=${pair#*:}; find_l=${rest#*:}; where=${rest%%:*}
+    AKSTK=""; AK0=$(aksnap); akmut "ln-$pre" "$find_l" "find ${find_l#find -L }"
+    akrefused "mutation, without -L a symlinked $where folder is not listed" "no session '$pre'" note --session "$pre" --kind past x
+    AKSTK=""; akrun note --session "$pre" --kind past x
+    if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pre}000000-"; then ok "AK: a prefix reaches a symlinked $where folder"; else ko "AK: symlinked $where: $AKO"; fi
+done
+
+# the hook's note command: the id comes from the harness, the shell may not find its transcript
+AKH=bc000000-0000-0000-0000-000000000001
+akhook(){ printf '{"session_id":"%s","source":"startup","cwd":"/x"}' "$AKH" | akenv env STK_HOOK_ASK_INTENT=on bash "${AKSTK:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext' | grep -o "stk note --session $AKH[^\"]*--kind intent"; }
+akcmd(){ local c; c=$(akhook); c=${c#stk }; AKO=$(akenv env CLAUDE_DIR="$AK/elsewhere" bash "$STK" $c goal 2>&1); AKRC=$?; }
+akmut hook '--session ${sid} --allow-unknown --kind' '--session ${sid} --kind'
+akcmd; eq "mutation AK: without the flag the hook's command is refused" "$AKRC" "1"
+AKSTK=""; akcmd
+eq "AK: the hook's command records the intent without the transcript" "$AKRC|$(akev "$AKH" note)" "0|1"
+kill "$AKG2" 2>/dev/null || true
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
