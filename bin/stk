@@ -40,7 +40,8 @@
 #                 of the default.
 #   dashboard [--triage]
 #                 global live view of "what was left open": runs dashboard.py
-#                 on the canon (on-host with canon_mode=local, otherwise via ssh).
+#                 on the canon (on-host with canon_mode=local, otherwise via ssh). Exit 1
+#                 with one line if there is no index.jsonl yet.
 #                 --triage: actionable view (triage.py helper) with the non-closed
 #                 sessions clustered as open-now/resumable/not-resumable/other-nodes
 #                 (open tab and resumability are relative to the node where you run it; use

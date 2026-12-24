@@ -2234,7 +2234,18 @@ mkdir -p "$AI/nomap" "$AI/withmap"; cp "$AI/map.yaml" "$AI/withmap/naming-map.ya
 aic nomap bar-x-fix; if [ "$AIRC" = 0 ] && ! has "$AIO" "not runnable"; then ok "close AI2: without a map on the node the guard runs and accepts"; else ko "close AI2: rc=$AIRC $AIO"; fi
 aic withmap bar-x-fix; if [ "$AIRC" != 0 ] && has "$AIO" "not the subject 'foo'"; then ok "close AI2: with a map the wrong subject is refused"; else ko "close AI2: rc=$AIRC $AIO"; fi
 aic withmap foo-x-fix; eq "close AI2: with a map the right subject is accepted" "$AIRC" "0"
-
+# AI3: dashboard on a store without index.jsonl
+aid(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/empty" bash "$STK" dashboard >"$AI/d.out" 2>"$AI/d.err"; AIRC=$?; }
+aid; eq "dashboard AI3: no index -> exit 1" "$AIRC" "1"
+eq "dashboard AI3: one line on stderr, what to run" "$(cat "$AI/d.err")" "dashboard: no index.jsonl in $AI/empty (run: stk index)"
+eq "dashboard AI3: nothing on stdout" "$(cat "$AI/d.out")" ""
+# the form used over ssh: the source on stdin, no file next to it
+$PY - "$AI/empty" < "$H/dashboard.py" >/dev/null 2>"$AI/d.err"; eq "dashboard AI3: same from stdin" "$?|$(cat "$AI/d.err")" "1|dashboard: no index.jsonl in $AI/empty (run: stk index)"
+: > "$AI/empty/index.jsonl"; aid
+if [ "$AIRC" = 0 ] && grep -q 'OPEN: 0 non-closed' "$AI/d.out"; then ok "dashboard AI3: control, an empty index is a dashboard with nothing open"; else ko "dashboard AI3: rc=$AIRC $(cat "$AI/d.err")"; fi
+rm "$AI/empty/index.jsonl"; sedi 's/^if not os.path.isfile(index):$/if False:/' "$AI/mut/helpers/dashboard.py"
+$PY "$AI/mut/helpers/dashboard.py" "$AI/empty" >/dev/null 2>"$AI/d.err"
+if grep -q Traceback "$AI/d.err"; then ok "mutation AI3: without the check it is a traceback"; else ko "mutation AI3: $(cat "$AI/d.err")"; fi
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
