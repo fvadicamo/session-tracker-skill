@@ -15,8 +15,13 @@
 #                 pilot_candidates = aliases after `-u|--user` of the commands listed in
 #                 pilot_commands (config); with the empty list (default) it is always [].
 #                 Default: only new|changed. --since limits by mtime (e.g. 30d,7d,24h).
-#   note  (--current | --session <id>) --kind <k> "<text>"
+#   note  (--current | --session <id>) --kind <k> [--allow-unknown] "<text>"
 #                 appends a note to the local shard + md stub. k: intent|past|present|future|placement.
+#                 --session here, in close, branch (trunk side) and link --pilot takes the id of a
+#                 transcript or of a record (staging or canon mirror), or a prefix of exactly one of
+#                 them; an ambiguous prefix or an id that matches nothing is refused (exit 1, nothing
+#                 written). --allow-unknown (note and close) creates the orphan stub for an unknown
+#                 id. --current is never refused.
 #   link  --pilot <id> --piloted <node>:<sid|?> [--label <s>] [--confidence <c>]
 #                 records (as an event) the pilot->piloted link. The materialization
 #                 of pilots[]/piloted_by[] in the records happens in the merge of the pass.
@@ -70,12 +75,15 @@
 #   close (--current|--session <id>)... [--status done|dropped|superseded|branched]
 #         [--add-tag <t>]... [--add-link <url>]... [--summary <s>] [--rationale <s>]
 #         [--name <s>] [--class task|distill] [--distill-target <skill>] [--force]
+#         [--allow-unknown]
 #                 explicitly closes a session: updates the record (yaml-safe
 #                 via uv+pyyaml), sets status_source=user (protected override),
 #                 and appends a status_change event. The pre-closure analysis (leftover
 #                 open items, multiple themes, missing keywords) is on the SKILL.md side.
 #                 --session is repeatable = batch (same status/tag/link/rationale;
-#                 the per-session fields name/class/distill/summary are refused).
+#                 the per-session fields name/class/distill/summary are refused). In a batch
+#                 an id that does not resolve is SKIPPED (warn) and the exit is 1; arguments
+#                 that resolve to the same session act once. --session: see note.
 #                 Refuses a session with a live tab (~/.claude/sessions); --force
 #                 to force it. Self-close (--current) is always allowed.
 #                 Guard on --name (helpers/naming.py, according to naming_policy:
@@ -384,6 +392,40 @@ _resolve_encoded() {
     return 0
 }
 
+# _resolve_sid <typed> [allow-unknown]: the session that `--session <typed>` names, in
+# RESOLVED_SID. A transcript or record with exactly that id wins; otherwise the one session whose
+# id starts with it. Returns 1 with the reason in SID_ERR on an ambiguous prefix, or on an id that
+# matches nothing unless allow-unknown is set. An id is data, never a pattern: it is quoted in the
+# globs and compared as a literal string. Subagent transcripts are not sessions.
+_resolve_sid() {
+    local typed="$1" allow="${2:-}" f m n
+    RESOLVED_SID="$typed"; SID_HINT=""; SID_ERR="'$typed' is not a session id"
+    case "$typed" in ''|.|..|*/*|*$'\n'*) return 1;; esac
+    # the whole id: no listing of the tree, and one loop per place, so a glob is expanded only if
+    # the earlier ones missed
+    for f in "$CLAUDE_DIR"/projects/*/"$typed".jsonl; do [[ -f "$f" ]] && return 0; done
+    for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" ]] && return 0; done
+    for f in "$STK_LOCAL"/canon/*/*/"$typed".md; do [[ -f "$f" ]] && return 0; done
+    # -L and the trailing slash: symlinked folders are followed, as the globs above do
+    m=$( { find -L "$CLAUDE_DIR/projects/" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -name 'agent-*' 2>/dev/null || true
+           find -L "$SHARD/" -mindepth 2 -maxdepth 2 -name '*.md' 2>/dev/null || true
+           find -L "$STK_LOCAL/canon/" -mindepth 3 -maxdepth 3 -name '*.md' 2>/dev/null || true
+         } | P="$typed" awk '{ sub(/.*\//, ""); sub(/\.(jsonl|md)$/, ""); if (index($0, ENVIRON["P"]) == 1) print }' | LC_ALL=C sort -u )
+    if [[ -z "$m" ]]; then
+        SID_ERR="no session '$typed': no transcript and no record has that id or starts with it"
+        [[ -n "$allow" ]] || { SID_HINT=" (--allow-unknown creates an orphan stub for it)"; return 1; }
+        # a new stub takes its file name and a YAML value from the id
+        [[ "$typed" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] && return 0
+        SID_ERR="'$typed' is not a session id (a new one takes only A-Za-z0-9_.- and does not start with . or -)"
+        return 1
+    fi
+    n=$(printf '%s\n' "$m" | wc -l | tr -d ' ')
+    if [[ "$n" -eq 1 ]]; then RESOLVED_SID="$m"; return 0; fi
+    SID_ERR="'$typed' is ambiguous, $n sessions start with it: $(printf '%s\n' "$m" | awk 'NR<=5' | tr '\n' ' ')"
+    [[ "$n" -le 5 ]] || SID_ERR="$SID_ERR(and $((n - 5)) more)"
+    return 1
+}
+
 # If the sid is a session OPEN now (live pid from ~/.claude/sessions) prints the pid.
 _sid_open_pid() {
     local sid="$1" s pid
@@ -510,11 +552,12 @@ cmd_scan() {
 # ---- subcommand: note -------------------------------------------------------
 cmd_note() {
     _paths_check   # a relative path in config stops every writer before it writes
-    local sid="" kind="" text=""
+    local sid="" kind="" text="" current="" allow=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --current) sid=$(_resolve_current_sid) || die "note: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match in ~/.claude/sessions); use --session <id>"; shift;;
-            --session) require_arg "${2:-}" --session; sid="$2"; shift 2;;
+            --current) sid=$(_resolve_current_sid) || die "note: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match in ~/.claude/sessions); use --session <id>"; current=1; shift;;
+            --session) require_arg "${2:-}" --session; sid="$2"; current=""; shift 2;;
+            --allow-unknown) allow=1; shift;;
             --kind)    require_arg "${2:-}" --kind; kind="$2"; shift 2;;
             -*) die "note: unknown flag '$1'";;
             *)  text="$1"; shift;;
@@ -524,6 +567,10 @@ cmd_note() {
     [[ "$kind" =~ ^(intent|past|present|future|placement)$ ]] || die "note: invalid kind '$kind'"
     [[ -n "$text" ]] || die "note: note text missing"
     [[ -n "$sid" ]] || die "note: no session specified (use --current or --session <id>)"
+    if [[ -z "$current" ]]; then
+        _resolve_sid "$sid" "$allow" || die "note: $SID_ERR$SID_HINT"
+        sid="$RESOLVED_SID"
+    fi
 
     local node; node=$(resolve_node)
     local encoded cwd
@@ -575,6 +622,9 @@ cmd_link() {
     [[ -n "$pilot" && -n "$piloted" ]] || die "link: --pilot and --piloted required"
     [[ "$conf" =~ ^(low|medium|high)$ ]] || die "link: invalid confidence '$conf'"
     local pnode psid node ts
+    # the pilot is a session of this node; the piloted one may be elsewhere or not scanned yet
+    _resolve_sid "$pilot" || die "link: --pilot: $SID_ERR"
+    pilot="$RESOLVED_SID"
     pnode="${piloted%%:*}"; psid="${piloted#*:}"
     [[ "$psid" == "?" ]] && psid=""
     node=$(resolve_node); ts=$(iso_now)
@@ -1051,11 +1101,12 @@ _close_one() {
 }
 cmd_close() {
     local status="done" rationale="" summary="" name="" sclass="" dtarget="" force=""
-    local sids=() tags=() links=()
+    local sids=() current=() tags=() links=() allow=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --current)    local _cur; _cur=$(_resolve_current_sid) || die "close: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match in ~/.claude/sessions); use --session <id>"; sids+=("$_cur"); shift;;
-            --session)    require_arg "${2:-}" --session; sids+=("$2"); shift 2;;
+            --current)    local _cur; _cur=$(_resolve_current_sid) || die "close: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match in ~/.claude/sessions); use --session <id>"; sids+=("$_cur"); current+=(1); shift;;
+            --session)    require_arg "${2:-}" --session; sids+=("$2"); current+=(0); shift 2;;
+            --allow-unknown) allow=1; shift;;
             --status)     require_arg "${2:-}" --status; status="$2"; shift 2;;
             --add-tag)    require_arg "${2:-}" --add-tag; tags+=("$2"); shift 2;;
             --add-link)   require_arg "${2:-}" --add-link; links+=("$2"); shift 2;;
@@ -1082,8 +1133,21 @@ cmd_close() {
 
     local node; node=$(resolve_node)
     local helpers; helpers=$(_helpers_dir)
-    local sid rc=0
-    for sid in "${sids[@]}"; do
+    # every --session is resolved to a full id BEFORE the guards: they compare whole ids
+    local sid seen i rc=0 resolved=()
+    for i in "${!sids[@]}"; do
+        sid="${sids[$i]}"
+        if [[ "${current[$i]}" -eq 0 ]]; then
+            if ! _resolve_sid "$sid" "$allow"; then
+                [[ "$batch" -eq 1 ]] || die "close: $SID_ERR$SID_HINT"
+                echo "[stk] close: SKIP $SID_ERR$SID_HINT" >&2; rc=1; continue
+            fi
+            sid="$RESOLVED_SID"
+        fi
+        for seen in ${resolved[@]+"${resolved[@]}"}; do [[ "$seen" != "$sid" ]] || continue 2; done
+        resolved+=("$sid")
+    done
+    for sid in ${resolved[@]+"${resolved[@]}"}; do
         _close_one "$sid" || rc=1
     done
     return "$rc"
@@ -1102,13 +1166,13 @@ cmd_close() {
 #     children and the global index materialize at the next publish.
 cmd_branch() {
     _paths_check   # no write with a relative path in config
-    local register=0 sid="" name="" child=""
+    local register=0 sid="" name="" child="" current=""
     local tags=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --register)  register=1; shift;;
-            --current)   sid=$(_resolve_current_sid) || die "branch: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match); use --session <id>"; shift;;
-            --session)   require_arg "${2:-}" --session; sid="$2"; shift 2;;
+            --current)   sid=$(_resolve_current_sid) || die "branch: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match); use --session <id>"; current=1; shift;;
+            --session)   require_arg "${2:-}" --session; sid="$2"; current=""; shift 2;;
             --name)      require_arg "${2:-}" --name; name="$2"; shift 2;;
             --child)     require_arg "${2:-}" --child; child="$2"; shift 2;;
             --add-tag)   require_arg "${2:-}" --add-tag; tags+=("$2"); shift 2;;
@@ -1116,6 +1180,10 @@ cmd_branch() {
         esac
     done
     [[ -n "$sid" ]] || die "branch: no session specified (use --current or --session <id>)"
+    if [[ -z "$current" ]]; then
+        _resolve_sid "$sid" || die "branch: $SID_ERR"
+        sid="$RESOLVED_SID"
+    fi
 
     local node; node=$(resolve_node)
     local f encoded cwd

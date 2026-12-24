@@ -106,14 +106,14 @@ if grep -q 'nid:tnote1' "$MD"; then ok "re-merge: user_notes preserved"; else ko
 
 echo "== C: stk close (dispatcher) created-branch + edge =="
 SIDC=22222222-0000-0000-0000-000000000002
-bash "$STK" close --session "$SIDC" --status done --name "demo-dev-setup-sk-distill-2026-06-07" --class distill --distill-target bot-skill >/dev/null 2>&1
+bash "$STK" close --allow-unknown --session "$SIDC" --status done --name "demo-dev-setup-sk-distill-2026-06-07" --class distill --distill-target bot-skill >/dev/null 2>&1
 MDC="$STK_LOCAL/shard/_unindexed/$SIDC.md"
 if [ -f "$MDC" ]; then ok "close: created branch creates the record"; else ko "close: record not created"; fi
 eq "close: user name"   "$(fmget "$MDC" name)" "demo-dev-setup-sk-distill-2026-06-07"
 eq "close: class distill"  "$(fmget "$MDC" class)" "distill"
 SIDD=33333333-0000-0000-0000-000000000003
 # --force: the name is outside the lexicon on purpose (it proves the yaml-safety of close.py, not the guard: see N)
-STK_NAMING_POLICY=off bash "$STK" close --session "$SIDD" --status done --name 'weird: name: colon #2' --class task --force >/dev/null 2>&1   # off: the lexicon invariant would refuse it, and the point here is the yaml
+STK_NAMING_POLICY=off bash "$STK" close --allow-unknown --session "$SIDD" --status done --name 'weird: name: colon #2' --class task --force >/dev/null 2>&1   # off: the lexicon invariant would refuse it, and the point here is the yaml
 eq "close: name with special characters is yaml-safe" "$(fmget "$STK_LOCAL/shard/_unindexed/$SIDD.md" name)" "weird: name: colon #2"
 if bash "$STK" close --session zzz --status done --class bogus >/dev/null 2>&1; then ko "close: --class bogus accepted"; else ok "close: --class bogus rejected"; fi
 
@@ -164,8 +164,9 @@ if printf '%s' "$OUTHC" | grep -q $'\033'; then ok "dashboard: FORCE_COLOR propa
 
 echo "== I: stk branch (trunk checkpoint + child register) =="
 SIDP=44444444-0000-0000-0000-000000000004
+mkdir -p "$CLAUDE_DIR/projects/-trunk"; echo '{"type":"user","cwd":"/trunk","uuid":"u1"}' > "$CLAUDE_DIR/projects/-trunk/$SIDP.jsonl"
 bash "$STK" branch --session "$SIDP" --name "trunk-name" --child "child-name" --add-tag t-branch >/dev/null 2>&1
-MDP="$STK_LOCAL/shard/_unindexed/$SIDP.md"
+MDP="$STK_LOCAL/shard/-trunk/$SIDP.md"
 if [ -f "$MDP" ]; then ok "branch: checkpoint creates the trunk record"; else ko "branch: trunk record not created"; fi
 eq "branch: trunk status branched"    "$(fmget "$MDP" status)" "branched"
 eq "branch: trunk status_source user" "$(fmget "$MDP" status_source)" "user"
@@ -202,7 +203,7 @@ bash "$STK" branch --register --session "$SIDN" >/dev/null 2>&1
 if [ -f "$STK_LOCAL/shard/$EPF/$SIDN.md" ]; then ko "branch --register: wrote a stub for a non-branch"; else ok "branch --register: no-op if no forkedFrom"; fi
 
 SIDB=77777777-0000-0000-0000-000000000007
-if bash "$STK" close --session "$SIDB" --status branched >/dev/null 2>&1; then ok "close: --status branched accepted"; else ko "close: --status branched rejected"; fi
+if bash "$STK" close --allow-unknown --session "$SIDB" --status branched >/dev/null 2>&1; then ok "close: --status branched accepted"; else ko "close: --status branched rejected"; fi
 
 echo "== J: stk hook (injection at startup/resume/clear, /rename on every fresh one, branch clause only at resume/clear) =="
 HSID=88888888-0000-0000-0000-000000000008
@@ -220,7 +221,7 @@ if printf '%s' "$OUTH" | jq -e '.hookSpecificOutput.additionalContext | test("/r
 OUTH=$(printf '{"session_id":"%s","source":"compact"}' "$HSID2" | bash "$STK" hook 2>/dev/null)
 eq "hook compact: no injection" "$OUTH" ""
 
-bash "$STK" note --session "$HSID2" --kind intent "already-recorded" >/dev/null 2>&1
+bash "$STK" note --allow-unknown --session "$HSID2" --kind intent "already-recorded" >/dev/null 2>&1
 OUTH=$(printf '{"session_id":"%s","source":"startup"}' "$HSID2" | bash "$STK" hook 2>/dev/null)
 eq "hook: skip if intent already present (startup)" "$OUTH" ""
 OUTH=$(printf '{"session_id":"%s","source":"resume"}' "$HSID2" | bash "$STK" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty')
@@ -306,7 +307,7 @@ eq "where L8: correct slug -> verdict here" "$(echo "$J"|jq -r .verdict)" "here"
 echo "== M: stk close batch (several --session; per-session fields rejected) =="
 SIDM1=88880000-0000-0000-0000-00000000000a
 SIDM2=88880000-0000-0000-0000-00000000000b
-bash "$STK" close --session "$SIDM1" --session "$SIDM2" --status dropped --add-tag batch-t --rationale "cleanup" >/dev/null 2>&1
+bash "$STK" close --allow-unknown --session "$SIDM1" --session "$SIDM2" --status dropped --add-tag batch-t --rationale "cleanup" >/dev/null 2>&1
 MDM1="$STK_LOCAL/shard/_unindexed/$SIDM1.md"; MDM2="$STK_LOCAL/shard/_unindexed/$SIDM2.md"
 eq "batch close: sid1 dropped" "$(fmget "$MDM1" status)" "dropped"
 eq "batch close: sid2 dropped" "$(fmget "$MDM2" status)" "dropped"
@@ -371,7 +372,7 @@ if bash "$STK" close --session "$SIDP1" --status done >/dev/null 2>&1; then ko "
 eq "guard: record not closed (stays unknown)" "$(fmget "$STK_LOCAL/shard/$EPP/$SIDP1.md" status)" "unknown"
 bash "$STK" close --session "$SIDP1" --status done --force >/dev/null 2>&1
 eq "guard: --force closes anyway" "$(fmget "$STK_LOCAL/shard/$EPP/$SIDP1.md" status)" "done"
-bash "$STK" close --session "$SIDP3" --session "$SIDP2" --status dropped >/dev/null 2>&1 || true
+bash "$STK" close --allow-unknown --session "$SIDP3" --session "$SIDP2" --status dropped >/dev/null 2>&1 || true
 eq "guard batch: live tab skipped (stays unknown)" "$(fmget "$STK_LOCAL/shard/$EPP/$SIDP3.md" status)" "unknown"
 eq "guard batch: normal session closed"            "$(fmget "$STK_LOCAL/shard/_unindexed/$SIDP2.md" status)" "dropped"
 kill "$GP" 2>/dev/null || true
@@ -839,7 +840,7 @@ AAENV(){ env -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT PATH="$FAKEBIN
 ZC="$T/zc"; mkdir -p "$ZC"
 zc(){ AAENV STK_LOCAL="$ZC" XDG_CONFIG_HOME="$T/xdg-none" bash "$STK" "$@"; }
 SIDZ=aaaa0000-0000-0000-0000-0000000000aa
-zc note --session "$SIDZ" --kind intent "zero config" >/dev/null 2>&1
+zc note --allow-unknown --session "$SIDZ" --kind intent "zero config" >/dev/null 2>&1
 zc publish >/dev/null 2>&1; rc=$?
 eq "config AA1: zero-config publish exits 0" "$rc" "0"
 if [ -f "$ZC/store/testnode/_unindexed/$SIDZ.md" ]; then ok "config AA1: the store is <data_dir>/store"; else ko "config AA1: record not in <data_dir>/store"; fi
@@ -860,8 +861,8 @@ if printf '%s' "$OUTZ" | grep -q 'run first: stk index'; then ok "config AA1: tr
 # AA2: multi-node on a shared local store: two data_dir, two nodes, one index
 MN="$T/mn"; mkdir -p "$MN"
 mn(){ local n="$1"; shift; AAENV STK_LOCAL="$MN/$n" STK_NODE="$n" STK_CANON_PATH="$MN/store" XDG_CONFIG_HOME="$T/xdg-none" bash "$STK" "$@"; }
-mn alpha note --session aaaa0000-0000-0000-0000-0000000000a1 --kind intent "alpha" >/dev/null 2>&1
-mn bravo note --session aaaa0000-0000-0000-0000-0000000000b1 --kind intent "bravo" >/dev/null 2>&1
+mn alpha note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000a1 --kind intent "alpha" >/dev/null 2>&1
+mn bravo note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000b1 --kind intent "bravo" >/dev/null 2>&1
 mn alpha publish >/dev/null 2>&1; mn bravo publish >/dev/null 2>&1
 eq "config AA2: the index lists the two nodes" "$(jq -r .node "$MN/store/index.jsonl" | sort | paste -sd, -)" "alpha,bravo"
 mn alpha sync pull >/dev/null 2>&1
@@ -872,7 +873,7 @@ CF="$T/xdg-cf/session-tracker"; mkdir -p "$CF" "$T/cf"
 printf '# test config\ncanon_mode = local\ncanon_path = "%s"\nknown_nodes = charlie, delta\nremote_aliases = "zulu"\ncanon_git = auto\n' "$T/cfstore" > "$CF/config"
 cf(){ AAENV STK_LOCAL="$T/cf" XDG_CONFIG_HOME="$T/xdg-cf" bash "$STK" "$@"; }
 SIDF=aaaa0000-0000-0000-0000-0000000000cf
-cf note --session "$SIDF" --kind intent "from file" >/dev/null 2>&1
+cf note --allow-unknown --session "$SIDF" --kind intent "from file" >/dev/null 2>&1
 cf publish --no-push >/dev/null 2>&1
 if [ -f "$T/cfstore/testnode/_unindexed/$SIDF.md" ]; then ok "config AA3: canon_path from the file (quotes removed)"; else ko "config AA3: canon_path from the file ignored"; fi
 if [ ! -e "$T/cf/store" ]; then ok "config AA3: the default <data_dir>/store was not used"; else ko "config AA3: also written in the default"; fi
@@ -880,19 +881,19 @@ if [ ! -e "$T/cf/store" ]; then ok "config AA3: the default <data_dir>/store was
 AAENV STK_LOCAL="$T/cf" STK_CANON_PATH="$T/envstore" XDG_CONFIG_HOME="$T/xdg-cf" bash "$STK" publish --no-push >/dev/null 2>&1
 if [ -f "$T/envstore/testnode/_unindexed/$SIDF.md" ]; then ok "config AA3: STK_CANON_PATH wins over the file"; else ko "config AA3: env does not win over the file"; fi
 SIDF2=aaaa0000-0000-0000-0000-0000000000c2
-AAENV STK_LOCAL="$T/cf" STK_CANON_PATH= XDG_CONFIG_HOME="$T/xdg-cf" bash "$STK" note --session "$SIDF2" --kind intent "empty env" >/dev/null 2>&1
+AAENV STK_LOCAL="$T/cf" STK_CANON_PATH= XDG_CONFIG_HOME="$T/xdg-cf" bash "$STK" note --allow-unknown --session "$SIDF2" --kind intent "empty env" >/dev/null 2>&1
 AAENV STK_LOCAL="$T/cf" STK_CANON_PATH= XDG_CONFIG_HOME="$T/xdg-cf" bash "$STK" publish --no-push >/dev/null 2>&1
 if [ -f "$T/cfstore/testnode/_unindexed/$SIDF2.md" ] && [ ! -e "$T/cf/store" ]; then ok "config AA3: empty STK_CANON_PATH = absent, the file wins"; else ko "config AA3: empty env overrode the file"; fi
 # node key: applies when STK_NODE is not set
 mkdir -p "$T/xdg-node/session-tracker"; printf 'node = xray\n' > "$T/xdg-node/session-tracker/config"
 SIDN=aaaa0000-0000-0000-0000-0000000000de
 # (not AAENV: after an assignment `env` reads `-u` as the command to run)
-env -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u STK_NODE PATH="$FAKEBIN:$PATH" STK_LOCAL="$T/nodecfg" XDG_CONFIG_HOME="$T/xdg-node" bash "$STK" note --session "$SIDN" --kind intent "n" >/dev/null 2>&1
+env -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u STK_NODE PATH="$FAKEBIN:$PATH" STK_LOCAL="$T/nodecfg" XDG_CONFIG_HOME="$T/xdg-node" bash "$STK" note --allow-unknown --session "$SIDN" --kind intent "n" >/dev/null 2>&1
 eq "config AA3: node key from the file (bash)"   "$(fmget "$T/nodecfg/shard/_unindexed/$SIDN.md" node)" "xray"
 eq "config AA3: node key from the file (python)" "$(env -u STK_NODE XDG_CONFIG_HOME="$T/xdg-node" $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import config; print(config.load()['node'])" "$H")" "xray"
 eq "config AA3: STK_NODE wins over the node key (python)" "$(STK_NODE=envnode XDG_CONFIG_HOME="$T/xdg-node" $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import config; print(config.load()['node'])" "$H")" "envnode"
 SIDN2=aaaa0000-0000-0000-0000-0000000000df
-AAENV STK_NODE=envnode STK_LOCAL="$T/nodecfg" XDG_CONFIG_HOME="$T/xdg-node" bash "$STK" note --session "$SIDN2" --kind intent "n" >/dev/null 2>&1
+AAENV STK_NODE=envnode STK_LOCAL="$T/nodecfg" XDG_CONFIG_HOME="$T/xdg-node" bash "$STK" note --allow-unknown --session "$SIDN2" --kind intent "n" >/dev/null 2>&1
 eq "config AA3: STK_NODE wins over the node key (bash)" "$(fmget "$T/nodecfg/shard/_unindexed/$SIDN2.md" node)" "envnode"
 # the node key also reaches merge.py (invoked directly by the skill) and triage.py
 mkdir -p "$T/nodemerge"; printf '{"session_id":"%s","encoded_project":"-nm","project":"nm","project_path":"/nm","git_branch":"main","started_at":"2026-06-07T08:00:00Z","last_activity_at":"2026-06-07T09:00:00Z","last_uuid":"u1","n_events":5,"forked_from":null,"pilot_candidates":[],"custom_title":"nm-x"}\n' "$SIDN" > "$T/nodemerge/manifest.jsonl"
@@ -924,7 +925,7 @@ if [ ! -s "$SSHLOG" ]; then ok "config AA4: the incomplete config stops before a
 printf 'canon_mode=bogus\n' > "$CB/config"
 OUTB=$(bad index 2>&1); rc=$?
 if [ "$rc" != 0 ] && printf '%s' "$OUTB" | grep -q 'invalid canon_mode'; then ok "config AA4: unknown canon_mode rejected"; else ko "config AA4: canon_mode bogus accepted"; fi
-if bad note --session aaaa0000-0000-0000-0000-0000000000b4 --kind intent "x" >/dev/null 2>&1; then ok "config AA4: note does not depend on the canon (a broken config does not stop it)"; else ko "config AA4: note stopped by a canon config"; fi
+if bad note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000b4 --kind intent "x" >/dev/null 2>&1; then ok "config AA4: note does not depend on the canon (a broken config does not stop it)"; else ko "config AA4: note stopped by a canon config"; fi
 # canon folder EXISTING locally but mode=ssh: it is the mode that decides, not the folder
 mkdir -p "$T/bad/existing-store"
 printf 'canon_mode=ssh\ncanon_host=hubx\ncanon_path=%s\n' "$T/bad/existing-store" > "$CB/config"
@@ -934,7 +935,7 @@ if grep -q '^ssh hubx ' "$SSHLOG" && [ ! -f "$T/bad/existing-store/index.jsonl" 
 # AA5: canon_git. Store inside a git repo that contains it: off (default) does not commit, auto does
 GO="$T/gitoff"; mkdir -p "$GO/store"; git -C "$GO" init -q; git -C "$GO" config user.email t@t; git -C "$GO" config user.name t
 go(){ AAENV STK_LOCAL="$GO/local" STK_CANON_PATH="$GO/store" XDG_CONFIG_HOME="$T/xdg-none" "$@"; }
-go bash "$STK" note --session aaaa0000-0000-0000-0000-0000000000a5 --kind intent "g" >/dev/null 2>&1
+go bash "$STK" note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000a5 --kind intent "g" >/dev/null 2>&1
 go bash "$STK" publish >/dev/null 2>&1; rc=$?
 eq "config AA5: publish with the default canon_git exits 0" "$rc" "0"
 eq "config AA5: canon_git default off -> no commit in the repo that contains the store" "$(git -C "$GO" rev-list --count HEAD 2>/dev/null || echo 0)" "0"
@@ -984,7 +985,7 @@ mkdir -p "$T/xdg-t2/session-tracker"
 printf 'canon_mode = ssh\ncanon_host = hubx\ncanon_path = /srv/sessions\ncanon_git = auto\n' > "$T/xdg-t2/session-tracker/config"
 t2(){ AAENV STK_LOCAL="$T/t2" XDG_CONFIG_HOME="$T/xdg-t2" bash "$STK" "$@"; }
 : > "$SSHLOG"
-t2 note --session aaaa0000-0000-0000-0000-0000000000e2 --kind intent "t2" >/dev/null 2>&1
+t2 note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000e2 --kind intent "t2" >/dev/null 2>&1
 t2 sync publish >/dev/null 2>&1
 if grep -q '^ssh hubx mkdir -p /srv/sessions/testnode$' "$SSHLOG"; then ok "config AA8: sync publish creates the node folder on the host"; else ko "config AA8: remote mkdir missing"; fi
 if grep -q '^rsync -a .*/t2/shard/ hubx:/srv/sessions/testnode/$' "$SSHLOG"; then ok "config AA8: sync publish rsync to the host"; else ko "config AA8: rsync to the host missing"; fi
@@ -1987,7 +1988,7 @@ agcount(){ git -C "$T/ag-$1/repo" rev-list --count HEAD; }
 AG1=ab000000-0000-0000-0000-000000000001; AG2=cd000000-0000-0000-0000-000000000002
 # AG1: a new store
 agrepo new; AGN="$T/ag-new/repo/store/testnode"
-ag new note --session "$AG1" --kind intent "one" >/dev/null; ag new note --session "$AG2" --kind intent "two" >/dev/null
+ag new note --allow-unknown --session "$AG1" --kind intent "one" >/dev/null; ag new note --allow-unknown --session "$AG2" --kind intent "two" >/dev/null
 ag new link --pilot "$AG1" --piloted "other:x" >/dev/null
 ag new publish --no-push >/dev/null 2>&1; rc=$?
 eq "events AG1: publish exits 0" "$rc" "0"
@@ -1999,7 +2000,7 @@ if aghead new | grep -qE '(index|events)\.jsonl$'; then ko "events AG1: index or
 eq "events AG1: nothing left to commit" "$(git -C "$T/ag-new/repo" status --porcelain)" ""
 # AG2: a second event rewrites only its own session's file; no event, no commit
 N1=$(agcount new); ag new publish --no-push >/dev/null 2>&1; eq "events AG2: no commit without changes" "$(agcount new)" "$N1"
-ag new note --session "$AG2" --kind past "three" >/dev/null; ag new publish --no-push >/dev/null 2>&1
+ag new note --allow-unknown --session "$AG2" --kind past "three" >/dev/null; ag new publish --no-push >/dev/null 2>&1
 eq "events AG2: the commit touches one shard and one record" "$(git -C "$T/ag-new/repo" diff-tree --no-commit-id --name-only -r HEAD | paste -sd, -)" "store/testnode/_unindexed/$AG2.md,store/testnode/events/cd/$AG2.jsonl"
 eq "events AG2: the shard gains the line, in order" "$(jq -r .text "$AGN/events/cd/$AG2.jsonl" | paste -sd, -)" "two,three"
 # AG3: a log that goes backwards does not remove lines from the shards; a missing log is rebuilt; a line being written waits
@@ -2013,7 +2014,7 @@ eq "events AG3: a line without newline is not split yet" "$(wc -l < "$AGN/events
 printf 'rn"}\n' >> "$AGL"; ag new publish --no-push >/dev/null 2>&1
 eq "events AG3: it is taken when it is complete" "$(jq -r .text "$AGN/events/cd/$AG2.jsonl" | paste -sd, -)" "two,three,torn"
 # the canon alone loses its log while the staging holds an event not published yet: pull must not replace it
-ag new note --session "$AG1" --kind future "unpublished" >/dev/null; rm "$AGN/events.jsonl"; mv "$AGL" "$T/ag-hold.jsonl"
+ag new note --allow-unknown --session "$AG1" --kind future "unpublished" >/dev/null; rm "$AGN/events.jsonl"; mv "$AGL" "$T/ag-hold.jsonl"
 AGENV STK_NODE=bravo STK_LOCAL="$T/ag-bravo" STK_CANON_PATH="$T/ag-new/repo/store" bash "$STK" publish --no-push >/dev/null 2>&1; mv "$T/ag-hold.jsonl" "$AGL"
 if [ -s "$AGN/events.jsonl" ]; then ok "events AG3: another node's publish rebuilds the missing log"; else ko "events AG3: log not rebuilt by another node"; fi
 ag new sync pull >/dev/null 2>&1
@@ -2043,7 +2044,7 @@ if grep -q stale "$AGN/events/ab/$AG1.jsonl"; then ko "events AG5: a stale shard
 rm -r "$T/ag-new/local/shard/events"
 # AG6: a store of an earlier version tracks both files, of two nodes; work staged elsewhere in the repo is not touched
 agold(){ agrepo "$1"; local r="$T/ag-$1/repo"
-  ag "$1" note --session "$AG1" --kind intent "old" >/dev/null; mkdir -p "$r/store/testnode" "$r/store/alpha"
+  ag "$1" note --allow-unknown --session "$AG1" --kind intent "old" >/dev/null; mkdir -p "$r/store/testnode" "$r/store/alpha"
   printf '.stk.lock\n' > "$r/store/.gitignore"; cp "$T/ag-$1/local/shard/events.jsonl" "$r/store/testnode/events.jsonl"
   printf '{"ts":"2026-01-02T00:00:00Z","node":"alpha","event":"note","session_id":"%s","text":"a"}\n' "$AG2" > "$r/store/alpha/events.jsonl"
   printf '{"session_id":"x"}\n' > "$r/store/index.jsonl"; echo 1 > "$r/other.txt"; git -C "$r" add -A; git -C "$r" commit -qm old; echo 2 > "$r/other.txt"; git -C "$r" add other.txt; }
@@ -2064,11 +2065,11 @@ if [ "$rc" = 0 ] && aghead merge | grep -qx side.txt && ! aghead merge | grep -q
 agold hand; git -C "$T/ag-hand/repo" rm -q --cached store/index.jsonl store/testnode/events.jsonl store/alpha/events.jsonl; ag hand publish --no-push >/dev/null 2>&1
 if aghead hand | grep -qE '(index|events)\.jsonl$'; then ko "migration AG6: files untracked by hand are committed again"; else ok "migration AG6: files untracked by hand stay out"; fi
 # a .gitignore without a final newline; a leftover temporary file
-agrepo nl; printf 'mine' > "$T/ag-nl/repo/store/.gitignore"; mkdir -p "$T/ag-nl/repo/store/testnode"; : > "$T/ag-nl/repo/store/testnode/events.jsonl.1.tmp"; : > "$T/ag-nl/repo/store/testnode/.events.jsonl.Ab12Cd"; ag nl note --session "$AG1" --kind intent x >/dev/null; ag nl publish --no-push >/dev/null 2>&1
+agrepo nl; printf 'mine' > "$T/ag-nl/repo/store/.gitignore"; mkdir -p "$T/ag-nl/repo/store/testnode"; : > "$T/ag-nl/repo/store/testnode/events.jsonl.1.tmp"; : > "$T/ag-nl/repo/store/testnode/.events.jsonl.Ab12Cd"; ag nl note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag nl publish --no-push >/dev/null 2>&1
 eq "events AG6: a .gitignore without final newline keeps its last pattern" "$(head -2 "$T/ag-nl/repo/store/.gitignore" | paste -sd, -)" "mine,.stk.lock"
 if aghead nl | grep -qE 'stk.lock|tmp$|Ab12Cd$|index.jsonl'; then ko "events AG6: lock, index or temporary file committed"; else ok "events AG6: lock, index and temporary files are not committed"; fi
 # an encryption rule on the name of the log does not cover the shards: refuse
-agrepo enc; git -C "$T/ag-enc/repo" config filter.enc.clean cat; printf 'store/*/events.jsonl filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc note --session "$AG1" --kind intent x >/dev/null
+agrepo enc; git -C "$T/ag-enc/repo" config filter.enc.clean cat; printf 'store/*/events.jsonl filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc note --allow-unknown --session "$AG1" --kind intent x >/dev/null
 AGO=$(ag enc publish --no-push 2>&1); rc=$?
 if [ "$rc" != 0 ] && has "$AGO" "extend the rule" && [ ! -e "$T/ag-enc/repo/store/testnode/events" ]; then ok "events AG6: shards outside the log's encryption rule are refused"; else ko "events AG6: rc=$rc $AGO"; fi
 printf 'store/** filter=enc\n' > "$T/ag-enc/repo/.gitattributes"; ag enc publish --no-push >/dev/null 2>&1; eq "events AG6: a rule on the folder is accepted" "$?" "0"
@@ -2079,7 +2080,7 @@ if command -v ssh-keygen >/dev/null 2>&1; then
     eq "migration AG6: with commit.gpgsign both commits are signed" "$(git -C "$T/ag-sign/repo" log -2 --format=%H | while read -r h; do git -C "$T/ag-sign/repo" cat-file commit "$h" | grep -c '^gpgsig'; done | paste -sd, -)" "1,1"
 else skip "migration AG6: ssh-keygen not available"; fi
 # AG7: canon_git=off leaves the store without shards (they exist for git only)
-agrepo off; ag off note --session "$AG1" --kind intent "one" >/dev/null; AGENV STK_CANON_GIT=off STK_LOCAL="$T/ag-off/local" STK_CANON_PATH="$T/ag-off/repo/store" bash "$STK" publish >/dev/null 2>&1
+agrepo off; ag off note --allow-unknown --session "$AG1" --kind intent "one" >/dev/null; AGENV STK_CANON_GIT=off STK_LOCAL="$T/ag-off/local" STK_CANON_PATH="$T/ag-off/repo/store" bash "$STK" publish >/dev/null 2>&1
 if [ -f "$T/ag-off/repo/store/testnode/events.jsonl" ] && [ ! -e "$T/ag-off/repo/store/testnode/events" ]; then ok "events AG7: canon_git=off, no shards"; else ko "events AG7: canon_git=off wrote shards"; fi
 # AG8: canon_mode=ssh: the step runs on the host from the script on stdin (fake ssh that runs the command here)
 mkdir -p "$T/ag-bin"; printf '#!/usr/bin/env bash\nwhile [ "${1#-}" != "$1" ]; do [ "$1" = -o ] && shift; shift; done\nshift; exec bash -c "$*"\n' > "$T/ag-bin/ssh"; chmod +x "$T/ag-bin/ssh"
@@ -2097,13 +2098,13 @@ EOF
 }
 agmut index 'export GIT_INDEX_FILE="$gitdir/stk-index.$$"' ':'; agold m1; AGSTK="$T/ag-mut-index/bin/stk" ag m1 publish --no-push >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ] && [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  other.txt" ]; then ok "mutation AG6: without the private index the staged work is touched (AG6 measures it)"; else ko "mutation AG6: the mutant passes"; fi
-agmut date 'os.utime(log, ns=(date, date))' 'pass'; agrepo m4; ag m4 note --session "$AG1" --kind intent x >/dev/null; ag m4 publish --no-push >/dev/null 2>&1; ag m4 note --session "$AG1" --kind future unpublished >/dev/null
+agmut date 'os.utime(log, ns=(date, date))' 'pass'; agrepo m4; ag m4 note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag m4 publish --no-push >/dev/null 2>&1; ag m4 note --allow-unknown --session "$AG1" --kind future unpublished >/dev/null
 rm "$T/ag-m4/repo/store/testnode/events.jsonl"; touch -t 202601010000 "$T/ag-m4/local/shard/events.jsonl"; AGENV AGSTK= STK_NODE=bravo STK_LOCAL="$T/ag-bravo4" STK_CANON_PATH="$T/ag-m4/repo/store" bash "$T/ag-mut-date/bin/stk" publish --no-push >/dev/null 2>&1; ag m4 sync pull >/dev/null 2>&1
 if ! grep -q unpublished "$T/ag-m4/local/shard/events.jsonl"; then ok "mutation AG3: with a log dated now the pull drops the unpublished event (AG3 measures the date)"; else ko "mutation AG3: the mutant keeps it"; fi
-agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --session "$AG1" --kind intent x >/dev/null
+agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --allow-unknown --session "$AG1" --kind intent x >/dev/null
 printf '{"event":"note","session_id":"../../../evil"}\n' >> "$T/ag-m2/local/shard/events.jsonl"; AGSTK="$T/ag-mut-path/bin/stk" ag m2 publish --no-push >/dev/null 2>&1
 if [ -n "$(find "$T/ag-m2" -name 'evil*')" ]; then ok "mutation AG4: without the cleanup the id escapes the folder (AG4 measures it)"; else ko "mutation AG4: the mutant stays inside"; fi
-agmut excl ' --exclude=/events/' ''; agrepo m3; ag m3 note --session "$AG1" --kind intent x >/dev/null; ag m3 publish --no-push >/dev/null 2>&1; AGSTK="$T/ag-mut-excl/bin/stk" ag m3 sync pull >/dev/null 2>&1
+agmut excl ' --exclude=/events/' ''; agrepo m3; ag m3 note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag m3 publish --no-push >/dev/null 2>&1; AGSTK="$T/ag-mut-excl/bin/stk" ag m3 sync pull >/dev/null 2>&1
 if [ -e "$T/ag-m3/local/shard/events" ]; then ok "mutation AG5: without the exclude the shards reach the staging (AG5 measures it)"; else ko "mutation AG5: the mutant does not carry them"; fi
 
 echo "== AH: usage (tokens from the transcript, cost from cost-state, written by publish, kept by merge and close, projected by index) =="
@@ -2211,6 +2212,109 @@ ahmut 'known = False' 'pass'; ahm "AH3: without the format check the counts are 
 ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state looks complete" after .cost_state.coverage '"partial"'
 ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
 ahmut 'any(ours[f] > theirs[f] for f in FIELDS)' 'False'; ahm "AH4: without the comparison cost-state looks complete" more .cost_state.coverage '"partial"'
+
+echo "== AK: --session takes a whole id or a unique prefix; an unknown or ambiguous one is refused and writes nothing (issue 9) =="
+AK="$T/ak"; AKP="$AK/claude/projects/-x-foo-repo"; AKS="$AK/local/shard"; AKM="$AK/local/canon"
+mkdir -p "$AKP" "$AK/claude/sessions" "$AKS/_unindexed" "$AKS/-rec" "$AKM/other/-m" "$AK/map"
+printf 'contexts:\n  foo-repo: foo\n' > "$AK/map/naming-map.yaml"
+akenv(){ env -u CLAUDE_CODE_SESSION_ID STK_LOCAL="$AK/local" CLAUDE_DIR="$AK/claude" STK_CANON_PATH="$AK/canon" XDG_CONFIG_HOME="$T/ak-xdg" STK_NAMING_MAP="$AK/map/naming-map.yaml" STK_NAMING_POLICY=error "$@"; }
+akrun(){ AKO=$(akenv bash "${AKSTK:-$STK}" "$@" 2>&1); AKRC=$?; }
+aktr(){ printf '{"type":"user","cwd":"/x/foo-repo","uuid":"u1"}\n' > "$AKP/$1.jsonl"; }
+akrec(){ mkdir -p "$(dirname "$1")"; printf -- '---\nsession_id: %s\nstatus: unknown\n---\n## extracted\n\n## user_notes\n' "$(basename "$1" .md)" > "$1"; }
+# everything a refusal must leave alone: the files of the staging and their content
+aksnap(){ (cd "$AKS" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do echo "$f"; cat "$f"; done); }
+akev(){ jq -r --arg s "$1" --arg e "$2" 'select(.session_id==$s and .event==$e)|.session_id' "$AKS/events.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
+A1=aa110000-0000-0000-0000-000000000001; aktr "$A1"                               # transcript
+B1=bb110000-0000-0000-0000-000000000001; akrec "$AKS/_unindexed/$B1.md"           # staging, _unindexed only
+C1=cc110000-0000-0000-0000-000000000001; akrec "$AKM/other/-m/$C1.md"             # canon mirror only
+D1=dd110000-0000-0000-0000-000000000001; aktr "$D1"; akrec "$AKS/-rec/$D1.md"; akrec "$AKM/other/-m/$D1.md"   # one id, three places
+for i in 1 2 3 4 5 6 7; do aktr "ee110000-0000-0000-0000-00000000000$i"; done       # ambiguous
+mkdir -p "$AKP/$A1/subagents"; : > "$AKP/$A1/subagents/agent-fe01.jsonl"; : > "$AKP/agent-fd01.jsonl"
+
+AK0=$(aksnap)
+akrefused(){ # <label> <message> <args...>
+    local label="$1" msg="$2"; shift 2; akrun "$@"
+    if [ "$AKRC" = 1 ] && has "$AKO" "$msg" && [ "$(aksnap)" = "$AK0" ]; then ok "AK refused: $label"; else ko "AK refused: $label (rc=$AKRC: $AKO)"; fi; }
+akrefused "close, unknown id"  "no session '2222'" close --session 2222 --status done
+akrefused "note, unknown id"   "no session 'zzz'"  note --session zzz --kind intent x
+akrefused "branch, unknown id" "no session '2222'" branch --session 2222 --name t
+akrefused "link, unknown pilot" "no session '2222'" link --pilot 2222 --piloted other:x
+akrefused "ambiguous prefix, five candidates listed" "7 sessions start with it" close --session ee11 --status done
+if has "$AKO" "ee110000-0000-0000-0000-000000000005 (and 2 more)" && ! has "$AKO" "000000000006"; then ok "AK: the list of candidates is bounded"; else ko "AK: candidates: $AKO"; fi
+akrefused "ambiguous prefix with --allow-unknown" "is ambiguous" note --session ee11 --allow-unknown --kind intent x
+akrefused "a subagent file under a session is not one" "no session 'agent-fe'" close --session agent-fe --status done
+akrefused "a subagent file beside the transcripts is not one" "no session 'agent-f'" close --session agent-f --status done
+for bad in '*' 'aa11*' 'aa11000?' '[a]a11' '..' '.' 'a/b' "../-x-foo-repo/$A1" '-x'; do
+    akrefused "'$bad' is data" "session" close --session "$bad" --status done
+    akrefused "'$bad' is data, --allow-unknown too" "is not a session id" note --session "$bad" --allow-unknown --kind intent x
+done
+akrun close --session "" --status done; if [ "$AKRC" = 1 ] && [ "$(aksnap)" = "$AK0" ]; then ok "AK refused: empty id"; else ko "AK: empty id: $AKO"; fi
+
+for pair in "$A1:aa11" "$B1:bb11" "$C1:cc11" "$D1:dd11"; do
+    akrun note --session "${pair#*:}" --kind intent "by prefix"
+    if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pair%%:*}"; then ok "AK: unique prefix ${pair#*:} resolves and shows the full id"; else ko "AK: prefix ${pair#*:}: $AKO"; fi
+    akrun note --session "${pair%%:*}" --kind past "by id"
+    if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pair%%:*}"; then ok "AK: whole id ${pair#*:} as before"; else ko "AK: whole id ${pair#*:}: $AKO"; fi
+done
+if [ -f "$AKS/-x-foo-repo/$A1.md" ] && [ ! -e "$AKS/_unindexed/aa11.md" ] && [ ! -e "$AKS/-x-foo-repo/aa11.md" ]; then ok "AK: a prefix writes the record of the full id"; else ko "AK: $(find "$AKS" -name '*.md')"; fi
+akrun branch --session bb11 --name t; if [ "$AKRC" = 0 ] && has "$AKO" "trunk $B1 "; then ok "AK: branch resolves a prefix"; else ko "AK: branch prefix: $AKO"; fi
+akrun link --pilot aa11 --piloted 'other:zz'
+if [ "$AKRC" = 0 ] && [ "$(jq -r 'select(.event=="link")|.pilot.session_id+" "+.piloted.session_id' "$AKS/events.jsonl")" = "$A1 zz" ]; then ok "AK: link resolves the pilot, the piloted one is taken as typed"; else ko "AK: link: $AKO"; fi
+
+akrun note --session 2222 --allow-unknown --kind intent x
+if [ "$AKRC" = 0 ] && [ -f "$AKS/_unindexed/2222.md" ]; then ok "AK: --allow-unknown creates the orphan stub (note)"; else ko "AK: allow-unknown note: $AKO"; fi
+akrun close --allow-unknown --session 3333 --status done
+eq "AK: --allow-unknown creates the orphan stub (close)" "$AKRC|$(fmget "$AKS/_unindexed/3333.md" status)" "0|done"
+akrun close --session aa11 --allow-unknown --status done
+if [ "$AKRC" = 0 ] && has "$AKO" "close: $A1 " && [ ! -e "$AKS/_unindexed/aa11.md" ]; then ok "AK: with --allow-unknown a unique prefix still resolves"; else ko "AK: allow-unknown prefix: $AKO"; fi
+
+AKN=99990000-0000-0000-0000-000000000001   # just born: no transcript, no record
+AKO=$(akenv env CLAUDE_CODE_SESSION_ID="$AKN" bash "$STK" note --current --kind intent born 2>&1); AKRC=$?
+if [ "$AKRC" = 0 ] && [ -f "$AKS/_unindexed/$AKN.md" ]; then ok "AK: note --current is never refused"; else ko "AK: note --current: $AKO"; fi
+AKO=$(akenv env CLAUDE_CODE_SESSION_ID="${AKN%1}2" bash "$STK" close --current --status done 2>&1); AKRC=$?
+eq "AK: close --current is never refused" "$AKRC|$(fmget "$AKS/_unindexed/${AKN%1}2.md" status)" "0|done"
+
+# batch: an unresolved argument is skipped with a warning and the exit is 1
+akrun close --session bb11 --session 4444 --session ee11 --status dropped
+if [ "$AKRC" = 1 ] && has "$AKO" "SKIP no session '4444'" && has "$AKO" "SKIP 'ee11' is ambiguous" && [ "$(fmget "$AKS/_unindexed/$B1.md" status)" = dropped ] && [ ! -e "$AKS/_unindexed/4444.md" ] && [ ! -e "$AKS/_unindexed/ee11.md" ]; then ok "AK batch: unresolved skipped, the rest closed, exit 1"; else ko "AK batch: rc=$AKRC $AKO"; fi
+AK0=$(aksnap); akrefused "batch with nothing resolved" "SKIP no session '4444'" close --session 4444 --session 5555 --status done
+akn=$(akev "$D1" status_change); akrun close --session dd11 --session "$D1" --status done
+eq "AK batch: two arguments for one session act once" "$AKRC|$(($(akev "$D1" status_change) - akn))" "0|1"
+
+# the guards see the full id. A live tab of another process on A1, closed through a prefix
+sleep 300 & AKG=$!
+printf '{"sessionId":"%s","pid":%s}' "$A1" "$AKG" > "$AK/claude/sessions/1.json"
+AK0=$(aksnap)
+akrefused "open tab, typed as a prefix" "$A1 is OPEN" close --session aa11 --status dropped
+AKF=ff110000-0000-0000-0000-000000000001; aktr "$AKF"; AK0=$(aksnap)
+akrefused "name guard: the subject comes from the cwd of the resolved session" "refused" close --session ff11 --status done --name bar-thing-fix
+akrun close --session ff11 --status done --name foo-thing-fix
+eq "AK: control, a conforming name through a prefix" "$AKRC|$(fmget "$AKS/-x-foo-repo/$AKF.md" name)" "0|foo-thing-fix"
+
+# mutations, each on a copy of stk
+akmut(){ mkdir -p "$T/ak-mut-$1/bin"; ln -sfn "$(cd "$H" && pwd)" "$T/ak-mut-$1/helpers"; $PY - "$STK" "$T/ak-mut-$1/bin/stk" "$2" "$3" <<'PY'
+import sys; src, dst, old, new = sys.argv[1:5]; s = open(src).read()
+assert s.count(old) >= 1, old
+open(dst, "w").write(s.replace(old, new, 1))
+PY
+AKSTK="$T/ak-mut-$1/bin/stk"; }
+akmut guard '        _close_one "$sid" || rc=1' '        for i in "${!sids[@]}"; do sid="${sids[$i]}"; done; _close_one "$sid" || rc=1'
+akrun close --session aa11 --status superseded
+if [ "$AKRC" = 0 ] && ! has "$AKO" "is OPEN"; then ok "mutation AK: a guard fed the typed prefix lets a live tab be closed"; else ko "mutation AK: guard mutant: $AKO"; fi
+rm -f "$AKS"/*/aa11.md   # the mutant's junk record would now win as an exact id
+akmut refuse '[[ -n "$allow" ]] || {' 'true || {'
+akrun close --session 6666 --status done
+if [ "$AKRC" = 0 ] && [ -f "$AKS/_unindexed/6666.md" ]; then ok "mutation AK: without the refusal an unknown id makes a stub"; else ko "mutation AK: refusal mutant: $AKO"; fi
+akmut prefix 'RESOLVED_SID="$m"; return 0' 'return 0'
+akrun note --session cc11 --kind intent x
+if has "$AKO" "testnode:cc11"; then ok "mutation AK: without the resolution the prefix is recorded as typed"; else ko "mutation AK: prefix mutant: $AKO"; fi
+akmut once 'continue 2; done' ':; done'
+akn=$(akev "$D1" status_change); akrun close --session dd11 --session "$D1" --status done
+eq "mutation AK: without the dedupe one session is closed twice" "$(($(akev "$D1" status_change) - akn))" "2"
+AKSTK=""
+akrun close --session aa11 --status superseded
+if [ "$AKRC" = 1 ] && has "$AKO" "is OPEN"; then ok "AK: control, the real stk still refuses the live tab"; else ko "AK: control: $AKO"; fi
+kill "$AKG" 2>/dev/null || true
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
