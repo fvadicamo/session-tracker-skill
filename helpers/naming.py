@@ -26,10 +26,10 @@ CLI:
                     [--require-map] [--window-auto=<0|1> --window-name=<name>]
                     (with --text: clause on the tmux window; --policy decides whether the text says
                     that close rejects or only reports)
-  naming.py check   --cwd <p> --name <n> [--class task|distill] [--naming-map <f>] [--naming-md <f>]
+  naming.py check   --cwd <p> --name <n> --naming-map <f> [--class task|distill] [--naming-md <f>]
                     [--require-map]
-      exit 0 conforming, 1 rejected, 2 guard cannot run (naming.md unreadable or map malformed,
-      window_prefix excluded). --require-map: the map is declared in the config (key naming_map),
+      exit 0 conforming, 1 rejected, 2 guard cannot run (no --naming-map, so the subject was not
+      checked; naming.md unreadable or map malformed, window_prefix excluded). --require-map: the map is declared in the config (key naming_map),
       so if the file is missing it is an error (exit 2, reason "naming_map declared but missing") and not
       the case "map missing, the generic rules apply", which stays the one of the default path.
 """
@@ -545,6 +545,8 @@ def main():
     if inv:
         print(json.dumps(inv, ensure_ascii=False))
         sys.exit(1)
+    if not a.naming_map:
+        errors.append("subject not checked: no naming map given (pass --naming-map <file>)")
     if errors:
         print(json.dumps({"ok": False, "reason": "; ".join(errors), "rule": "guard cannot run"}))
         sys.exit(2)

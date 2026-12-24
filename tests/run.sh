@@ -1954,9 +1954,9 @@ mkdir -p "$T/af-canon12/testnode/-x-foo-repo"; AF12=ffff0000-0000-0000-0000-0000
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nproject: foo-repo\nproject_path: /x/foo-repo\nname: foo---bar\nname_source: user\nstatus: done\nstatus_source: user\nlast_activity_at: 2026-06-07T09:00:00Z\n---\n## extracted\n\n## user_notes\n' "$AF12" > "$T/af-canon12/testnode/-x-foo-repo/$AF12.md"
 af env STK_CANON_MODE=local STK_CANON_PATH="$T/af-canon12" STK_LOCAL="$T/af-local12" bash "$STK" index >/dev/null 2>&1
 eq "index AF12: a name with --- is indexed whole" "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | "\(.name) \(.status)"' "$T/af-canon12/index.jsonl")" "foo---bar done"
-mkmut index "" "" ""; sedi 's|fm = re.split(r"(?m)^---\[ \\t\]\*$\\n?", txt, maxsplit=2)\[1\]|fm = txt.split("---", 2)[1]|' "$T/mut-index/bin/stk"
+mkmut index "" "" ""; sedi 's|parts = re.split(r"(?m)^---\[ \\t\]\*$\\n?", txt, maxsplit=2)|parts = txt.split("---", 2)|' "$T/mut-index/bin/stk"
 af env STK_CANON_MODE=local STK_CANON_PATH="$T/af-canon12" STK_LOCAL="$T/af-local12" bash "$T/mut-index/bin/stk" index >/dev/null 2>&1
-if grep -q 'fm = txt.split("---", 2)\[1\]' "$T/mut-index/bin/stk" && [ "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")" != "foo---bar" ]; then ok "mutation AF12: the old split truncates the name in the index (AF12 measures the delimiter rule)"; else ko "mutation AF12: index mutant: $(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")"; fi
+if grep -q 'parts = txt.split("---", 2)' "$T/mut-index/bin/stk" && [ "$(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")" != "foo---bar" ]; then ok "mutation AF12: the old split truncates the name in the index (AF12 measures the delimiter rule)"; else ko "mutation AF12: index mutant: $(jq -r --arg s "$AF12" 'select(.session_id==$s) | .name' "$T/af-canon12/index.jsonl")"; fi
 # hygiene: an empty stub whose project_path carries --- is still recognized as empty
 mkdir -p "$T/af-local13/shard/-x-a---b"; AF13=ffff0000-0000-0000-0000-0000000000c2
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nproject: a---b\nproject_path: /x/a---b\nstatus: unknown\nstatus_source: auto\nname: ""\nname_source: auto\nforked_from: null\n---\n## extracted\n\n## user_notes\n' "$AF13" > "$T/af-local13/shard/-x-a---b/$AF13.md"
@@ -2211,6 +2211,107 @@ ahmut 'known = False' 'pass'; ahm "AH3: without the format check the counts are 
 ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state looks complete" after .cost_state.coverage '"partial"'
 ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
 ahmut 'any(ours[f] > theirs[f] for f in FIELDS)' 'False'; ahm "AH4: without the comparison cost-state looks complete" more .cost_state.coverage '"partial"'
+
+echo "== AI: results that read as nothing wrong (check without a map, dashboard without an index, goal and summary in the index) =="
+AI="$T/ai"; mkdir -p "$AI/claude/projects/-x-foo-repo" "$AI/mut/bin" "$AI/empty"; cp -R "$H" "$AI/mut/helpers"; ln -s "$H/../references" "$AI/mut/references"
+printf 'contexts:\n  foo-repo: foo\n' > "$AI/map.yaml"
+# AI1: check without --naming-map is "not checked" (2), not a pass
+ain(){ AIO=$($PY "${AIH:-$H}/naming.py" check --cwd /x/foo-repo --naming-md "$H/../references/naming.md" "$@" 2>/dev/null); AIRC=$?; }
+ain --name bar-x-fix
+if [ "$AIRC" = 2 ] && has "$AIO" "subject not checked" && has "$AIO" "--naming-map"; then ok "naming AI1: without --naming-map exit 2, says what to pass"; else ko "naming AI1: rc=$AIRC $AIO"; fi
+ain --name foo-x-fix --naming-map ""; eq "naming AI1: an empty --naming-map is the same" "$AIRC" "2"
+ain --name wip-x-fix; eq "naming AI1: a record invariant is still a rejection without a map" "$AIRC" "1"
+ain --name foo-x-fix --naming-map "$AI/map.yaml"; eq "naming AI1: control, with the map the right subject passes" "$AIRC" "0"
+ain --name bar-x-fix --naming-map "$AI/map.yaml"; eq "naming AI1: control, with the map the wrong subject is rejected" "$AIRC" "1"
+ain --name bar-x-fix --naming-map "$AI/no-such-map.yaml"; eq "naming AI1: control, a default map that does not exist keeps the generic rules" "$AIRC" "0"
+sedi 's/^    if not a.naming_map:$/    if False:/' "$AI/mut/helpers/naming.py"
+AIH="$AI/mut/helpers"; ain --name bar-x-fix; unset AIH
+eq "mutation AI1: without the guard the unchecked subject exits 0" "$AIRC" "0"
+# AI2: close always passes the map path: same behaviour as before, with and without a map file
+printf '{"type":"user","timestamp":"2026-06-07T08:00:00Z","cwd":"/x/foo-repo","uuid":"u1"}\n' > "$AI/claude/projects/-x-foo-repo/ai000000-0000-0000-0000-000000000001.jsonl"
+aic(){ AIO=$(STK_LOCAL="$AI/$1" CLAUDE_DIR="$AI/claude" STK_CANON_PATH="$AI/canon" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --name "$2" 2>&1); AIRC=$?; }
+mkdir -p "$AI/nomap" "$AI/withmap"; cp "$AI/map.yaml" "$AI/withmap/naming-map.yaml"
+aic nomap bar-x-fix; if [ "$AIRC" = 0 ] && ! has "$AIO" "not runnable"; then ok "close AI2: without a map on the node the guard runs and accepts"; else ko "close AI2: rc=$AIRC $AIO"; fi
+aic withmap bar-x-fix; if [ "$AIRC" != 0 ] && has "$AIO" "not the subject 'foo'"; then ok "close AI2: with a map the wrong subject is refused"; else ko "close AI2: rc=$AIRC $AIO"; fi
+aic withmap foo-x-fix; eq "close AI2: with a map the right subject is accepted" "$AIRC" "0"
+# AI3: dashboard on a store without index.jsonl
+aid(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/empty" bash "$STK" dashboard >"$AI/d.out" 2>"$AI/d.err"; AIRC=$?; }
+aid; eq "dashboard AI3: no index -> exit 1" "$AIRC" "1"
+eq "dashboard AI3: one line on stderr, what to run" "$(cat "$AI/d.err")" "dashboard: no index.jsonl in $AI/empty (run: stk index)"
+eq "dashboard AI3: nothing on stdout" "$(cat "$AI/d.out")" ""
+# the form used over ssh: the source on stdin, no file next to it
+$PY - "$AI/empty" < "$H/dashboard.py" >/dev/null 2>"$AI/d.err"; eq "dashboard AI3: same from stdin" "$?|$(cat "$AI/d.err")" "1|dashboard: no index.jsonl in $AI/empty (run: stk index)"
+: > "$AI/empty/index.jsonl"; aid
+if [ "$AIRC" = 0 ] && grep -q 'OPEN: 0 non-closed' "$AI/d.out"; then ok "dashboard AI3: control, an empty index is a dashboard with nothing open"; else ko "dashboard AI3: rc=$AIRC $(cat "$AI/d.err")"; fi
+rm "$AI/empty/index.jsonl"; sedi 's/^if not os.path.isfile(index):$/if False:/' "$AI/mut/helpers/dashboard.py"
+$PY "$AI/mut/helpers/dashboard.py" "$AI/empty" >/dev/null 2>"$AI/d.err"
+if grep -q Traceback "$AI/d.err"; then ok "mutation AI3: without the check it is a traceback"; else ko "mutation AI3: $(cat "$AI/d.err")"; fi
+# AI4: goal and summary of `## extracted` reach the index, and the query of SKILL.md finds them
+AIS="$AI/canon4/testnode/-p"; mkdir -p "$AIS"
+air(){ printf -- '---\nsession_id: %s\nstatus: done\n---\n%b' "$1" "$2" > "$AIS/$1.md"; }
+air both '## extracted\ngoal: tune the Zebraword cache\nsummary: x: quokkaword done\nopen: []\n\n## user_notes\n'
+air notes '## extracted\ngoal: \nopen: []\n\n## user_notes\ngoal: notesword\nsummary: notesword\n'
+air bare '## extracted\n\n## user_notes\n'
+air dup '## extracted\ngoal: firstword\nsummary: firstsum\ngoal: lastword\nsummary: lastsum\n\n## user_notes\n'
+# the record that close --summary itself writes
+STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "y: closedword" >/dev/null 2>&1
+sed 's/^session_id: .*/session_id: closed/' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/closed.md"
+aix(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon4" bash "${AISTK:-$STK}" index >/dev/null 2>"$AI/x.err" || ko "index AI4: $(cat "$AI/x.err")"; }
+# the jq program is the one printed in SKILL.md; its argument Y is the term
+AIQ=$(sed -n "s/^- \*where did I discuss Y\*:.*\`jq -rn --arg q 'Y' '\(.*\)' index\.jsonl\`.*/\1/p" "$H/../SKILL.md")
+aiq(){ jq -rn --arg q "$1" "$AIQ" "$AI/canon4/index.jsonl" | cut -f2 | sort | tr '\n' ' '; }
+aix
+if has "$AIQ" 'test($q; "i")'; then ok "index AI4: the query is read from SKILL.md"; else ko "index AI4: query not found in SKILL.md: '$AIQ'"; fi
+eq "index AI4: the query finds a goal, ignoring case" "$(aiq zebraword)" "both "
+eq "index AI4: ... and a summary with a colon in it" "$(aiq quokkaword)" "both "
+eq "index AI4: ... and the summary written by close" "$(aiq closedword)" "closed "
+eq "index AI4: an absent term finds nothing" "$(aiq absentword)" ""
+eq "index AI4: the same words in user_notes are not goal or summary" "$(aiq notesword)" ""
+eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id=="notes" or .session_id=="bare") | [has("goal"),has("summary")]' "$AI/canon4/index.jsonl" | sort -u)" "[false,false]"
+eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "5"
+aif(){ jq -r 'select(.session_id=="dup") | "\(.goal) \(.summary)"' "$AI/canon4/index.jsonl"; }
+eq "index AI4: the first goal and summary line of the section wins" "$(aif)" "firstword firstsum"
+sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
+AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
+sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
+AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
+sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
+aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
+# AI5: the documented query is bounded: dated rows newest first, 20 rows, short pieces, and it says what it cut
+AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
+for i in {10..34}; do printf -- '---\nsession_id: r%s\nnode: testnode\nname: n%s\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword %s\n' "$i" "$i" "$i" "$AILONG" > "$AIS/r$i.md"; done
+STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon5" bash "$STK" index >/dev/null 2>&1
+ai5(){ jq -rn --arg q MANYWORD "${1:-$AIQ}" "$AI/canon5/index.jsonl"; }
+ai5 > "$AI/q.out"
+eq "query AI5: 20 rows, newest first" "$(grep -c manyword "$AI/q.out")|$(sed -n '1p;20p' "$AI/q.out" | cut -f2 | tr '\n' ' ')" "20|r34 r15 "
+eq "query AI5: the last line says how many were cut" "$(tail -1 "$AI/q.out")" "5 more rows cut, 0 of them undated: narrow the term"
+eq "query AI5: node, id, name, date and 100 characters of text" "$(awk -F'\t' 'NR==1{print $1, $2, $3, $4, length($5), NF}' "$AI/q.out")" "testnode r34 n34 2034-06-01 100 5"
+AIM=${AIQ/length > 20/length > 999}; eq "mutation AI5: without the notice a cut answer reads as complete" "$(ai5 "$AIM" | grep -c 'rows cut')" "0"
+head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon5/index.jsonl"; ai5 > "$AI/q.out"
+eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
+# AI6: records without a date (the ones close creates) sort last: the notice says they were cut
+AIS="$AI/canon6/testnode/-p"; mkdir -p "$AIS"
+ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>&1; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
+aiold(){ printf -- '---\nsession_id: r%s\nnode: testnode\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword\n' "$1" "$1" > "$AIS/r$1.md"; }
+for i in {10..29}; do aiold "$i"; done
+# today's session, as close --summary writes it: no date at all
+STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "manyword today" >/dev/null 2>&1
+cp "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md "$AIS/today.md"
+ai6
+eq "query AI6: 20 old dated records and today's undated one: the notice says an undated row was cut" "$(grep -c 'today' "$AI/q.out")|$(tail -1 "$AI/q.out")" "0|1 more rows cut, 1 of them undated: narrow the term"
+AIM=${AIQ/ of them undated/}; ai6 "$AIM"   # no `/` in the pattern: bash 3.2 cuts it there even when quoted
+eq "mutation AI6: without those words the cut undated row is not told" "$(grep -c 'rows cut' "$AI/q.out")|$(grep -c 'undated' "$AI/q.out")" "1|0"
+rm "$AIS"/r1[0-9].md "$AIS"/r2[2-9].md
+for i in u1 u2; do printf -- '---\nsession_id: %s\nlast_activity_at: ""\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/$i.md"; done
+ai6
+eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2 "$AI/q.out" | head -2 | tr '\n' ' ')|$(awk -F'\t' '$4==""' "$AI/q.out" | grep -c .)|$(grep -c . "$AI/q.out")" "r21 r20 |3|5"
+# a name or a date of the wrong type does not stop jq before the notice
+for i in {10..19} {22..38}; do aiold "$i"; done
+printf -- '---\nsession_id: bad\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' > "$AIS/bad.md"
+ai6
+eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2=="bad"{print $3, $4}' "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
+AIM=${AIQ//| tostring/}; ai6 "$AIM"
+eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
