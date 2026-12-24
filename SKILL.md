@@ -227,7 +227,7 @@ local side.
 - *tree of X*: records with `forked_from.session_id == X` (the authoritative edge) plus the
   `pilots` branch. `children[]` is a convenience denormalization, materialized only when trunk
   and child fall in the same pass: navigate on `forked_from`, not on the reciprocal.
-- *where did I discuss Y*: text search on `goal` + `summary`.
+- *where did I discuss Y*: Y is a case-insensitive regex on `goal` + `summary`; dated records newest first, then undated ones in no order; at most 20 rows, and a last line says what was cut; a match may be past the 100 characters shown (open the record), and `'` in Y needs shell quoting: `jq -rn --arg q 'Y' '[inputs | select((.goal // "") + " " + (.summary // "") | test($q; "i"))] | (.[:20][] | [.node, .session_id, (.name // "" | tostring), (.last_activity_at // "" | tostring)[:10], (.summary // .goal)[:100]] | @tsv), (if length > 20 then "\(length - 20) more rows cut, \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated: narrow the term" else empty end)' index.jsonl`.
 - *find the session "X"* (by name): filter on `name` (indexed; reflects `/rename`, falls back
   to the AI title), then `goal` + `summary`.
 - *am I in the right place / where do I continue*: `stk where --current` (deterministic

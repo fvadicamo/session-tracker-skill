@@ -92,7 +92,7 @@ Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.
 
 ## `index.jsonl` (derived)
 
-1 JSON line per session = projection of the filterable frontmatter fields (see `stk index`). It is not a source of truth: it is regenerated from the md. Sorted by `last_activity_at` desc.
+1 JSON line per session = projection of the filterable frontmatter fields (see `stk index`), plus `goal` and `summary` taken from the `goal:` and `summary:` lines of `## extracted` (never from `## user_notes`; first line of each; a record without the text has no key). It is not a source of truth: it is regenerated from the md. Sorted by `last_activity_at` desc.
 
 ## Local state (driver)
 

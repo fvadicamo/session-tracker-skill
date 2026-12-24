@@ -6,7 +6,10 @@
 # on the local side (see cmd_dashboard / dispatch -u in `stk`).
 import sys, os, json, glob, re
 root = sys.argv[1]
-idx = [json.loads(l) for l in open(os.path.join(root, "index.jsonl")) if l.strip()]
+index = os.path.join(root, "index.jsonl")
+if not os.path.isfile(index):
+    sys.exit(f"dashboard: no index.jsonl in {root} (run: stk index)")
+idx = [json.loads(l) for l in open(index) if l.strip()]
 
 _USE_COLOR = (os.environ.get("FORCE_COLOR") not in (None, "0")) or (
     sys.stdout.isatty() and os.environ.get("NO_COLOR") is None

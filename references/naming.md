@@ -58,7 +58,7 @@ shop-search-index-setup         the same, closed
   all the others.
 - **`wip-` is reserved**: it is never a subject, a subsubject or a qualifier.
 
-**It is guarded by `stk close`** according to `naming_policy`: a `--name wip-...` is rejected with the rule in the message with `error` **and** with `warn` (default), because the marker is an invariant of the record and not a convention (`--force` does not pass it either); the same holds for characters outside the lexicon below. The same guard (`helpers/naming.py check`) checks the subject
+**It is guarded by `stk close`** according to `naming_policy`: a `--name wip-...` is rejected with the rule in the message with `error` **and** with `warn` (default), because the marker is an invariant of the record and not a convention (`--force` does not pass it either); the same holds for characters outside the lexicon below. The same guard (`helpers/naming.py check`, which exits 2, "not checked", when called without `--naming-map`) checks the subject
 against the entry of `contexts` (or of `kb_orgs`) that `naming-map.yaml` assigns to the cwd, admits the
 issue number as a digits-only token right after the subject, and checks the final action against
 the closed set of the "Lexicon" section, which is **read from this file**: changing the set here changes the guard.
