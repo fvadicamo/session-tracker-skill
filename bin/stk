@@ -309,7 +309,9 @@ _paths_errors() {
         printf '%s=%s relative: config paths are absolute or start with ~/ (file %s or %s)\n' "$key" "$v" "$STK_CONFIG_FILE" "$var"
     done
 }
-_paths_check() { local e; e=$(_paths_errors | head -1); [[ -z "$e" ]] || die "$e"; }
+# No `| head -1` here: with two errors head can leave before the second is written, and under
+# pipefail that SIGPIPE ends stk with 141 and no message.
+_paths_check() { local e; e=$(_paths_errors); [[ -z "$e" ]] || die "${e%%$'\n'*}"; }
 # _lock_path: the flock file of index/publish (STK_CANON_LOCK, environment only). In local
 # mode it must be absolute, like every path of the config: a relative one would land in the
 # current folder. With ssh the path is the host's and its shell resolves it.

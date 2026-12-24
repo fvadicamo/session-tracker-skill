@@ -2308,6 +2308,13 @@ if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed" && [ -z "$(ajtip s9 origin)" ]; 
 ajmut apart 's/"${r:+refs\/remotes\/$r\/$b}" //'; aj s8
 if has "$AJOUT" "push ok"; then ok "mutation AJ9: without the push remote's branch a delivered commit is pushed again"; else ko "mutation AJ9: apart: rc=$AJRC $AJOUT"; fi
 unset AJSTK
+# two relative paths, with a pause between the two messages: the reader of the first cannot win the race
+ajpaths(){ sed 's/        printf .%s=%s relative.*$/&\
+        sleep 0.2/' "$1" > "$AJ/slow/bin/stk"; AJRC=0; AJOUT=$(cd "$AJ/slow" && AJENV STK_LOCAL=rel STK_CANON_PATH=rel2 bash bin/stk index 2>&1) || AJRC=$?; }
+mkdir -p "$AJ/slow/bin"; ajpaths "$STK"
+if [ "$AJRC" = 1 ] && has "$AJOUT" "data_dir=rel relative" && ! has "$AJOUT" "canon_path=" && grep -q 'sleep 0.2' "$AJ/slow/bin/stk"; then ok "paths AJ8: two relative paths stop with exit 1 and the first message"; else ko "paths AJ8: rc=$AJRC $AJOUT"; fi
+sed 's/^_paths_check() { .*$/_paths_check() { local e; e=$(_paths_errors | head -1); [[ -z "$e" ]] || die "$e"; }/' "$STK" > "$AJ/old-stk"; ajpaths "$AJ/old-stk"
+if [ "$AJRC" = 141 ] && [ -z "$AJOUT" ]; then ok "mutation AJ8: with head -1 the same run ends with 141 and no message"; else ko "mutation AJ8: rc=$AJRC $AJOUT"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
