@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   node has, are refused with exit 1 and nothing is written; before, they silently created a stray
   record (#9). `close` and `note` accept `--allow-unknown` to create a stub on purpose; `--current`
   is unchanged. In a batch `close`, an unresolved id is skipped and the exit is 1.
+- Upgrading: do not `close` a stray record that a shortened id left behind, because the short id now
+  names the real session and would close that. How to remove one: README, below the `--session` rules.
 - `publish` exits 3 when the commit is done and the push failed (#35). A failed `rsync` in
   `sync publish` exits 1 instead of rsync's own code, so that 3 has one meaning.
 

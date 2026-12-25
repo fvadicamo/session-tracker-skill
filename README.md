@@ -165,9 +165,16 @@ nothing written). A session that the mirror has only under another node is refus
 on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
 `<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
 that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
-session's id is ignored. `--current` is never refused. To create an orphan stub for an id that has
-neither transcript nor record, pass `--allow-unknown` to `note` or `close`: it also creates it when
-only other stubs start with that id.
+session's id is ignored. `--current` is never refused. The canon itself is not searched: for a
+session that the dashboard lists and `--session` does not know, run `stk sync pull` first. To create
+an orphan stub for an id that has neither transcript nor record, pass `--allow-unknown` to `note` or
+`close`: it also creates it when only other stubs start with that id.
+
+Up to 2.2.0 a shortened or mistyped id created such a stub, and the dashboard may still list it with
+the short id. Do not close it: `close --session <short id>` now closes the real session. Copy out
+any note it holds, delete `<short id>.md` from both `<data_dir>/shard/_unindexed/` and
+`<canon>/<node>/_unindexed/` (on `canon_host` with `canon_mode=ssh`), then run `stk publish`. With
+only one of the two deleted the row comes back.
 
 **See what is still open (the typical question):**
 ```sh

@@ -2337,6 +2337,7 @@ akrefused(){ # <label> <message> <args...>
     local label="$1" msg="$2"; shift 2; akrun "$@"
     if [ "$AKRC" = 1 ] && has "$AKO" "$msg" && [ "$(aksnap)" = "$AK0" ]; then ok "AK refused: $label"; else ko "AK refused: $label (rc=$AKRC: $AKO)"; fi; }
 akrefused "close, unknown id"  "no session '2222'" close --session 2222 --status done
+akrefused "unknown id, the hint names the pull" "run stk sync pull and retry" close --session 2222 --status done
 akrefused "note, unknown id"   "no session 'zzz'"  note --session zzz --kind intent x
 akrefused "branch, unknown id" "no session '2222'" branch --session 2222 --name t
 akrefused "link, unknown pilot" "no session '2222'" link --pilot 2222 --piloted other:x
