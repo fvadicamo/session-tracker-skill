@@ -141,7 +141,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
-| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only); with `canon_git=off` (default) it stops at the index | local, canon, git |
+| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
 | `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), what `stk` resolves to in PATH, tools. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on every alias of `remote_aliases` and every slug of `known_nodes` other than this node | config |
 | `shim (install [--dest <path>] [--force] \| resolve)` | `install`: writes the shim to `<path>` (default `~/.local/bin/stk`); replaces its own shim or a symlink to a session-tracker `bin/stk`; anything else only with `--force`. `resolve`: prints the `bin/stk` the shim would run here | node |
@@ -165,9 +165,16 @@ nothing written). A session that the mirror has only under another node is refus
 on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
 `<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
 that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
-session's id is ignored. `--current` is never refused. To create an orphan stub for an id that has
-neither transcript nor record, pass `--allow-unknown` to `note` or `close`: it also creates it when
-only other stubs start with that id.
+session's id is ignored. `--current` is never refused. The canon itself is not searched: for a
+session that the dashboard lists and `--session` does not know, run `stk sync pull` first. To create
+an orphan stub for an id that has neither transcript nor record, pass `--allow-unknown` to `note` or
+`close`: it also creates it when only other stubs start with that id.
+
+Up to 2.2.0 a shortened or mistyped id created such a stub, and the dashboard may still list it with
+the short id. Do not close it: `close --session <short id>` now closes the real session. Copy out
+any note it holds, delete `<short id>.md` from both `<data_dir>/shard/_unindexed/` and
+`<canon>/<node>/_unindexed/` (on `canon_host` with `canon_mode=ssh`), then run `stk publish`. With
+only one of the two deleted the row comes back.
 
 **See what is still open (the typical question):**
 ```sh
@@ -263,6 +270,19 @@ on the canon's host unnoticed (`stk primary-check` from a secondary node reports
 `primary-ahead`). For a deliberate
 staging without an immediate push, `stk publish --no-push`: the record is safe in the local
 history, the push comes later (`stk publish`, or a manual push of the repo).
+
+When the push cannot happen, the commit is still there:
+
+- **git has no destination** (no remote, a detached HEAD, or no upstream and no setting that
+  pushes without one, such as `push.autoSetupRemote`, `push.default=current` or a push remote):
+  `publish` skips the push, says that the commit is local and what is missing, and exits 0; it
+  repeats the notice while there are commits to deliver (`--no-push` silences it);
+- **the push fails**: git's own messages are printed as they come, then the failure line, and
+  `publish` **exits 3**, a code it uses for nothing else. The commit is done: fix the cause, then
+  rerun `publish` to push it. There is no automatic retry;
+- **git succeeds but leaves HEAD out** (`push.default=matching` without the branch on the remote,
+  a `remote.<name>.push` refspec for other branches): `publish` says that the commit is local and
+  not pushed, and exits 0.
 
 Details of the commit:
 

@@ -13,13 +13,17 @@ All notable changes to this project are documented here. The format follows
   node has, are refused with exit 1 and nothing is written; before, they silently created a stray
   record (#9). `close` and `note` accept `--allow-unknown` to create a stub on purpose; `--current`
   is unchanged. In a batch `close`, an unresolved id is skipped and the exit is 1.
+- Upgrading: do not `close` a stray record that a shortened id left behind, because the short id now
+  names the real session and would close that. How to remove one: README, below the `--session` rules.
+- `publish` exits 3 when the commit is done and the push failed (#35). A failed `rsync` in
+  `sync publish` exits 1 instead of rsync's own code, so that 3 has one meaning.
 
 ### Fixed
 
 - `index.jsonl` carries `goal` and `summary` of each record, so the documented "where did I discuss
   Y" query finds them; before, it matched nothing and read as "never discussed". The query in
-  `SKILL.md` is now a compact list, dated records newest first and undated ones after them, that says when rows were cut
-  and how many of those have no date (#34).
+  `SKILL.md` is now a compact list, dated records newest first and undated ones after them, that
+  says when rows were cut and how many of those have no date (#34).
 - Upgrading: `stk index` or `stk publish` covers the existing records. Every publish rebuilds the
   whole index with the version of the node that runs it: upgrade every node, or one still on 2.2.0
   drops the two fields again.
@@ -31,6 +35,15 @@ All notable changes to this project are documented here. The format follows
   session's place in `close` and `note` (#9).
 - `branch` no longer writes a second record for a session whose transcript is gone, and a subagent
   file is not accepted as a session.
+- `publish` commits and exits 0 with a notice when git has nowhere to push (no remote, detached HEAD,
+  or no upstream and no setting that pushes without one), instead of failing at every run (#4).
+  Stores that push without an upstream keep pushing.
+- A failed push says "committed, not pushed" after git's own messages, and to fix the cause and rerun
+  `publish`. Messages from ssh or a hook are visible while the push waits, and the retry by an
+  unchanged publish also works when the upstream's remote-tracking ref does not exist (#35).
+- `publish` no longer says `push ok` when git succeeds without sending HEAD.
+- Two relative paths in the config could end `stk` with exit 141 and no message; now it is always the
+  first error and exit 1.
 
 ## [2.2.0] - 2026-12-24
 

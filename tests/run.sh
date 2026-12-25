@@ -2337,6 +2337,7 @@ akrefused(){ # <label> <message> <args...>
     local label="$1" msg="$2"; shift 2; akrun "$@"
     if [ "$AKRC" = 1 ] && has "$AKO" "$msg" && [ "$(aksnap)" = "$AK0" ]; then ok "AK refused: $label"; else ko "AK refused: $label (rc=$AKRC: $AKO)"; fi; }
 akrefused "close, unknown id"  "no session '2222'" close --session 2222 --status done
+akrefused "unknown id, the hint names the pull" "run stk sync pull and retry" close --session 2222 --status done
 akrefused "note, unknown id"   "no session 'zzz'"  note --session zzz --kind intent x
 akrefused "branch, unknown id" "no session '2222'" branch --session 2222 --name t
 akrefused "link, unknown pilot" "no session '2222'" link --pilot 2222 --piloted other:x
@@ -2564,6 +2565,183 @@ if has "$AKO" "testnode:ae000000" && ! has "$AKO" "testnode:$T1"; then ok "mutat
 AKSTK=""; akrun note --session ae000000 --kind past x
 if [ "$AKRC" = 0 ] && has "$AKO" "testnode:$T1"; then ok "AK: a session with only a transcript sets the stub aside"; else ko "AK: transcript-only session: $AKO"; fi
 kill "$AKG2" 2>/dev/null || true
+
+echo "== AJ: publish and the push: no upstream is a notice (exit 0), a failed push is exit 3 and git's text is seen as it comes =="
+AJ="$T/aj"; mkdir -p "$AJ/bin" "$AJ/bin3"
+# the global git config of the host stays out: push.default or push.autoSetupRemote would change what is measured
+AJENV(){ env -u STK_CANON_MODE -u STK_CANON_HOST GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$AJ/xdg" CLAUDE_DIR="$AJ/claude" STK_NODE=testnode "$@"; }
+ajg(){ local n="$1"; shift; GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$AJ/$n/repo" "$@"; }
+# aj <store> <publish args...>: publish of a store; AJSTK picks the dispatcher. Sets AJOUT and AJRC
+aj(){ local n="$1"; shift; AJRC=0; AJOUT=$(AJENV STK_LOCAL="$AJ/$n/local" STK_CANON_PATH="$AJ/$n/repo/store" bash "${AJSTK:-$STK}" publish "$@" 2>&1) || AJRC=$?; }
+ajnote(){ AJENV STK_LOCAL="$AJ/$1/local" STK_CANON_PATH="$AJ/$1/repo/store" bash "$STK" note --session aaaa0000-0000-0000-0000-00000000a100 --allow-unknown --kind future "$2" >/dev/null 2>&1 || ko "push AJ: setup: note in store $1"; }
+ajnew(){ mkdir -p "$AJ/$1"; git init -q "$AJ/$1/repo"; ajg "$1" symbolic-ref HEAD refs/heads/main; ajg "$1" config user.email t@t; ajg "$1" config user.name t; mkdir "$AJ/$1/repo/store"; ajnote "$1" one; }
+# ajbare <store>: an empty bare remote, configured as the upstream of main; its tracking ref does not exist yet
+ajbare(){ git init -q --bare "$AJ/$1/remote.git"; ajg "$1" remote add origin "$AJ/$1/remote.git"; ajg "$1" config branch.main.remote origin; ajg "$1" config branch.main.merge refs/heads/main; }
+ajahead(){ ajg "$1" rev-list --count HEAD --not --remotes; }
+# no remote
+ajnew a; aj a
+if [ "$AJRC" = 0 ] && has "$AJOUT" "publish: commit '" && has "$AJOUT" "the commit is local, not pushed: no remote and no upstream for branch main" && ! has "$AJOUT" "FAILED"; then ok "push AJ1: without a remote publish commits, says so and exits 0"; else ko "push AJ1: rc=$AJRC $AJOUT"; fi
+aj a
+if [ "$AJRC" = 0 ] && has "$AJOUT" "no changes to commit" && has "$AJOUT" "the commit is local, not pushed: no remote"; then ok "push AJ1: the next publish without changes repeats the notice"; else ko "push AJ1: unchanged: rc=$AJRC $AJOUT"; fi
+aj a --no-push
+if [ "$AJRC" = 0 ] && ! has "$AJOUT" "not pushed"; then ok "push AJ1: control, --no-push silences the notice"; else ko "push AJ1: --no-push: rc=$AJRC $AJOUT"; fi
+# remote without upstream, then pushed by hand
+ajnew b; git init -q --bare "$AJ/b/remote.git"; ajg b remote add origin "$AJ/b/remote.git"; aj b
+if [ "$AJRC" = 0 ] && has "$AJOUT" "branch main has no upstream: git push -u"; then ok "push AJ2: a remote without upstream is a notice, exit 0"; else ko "push AJ2: rc=$AJRC $AJOUT"; fi
+ajg b push -q origin main >/dev/null 2>&1; aj b
+if [ "$AJRC" = 0 ] && has "$AJOUT" "no changes to commit" && ! has "$AJOUT" "not pushed"; then ok "push AJ2: control, once the commits are on a remote there is no notice"; else ko "push AJ2: after a manual push: rc=$AJRC $AJOUT"; fi
+# detached HEAD
+ajg b checkout -q --detach; ajnote b two; aj b
+if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed: HEAD is detached"; then ok "push AJ3: a detached HEAD is a notice, exit 0"; else ko "push AJ3: rc=$AJRC $AJOUT"; fi
+# upstream configured, no tracking ref yet, remote unreachable: exit 3, then the retry
+ajnew c; ajbare c; mv "$AJ/c/remote.git" "$AJ/c/away"; aj c
+AJABOVE=$(printf '%s\n' "$AJOUT" | sed '/publish: push FAILED: the commit is done; fix the cause above, then rerun publish/,$d')
+if [ "$AJRC" = 3 ] && has "$AJOUT" "fix the cause above" && has "$AJABOVE" "fatal:"; then ok "push AJ4: a failed push exits 3, with git's text above the failure line"; else ko "push AJ4: rc=$AJRC $AJOUT"; fi
+aj c
+if [ "$AJRC" = 3 ] && has "$AJOUT" "no changes to commit" && has "$AJOUT" "push FAILED"; then ok "push AJ4: the retry by an unchanged publish exits 3 too"; else ko "push AJ4: retry: rc=$AJRC $AJOUT"; fi
+mv "$AJ/c/away" "$AJ/c/remote.git"; aj c
+if [ "$AJRC" = 0 ] && has "$AJOUT" "push ok (commits an earlier push had left behind)" && [ "$(ajahead c)" = 0 ]; then ok "push AJ4: the retry pushes although the tracking ref did not exist"; else ko "push AJ4: recovery: rc=$AJRC ahead=$(ajahead c) $AJOUT"; fi
+aj c
+if [ "$AJRC" = 0 ] && ! has "$AJOUT" "push ok"; then ok "push AJ4: control, nothing pending, no push"; else ko "push AJ4: idle: rc=$AJRC $AJOUT"; fi
+# what the transport or a hook says is visible while the push is still waiting for an answer
+# ajwait <marker>: a script body that says <marker>, flags that it waits, and waits for <store>/go (30s at most)
+ajwait(){ printf 'echo "%s"%s\n: > "%s/waiting"\ni=0; while [ ! -e "%s/go" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\nexit 1\n' "$1" "$2" "$3" "$3"; }
+# ajlive <store> <marker>: publish in the background; AJSEEN=1 if <marker> is in its output while it waits
+ajlive(){ local n="$1" i=0 pid; AJSEEN=0; rm -f "$AJ/$n/go" "$AJ/$n/waiting"
+  AJENV STK_LOCAL="$AJ/$n/local" STK_CANON_PATH="$AJ/$n/repo/store" bash "${AJSTK:-$STK}" publish > "$AJ/$n/out" 2>&1 & pid=$!
+  while [ ! -e "$AJ/$n/waiting" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while [ $i -lt 20 ]; do if grep -q "$2" "$AJ/$n/out"; then AJSEEN=1; break; fi; sleep 0.1; i=$((i+1)); done
+  : > "$AJ/$n/go"; wait "$pid" || true; }
+ajnew t; ajg t remote add origin host.invalid:x; ajg t config branch.main.remote origin; ajg t config branch.main.merge refs/heads/main
+{ echo '#!/bin/sh'; ajwait "touch your key" ' >&2' "$AJ/t"; } > "$AJ/t/ssh"; chmod +x "$AJ/t/ssh"; ajg t config core.sshCommand "$AJ/t/ssh"
+ajlive t "touch your key"; eq "push AJ5: a message of the transport is visible before the push ends" "$AJSEEN" 1
+ajnew k; ajbare k; mkdir "$AJ/k/hooks"; { echo '#!/bin/sh'; ajwait "open this page" '' "$AJ/k"; } > "$AJ/k/hooks/pre-push"; chmod +x "$AJ/k/hooks/pre-push"; ajg k config core.hooksPath "$AJ/k/hooks"
+ajlive k "open this page"; eq "push AJ5: a message a hook prints on stdout is visible before the push ends" "$AJSEEN" 1
+# 3 means committed, not pushed and nothing else: rsync has an exit 3 of its own
+printf '#!/bin/sh\nexit 3\n' > "$AJ/bin3/rsync"; chmod +x "$AJ/bin3/rsync"
+AJP="$PATH"; PATH="$AJ/bin3:$PATH"; aj a; PATH="$AJP"
+if [ "$AJRC" = 1 ] && has "$AJOUT" "rsync exit 3"; then ok "push AJ6: an rsync that exits 3 makes publish exit 1"; else ko "push AJ6: rc=$AJRC $AJOUT"; fi
+# exit 3 through canon_mode=ssh and through -u: the fake host runs the command here
+printf '#!/usr/bin/env bash\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec bash -c "$1"\n' > "$AJ/bin/ssh"
+printf '#!/usr/bin/env bash\nargs=(); for a in "$@"; do args+=("${a#hubx:}"); done; exec "%s" "${args[@]}"\n' "$(command -v rsync)" > "$AJ/bin/rsync"
+printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$STK" > "$AJ/bin/stk"; chmod +x "$AJ/bin/ssh" "$AJ/bin/rsync" "$AJ/bin/stk"
+ajnew d; ajbare d; rm -rf "$AJ/d/remote.git"
+AJRC=0; AJOUT=$(AJENV PATH="$AJ/bin:$PATH" STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_LOCAL="$AJ/d/local" STK_CANON_PATH="$AJ/d/repo/store" bash "$STK" publish 2>&1) || AJRC=$?
+if [ "$AJRC" = 3 ] && has "$AJOUT" "push FAILED"; then ok "push AJ7: canon_mode=ssh keeps exit 3"; else ko "push AJ7: ssh: rc=$AJRC $AJOUT"; fi
+AJRC=0; AJOUT=$(AJENV PATH="$AJ/bin:$PATH" STK_LOCAL="$AJ/d/local" STK_CANON_PATH="$AJ/d/repo/store" bash "$STK" -u testnode publish 2>&1) || AJRC=$?
+if [ "$AJRC" = 3 ] && has "$AJOUT" "push FAILED"; then ok "push AJ7: stk -u <alias> publish keeps exit 3"; else ko "push AJ7: -u: rc=$AJRC $AJOUT"; fi
+# ajssh: publish of store a in canon_mode=ssh, with the rsync that exits 3
+ajssh(){ AJRC=0; AJOUT=$(AJENV PATH="$AJ/bin3:$AJ/bin:$PATH" STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_LOCAL="$AJ/a/local" STK_CANON_PATH="$AJ/a/repo/store" bash "${AJSTK:-$STK}" publish 2>&1) || AJRC=$?; }
+ajssh; if [ "$AJRC" = 1 ] && has "$AJOUT" "rsync exit 3"; then ok "push AJ7: canon_mode=ssh, an rsync that exits 3 makes publish exit 1"; else ko "push AJ7: ssh rsync: rc=$AJRC $AJOUT"; fi
+# git settings that push a branch without upstream keep pushing, and their retry follows the same rule
+# ajremote <store> <name>...: empty bare remotes, no upstream
+ajremote(){ local n="$1" r; shift; for r in "$@"; do git init -q --bare "$AJ/$n/$r.git"; ajg "$n" remote add "$r" "$AJ/$n/$r.git"; done; }
+ajtip(){ git -C "$AJ/$1/$2.git" rev-parse -q --verify refs/heads/main 2>/dev/null; }
+# ajsent <label> <store> <remote>: the last publish pushed, and the remote holds HEAD
+ajsent(){ if [ "$AJRC" = 0 ] && has "$AJOUT" "push ok" && [ "$(ajtip "$2" "$3")" = "$(ajg "$2" rev-parse HEAD)" ]; then ok "push AJ9: $1 pushes"; else ko "push AJ9: $1: rc=$AJRC $AJOUT"; fi; }
+ajnew s1; ajremote s1 origin; ajg s1 config push.autoSetupRemote true; aj s1; ajsent "push.autoSetupRemote" s1 origin
+ajnew s2; ajremote s2 fork; ajg s2 config push.default current; aj s2; ajsent "push.default=current" s2 fork
+ajnew s3; ajremote s3 origin; ajg s3 config push.default matching; ajg s3 commit -q --allow-empty -m base; ajg s3 push -q origin main >/dev/null 2>&1; aj s3; ajsent "push.default=matching" s3 origin
+ajnew s4; ajremote s4 origin fork; ajg s4 config remote.pushDefault fork; aj s4; ajsent "remote.pushDefault" s4 fork
+ajnew s5; ajremote s5 origin fork; ajg s5 config branch.main.pushRemote fork; aj s5; ajsent "branch.<name>.pushRemote" s5 fork
+ajnew s6; ajremote s6 origin; ajg s6 config push.default nothing; aj s6
+if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed: push.default is nothing" && ! has "$AJOUT" "push -u" && [ -z "$(ajtip s6 origin)" ]; then ok "push AJ9: control, push.default=nothing without upstream is the notice"; else ko "push AJ9: nothing: rc=$AJRC $AJOUT"; fi
+# retry without upstream: git has a destination, so an unchanged publish pushes
+ajnew s7; ajremote s7 origin; ajg s7 config push.default current; mv "$AJ/s7/origin.git" "$AJ/s7/away"; aj s7; AJ7=$AJRC; mv "$AJ/s7/away" "$AJ/s7/origin.git"; aj s7
+if [ "$AJ7" = 3 ] && has "$AJOUT" "no changes to commit"; then ajsent "the retry under push.default=current" s7 origin; else ko "push AJ9: retry setup: rc=$AJ7 $AJOUT"; fi
+# a push remote apart from the upstream: the upstream stays behind, which is not a pending push
+ajnew s8; ajremote s8 origin fork; ajg s8 commit -q --allow-empty -m base; ajg s8 push -q -u origin main >/dev/null 2>&1; ajg s8 config remote.pushDefault fork; aj s8; ajsent "a push remote apart from the upstream" s8 fork
+ajcount(){ : > "$AJ/$1/pushes"; printf '#!/bin/sh\necho x >> "%s"\n' "$AJ/$1/pushes" > "$AJ/$1/pre-push"; chmod +x "$AJ/$1/pre-push"; ajg "$1" config core.hooksPath "$AJ/$1"; }
+ajcount s8; aj s8
+if [ "$AJRC" = 0 ] && [ ! -s "$AJ/s8/pushes" ]; then ok "push AJ9: control, delivered to the push remote is not pending although the upstream is behind"; else ko "push AJ9: triangular idle: rc=$AJRC $AJOUT"; fi
+# a detached HEAD with a refspec that names a destination is pushed
+ajnew h; ajremote h origin; ajg h commit -q --allow-empty -m base; ajg h checkout -q --detach; ajg h config remote.origin.push HEAD:refs/heads/main
+aj h; ajsent "a detached HEAD with a refspec" h origin
+# git exits 0 and leaves HEAD out: matching without the branch on the remote, a refspec for another branch
+ajnotsent(){ if [ "$AJRC" = 0 ] && has "$AJOUT" "git push sent nothing for HEAD" && ! has "$AJOUT" "push ok" && [ -z "$(ajtip "$2" origin)" ]; then ok "push AJ10: $1"; else ko "push AJ10: $1: rc=$AJRC $AJOUT"; fi; }
+ajnew n1; ajremote n1 origin; ajg n1 commit -q --allow-empty -m base; ajg n1 push -q origin HEAD:refs/heads/other >/dev/null 2>&1; ajg n1 config push.default matching
+aj n1; ajnotsent "matching without the branch on the remote is not push ok" n1
+aj n1; ajnotsent "and neither is the next publish without changes" n1
+ajnew n2; ajremote n2 origin; ajg n2 commit -q --allow-empty -m base; ajg n2 branch side; ajg n2 config remote.origin.push refs/heads/side:refs/heads/side
+aj n2; ajnotsent "a refspec for another branch is not push ok" n2
+# controls: a mirror and an upstream given as a URL have no remote-tracking ref, and the push did arrive
+ajnew r1; git init -q --bare "$AJ/r1/origin.git"; ajg r1 remote add --mirror=push origin "$AJ/r1/origin.git"; ajg r1 config branch.main.remote origin; ajg r1 config branch.main.merge refs/heads/main
+ajnew r2; git init -q --bare "$AJ/r2/origin.git"; ajg r2 config branch.main.remote "$AJ/r2/origin.git"; ajg r2 config branch.main.merge refs/heads/main
+for r in r1 r2; do aj $r; ajsent "$r (mirror, URL upstream)" $r origin; aj $r
+  if [ "$AJRC" = 0 ] && ! has "$AJOUT" "push ok" && ! has "$AJOUT" "not pushed"; then ok "push AJ10: control, $r idle: nothing was left behind and nothing says so"; else ko "push AJ10: $r idle: rc=$AJRC $AJOUT"; fi
+done
+# a renamed upstream: git refuses under simple, and that is a failed push, not a missing upstream
+ajnew u1; ajremote u1 origin; ajg u1 commit -q --allow-empty -m base; ajg u1 push -q origin main:trunk >/dev/null 2>&1; ajg u1 config branch.main.remote origin; ajg u1 config branch.main.merge refs/heads/trunk
+aj u1; if [ "$AJRC" = 3 ] && has "$AJOUT" "push FAILED" && ! has "$AJOUT" "has no upstream"; then ok "push AJ11: a renamed upstream is a failed push with git's reason"; else ko "push AJ11: renamed: rc=$AJRC $AJOUT"; fi
+# what is pending is measured against what git pushes to: %(push), then the branch on the push remote
+ajnew u2; ajremote u2 origin; ajg u2 commit -q --allow-empty -m base; ajg u2 push -q origin main:trunk >/dev/null 2>&1; ajg u2 config branch.main.remote origin; ajg u2 config branch.main.merge refs/heads/trunk; ajg u2 config push.default current
+ajnew u3; ajremote u3 origin fork; ajg u3 commit -q --allow-empty -m base; ajg u3 push -q -u origin main >/dev/null 2>&1; ajg u3 config branch.main.pushRemote fork
+# ajidle <store> <label>: after a delivering publish, the unchanged one does not push
+ajidle(){ aj "$1"; ajcount "$1"; aj "$1"; if [ "$AJRC" = 0 ] && [ ! -s "$AJ/$1/pushes" ]; then ok "push AJ11: $2"; else ko "push AJ11: $2: rc=$AJRC $AJOUT"; fi; }
+ajidle u2 "push.default=current with another upstream name: nothing pending"
+ajidle u3 "branch.<name>.pushRemote apart from the upstream: nothing pending"
+# a hook that rejects: all it prints on stdout comes out, also what looks like porcelain
+ajnew q; ajremote q origin; ajg q commit -q --allow-empty -m base; ajg q push -q -u origin main >/dev/null 2>&1; mkdir "$AJ/q/hooks"; ajg q config core.hooksPath "$AJ/q/hooks"
+# ajreject: the hook of store q; its last line has no newline
+ajreject(){ printf '%s\n' '#!/bin/sh' 'echo "secret found"' 'echo "To bypass this check run git push --no-verify"' 'printf "2\trules broken\n"' 'printf "see policy.md"' 'exit 1' > "$AJ/q/hooks/pre-push"; chmod +x "$AJ/q/hooks/pre-push"; }
+ajlines(){ has "$AJOUT" "secret found" && has "$AJOUT" "To bypass this check run git push --no-verify" && has "$AJOUT" "rules broken" && has "$AJOUT" "see policy.md"; }
+ajreject; aj q; if [ "$AJRC" = 3 ] && ajlines; then ok "push AJ12: the four lines of a rejecting hook all come out"; else ko "push AJ12: rc=$AJRC $AJOUT"; fi
+rm "$AJ/q/hooks/pre-push"; aj q
+if [ "$AJRC" = 0 ] && [ "$(printf '%s\n' "$AJOUT" | sed -n '/no changes to commit/,$p' | sed 1d)" = "[stk] publish: push ok (commits an earlier push had left behind)" ]; then ok "push AJ12: control, a normal push prints push ok and nothing of git's porcelain"; else ko "push AJ12: normal: rc=$AJRC $AJOUT"; fi
+# HEAD is sent and another ref of the refspecs is rejected: exit 3, with git's line and its reason
+ajnew v; ajremote v origin; ajg v commit -q --allow-empty -m base; ajg v checkout -q -b side; ajg v commit -q --allow-empty -m theirs; ajg v push -q origin side >/dev/null 2>&1; ajg v reset -q --hard HEAD~1; ajg v checkout -q main
+ajg v config --add remote.origin.push refs/heads/main:refs/heads/main; ajg v config --add remote.origin.push refs/heads/side:refs/heads/side
+ajrej="refs/heads/side:refs/heads/side	[rejected] (non-fast-forward)"
+aj v; if [ "$AJRC" = 3 ] && has "$AJOUT" "$ajrej" && [ "$(ajtip v origin)" = "$(ajg v rev-parse HEAD)" ]; then ok "push AJ12: HEAD sent and another ref rejected is exit 3, with the reason"; else ko "push AJ12: partial: rc=$AJRC $AJOUT"; fi
+# mutations
+ajmut(){ mkmut "aj$1" "" "" ""; sedi "$2" "$T/mut-aj$1/bin/stk"; AJSTK="$T/mut-aj$1/bin/stk"; if cmp -s "$STK" "$AJSTK"; then ko "mutation AJ: sed $1 changed nothing"; fi; }
+ajmut up 's/if \[ -n "$missing" \]; then$/if false; then/'; ajnew m1; aj m1
+if [ "$AJRC" = 3 ]; then ok "mutation AJ1: without the upstream check a store with no remote fails at every publish"; else ko "mutation AJ1: rc=$AJRC $AJOUT"; fi
+ajmut ref 's/^    \[ -n "$(git -C "$root" rev-list -n 1 HEAD --not --remotes 2>\/dev\/null)" \]$/    false/'; aj a
+if [ "$AJRC" = 0 ] && ! has "$AJOUT" "not pushed"; then ok "mutation AJ1: without the count of commits on no remote the unchanged publish says nothing"; else ko "mutation AJ1: unchanged: rc=$AJRC $AJOUT"; fi
+ajmut code 's/; exit 3$/; exit 1/'; ajnew m2; ajbare m2; rm -rf "$AJ/m2/remote.git"; aj m2
+if [ "$AJRC" = 1 ]; then ok "mutation AJ4: without the dedicated code a failed push reads like any failure"; else ko "mutation AJ4: rc=$AJRC"; fi
+ajmut rsync 's/_rsync_or_die "publish: the node.s slice" //g'
+AJP="$PATH"; PATH="$AJ/bin3:$PATH"; aj a; PATH="$AJP"
+if [ "$AJRC" = 3 ]; then ok "mutation AJ6: with a bare rsync its exit 3 reads as committed, not pushed"; else ko "mutation AJ6: rc=$AJRC $AJOUT"; fi
+ajssh; if [ "$AJRC" = 3 ]; then ok "mutation AJ7: the same on the ssh branch"; else ko "mutation AJ7: rc=$AJRC $AJOUT"; fi
+ajmut live 's/--no-progress | {$/--no-progress 2>\&1 | sort | {/'; ajlive t "touch your key"; eq "mutation AJ5: through a buffer the message is not seen while the push waits" "$AJSEEN" 0
+ajmut det 's/^    b=$(git -C "$root" symbolic-ref -q --short HEAD)$/&; [ -n "$b" ] || { echo "HEAD is detached"; return 0; }/'; ajg h commit -q --allow-empty -m more; aj h
+if has "$AJOUT" "HEAD is detached"; then ok "mutation AJ10: without asking git first a detached HEAD with a refspec is not pushed"; else ko "mutation AJ10: detached: rc=$AJRC $AJOUT"; fi
+ajmut sent 's/\[ -n "$flag" \] || exit 5$/:/'; aj n1
+if has "$AJOUT" "push ok"; then ok "mutation AJ10: without the line of HEAD an unsent commit is push ok"; else ko "mutation AJ10: sent: rc=$AJRC $AJOUT"; fi
+ajmut same '/\[ "$flag" != = \] || exit 4$/d'; aj r2
+if has "$AJOUT" "left behind"; then ok "mutation AJ10: without the up-to-date flag an idle publish claims commits left behind"; else ko "mutation AJ10: same: rc=$AJRC $AJOUT"; fi
+ajmut short '/^    \[ -n "$b" \] && \[ -n "$(git -C "$root" config "branch.$b.remote")" \]/d'; aj u1
+if [ "$AJRC" = 0 ] && has "$AJOUT" "has no upstream"; then ok "mutation AJ11: without the upstream shortcut a renamed upstream reads as none"; else ko "mutation AJ11: shortcut: rc=$AJRC $AJOUT"; fi
+ajmut atpush 's/"$(git -C "$root" for-each-ref --format=.%(push). "refs\/heads\/$b")" //'; : > "$AJ/u2/pushes"; aj u2
+if [ -s "$AJ/u2/pushes" ]; then ok "mutation AJ11: without %(push) a delivered commit is pushed again"; else ko "mutation AJ11: %(push): rc=$AJRC $AJOUT"; fi
+ajmut prem 's/config "branch.$b.pushRemote" || git -C "$root" //'; : > "$AJ/u3/pushes"; aj u3
+if [ -s "$AJ/u3/pushes" ]; then ok "mutation AJ11: without branch.<name>.pushRemote a delivered commit is pushed again"; else ko "mutation AJ11: pushRemote: rc=$AJRC $AJOUT"; fi
+ajmut ask '/^    probe=$(GIT_ALLOW_PROTOCOL=none/d'; ajnew s9; ajremote s9 origin; ajg s9 config push.autoSetupRemote true; aj s9
+if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed" && [ -z "$(ajtip s9 origin)" ]; then ok "mutation AJ9: without asking git a store that can push stops pushing"; else ko "mutation AJ9: rc=$AJRC $AJOUT"; fi
+ajmut apart 's/"${r:+refs\/remotes\/$r\/$b}" //'; : > "$AJ/s8/pushes"; aj s8
+if [ -s "$AJ/s8/pushes" ]; then ok "mutation AJ9: without the push remote's branch a delivered commit is pushed again"; else ko "mutation AJ9: apart: rc=$AJRC $AJOUT"; fi
+ajq(){ ajreject; ajg q commit -q --allow-empty -m "$1"; aj q; }
+ajmut last 's/ || \[ -n "$line" \]; do$/; do/'; ajq last
+if [ "$AJRC" = 3 ] && has "$AJOUT" "rules broken" && ! has "$AJOUT" "see policy.md"; then ok "mutation AJ12: without the second test of the loop the line without newline is lost"; else ko "mutation AJ12: last: rc=$AJRC $AJOUT"; fi
+ajmut tab 's/\*:\*$.\\t.\* && (/* \&\& (/'; ajq tab
+if has "$AJOUT" "secret found" && ! has "$AJOUT" "rules broken"; then ok "mutation AJ12: a shorter ref-line pattern swallows a hook line with a tab"; else ko "mutation AJ12: tab: rc=$AJRC $AJOUT"; fi
+ajmut to 's/ || $line == "To "\*. .\* )/ )/'; ajq to
+if has "$AJOUT" "secret found" && ! has "$AJOUT" "To bypass"; then ok "mutation AJ12: without the space test a hook line that starts with To is lost"; else ko "mutation AJ12: to: rc=$AJRC $AJOUT"; fi
+ajmut bang 's/$line == .!.\* || (/(/'; ajg v commit -q --allow-empty -m bang; aj v
+if [ "$AJRC" = 3 ] && ! has "$AJOUT" "$ajrej"; then ok "mutation AJ12: without the rejection clause git's line with the reason is lost"; else ko "mutation AJ12: bang: rc=$AJRC $AJOUT"; fi
+ajmut part 's/if \[ "${st\[0\]}" != 0 \]; then$/if [ "${st[0]}" != 0 ] \&\& [ "${st[1]}" != 0 ]; then/'; ajg v commit -q --allow-empty -m part; aj v
+if [ "$AJRC" = 0 ] && has "$AJOUT" "push ok"; then ok "mutation AJ12: judged by HEAD alone a partly failed push reads as push ok"; else ko "mutation AJ12: part: rc=$AJRC $AJOUT"; fi
+unset AJSTK
+# two relative paths, with a pause between the two messages: the reader of the first cannot win the race
+ajpaths(){ sed 's/        printf .%s=%s relative.*$/&\
+        sleep 0.2/' "$1" > "$AJ/slow/bin/stk"; AJRC=0; AJOUT=$(cd "$AJ/slow" && AJENV STK_LOCAL=rel STK_CANON_PATH=rel2 bash bin/stk index 2>&1) || AJRC=$?; }
+mkdir -p "$AJ/slow/bin"; ajpaths "$STK"
+if [ "$AJRC" = 1 ] && has "$AJOUT" "data_dir=rel relative" && ! has "$AJOUT" "canon_path=" && ! has "$AJOUT" "Broken pipe" && grep -q 'sleep 0.2' "$AJ/slow/bin/stk"; then ok "paths AJ8: two relative paths stop with exit 1 and the first message"; else ko "paths AJ8: rc=$AJRC $AJOUT"; fi
+sed 's/^_paths_check() { .*$/_paths_check() { local e; e=$(_paths_errors | head -1); [[ -z "$e" ]] || die "$e"; }/' "$STK" > "$AJ/old-stk"; ajpaths "$AJ/old-stk"
+# CI runners ignore SIGPIPE: there the old form keeps its message and exit 1, and only adds the write error
+if { [ "$AJRC" = 141 ] && [ -z "$AJOUT" ]; } || has "$AJOUT" "Broken pipe"; then ok "mutation AJ8: with head -1 the same run ends with 141 and no message, or with a broken pipe where SIGPIPE is ignored"; else ko "mutation AJ8: rc=$AJRC $AJOUT"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
