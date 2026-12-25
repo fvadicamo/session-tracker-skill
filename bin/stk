@@ -937,9 +937,13 @@ push_commits() {
     head=$(git -C "$root" symbolic-ref -q HEAD || echo HEAD)
     git -C "$root" push --porcelain --no-progress | {
         flag=
-        while IFS= read -r line; do
+        # the second test of the loop keeps a last line without newline, as a hook may print it
+        while IFS= read -r line || [ -n "$line" ]; do
             if [[ $line == ?$'\t'"$head":* || $line == ?$'\t'HEAD:* ]]; then flag=${line:0:1}; fi
-            if [[ $line == '!'* || ( $line != ?$'\t'* && $line != "To "* && $line != Done ) ]]; then printf '%s\n' "$line" >&2; fi
+            # Dropped: what git itself writes on stdout when all is well, so the ref lines (flag, tab,
+            # from:to, tab, summary; a rejected one is kept, it has the reason), "To <url>" and "Done".
+            # Anything else is from a hook, also when it starts like one of those.
+            if [[ $line == '!'* || ( $line != ?$'\t'*:*$'\t'* && ( $line != "To "* || $line == "To "*' '* ) && $line != Done ) ]]; then printf '%s\n' "$line" >&2; fi
         done
         # 0: HEAD was sent. 4: the remote had it already. 5: git left it out.
         [ -n "$flag" ] || exit 5

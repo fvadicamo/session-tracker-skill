@@ -2326,6 +2326,19 @@ ajnew u3; ajremote u3 origin fork; ajg u3 commit -q --allow-empty -m base; ajg u
 ajidle(){ aj "$1"; ajcount "$1"; aj "$1"; if [ "$AJRC" = 0 ] && [ ! -s "$AJ/$1/pushes" ]; then ok "push AJ11: $2"; else ko "push AJ11: $2: rc=$AJRC $AJOUT"; fi; }
 ajidle u2 "push.default=current with another upstream name: nothing pending"
 ajidle u3 "branch.<name>.pushRemote apart from the upstream: nothing pending"
+# a hook that rejects: all it prints on stdout comes out, also what looks like porcelain
+ajnew q; ajremote q origin; ajg q commit -q --allow-empty -m base; ajg q push -q -u origin main >/dev/null 2>&1; mkdir "$AJ/q/hooks"; ajg q config core.hooksPath "$AJ/q/hooks"
+# ajreject: the hook of store q; its last line has no newline
+ajreject(){ printf '%s\n' '#!/bin/sh' 'echo "secret found"' 'echo "To bypass this check run git push --no-verify"' 'printf "2\trules broken\n"' 'printf "see policy.md"' 'exit 1' > "$AJ/q/hooks/pre-push"; chmod +x "$AJ/q/hooks/pre-push"; }
+ajlines(){ has "$AJOUT" "secret found" && has "$AJOUT" "To bypass this check run git push --no-verify" && has "$AJOUT" "rules broken" && has "$AJOUT" "see policy.md"; }
+ajreject; aj q; if [ "$AJRC" = 3 ] && ajlines; then ok "push AJ12: the four lines of a rejecting hook all come out"; else ko "push AJ12: rc=$AJRC $AJOUT"; fi
+rm "$AJ/q/hooks/pre-push"; aj q
+if [ "$AJRC" = 0 ] && [ "$(printf '%s\n' "$AJOUT" | sed -n '/no changes to commit/,$p' | sed 1d)" = "[stk] publish: push ok (commits an earlier push had left behind)" ]; then ok "push AJ12: control, a normal push prints push ok and nothing of git's porcelain"; else ko "push AJ12: normal: rc=$AJRC $AJOUT"; fi
+# HEAD is sent and another ref of the refspecs is rejected: exit 3, with git's line and its reason
+ajnew v; ajremote v origin; ajg v commit -q --allow-empty -m base; ajg v checkout -q -b side; ajg v commit -q --allow-empty -m theirs; ajg v push -q origin side >/dev/null 2>&1; ajg v reset -q --hard HEAD~1; ajg v checkout -q main
+ajg v config --add remote.origin.push refs/heads/main:refs/heads/main; ajg v config --add remote.origin.push refs/heads/side:refs/heads/side
+ajrej="refs/heads/side:refs/heads/side	[rejected] (non-fast-forward)"
+aj v; if [ "$AJRC" = 3 ] && has "$AJOUT" "$ajrej" && [ "$(ajtip v origin)" = "$(ajg v rev-parse HEAD)" ]; then ok "push AJ12: HEAD sent and another ref rejected is exit 3, with the reason"; else ko "push AJ12: partial: rc=$AJRC $AJOUT"; fi
 # mutations
 ajmut(){ mkmut "aj$1" "" "" ""; sedi "$2" "$T/mut-aj$1/bin/stk"; AJSTK="$T/mut-aj$1/bin/stk"; if cmp -s "$STK" "$AJSTK"; then ko "mutation AJ: sed $1 changed nothing"; fi; }
 ajmut up 's/if \[ -n "$missing" \]; then$/if false; then/'; ajnew m1; aj m1
@@ -2355,14 +2368,26 @@ ajmut ask '/^    probe=$(GIT_ALLOW_PROTOCOL=none/d'; ajnew s9; ajremote s9 origi
 if [ "$AJRC" = 0 ] && has "$AJOUT" "not pushed" && [ -z "$(ajtip s9 origin)" ]; then ok "mutation AJ9: without asking git a store that can push stops pushing"; else ko "mutation AJ9: rc=$AJRC $AJOUT"; fi
 ajmut apart 's/"${r:+refs\/remotes\/$r\/$b}" //'; : > "$AJ/s8/pushes"; aj s8
 if [ -s "$AJ/s8/pushes" ]; then ok "mutation AJ9: without the push remote's branch a delivered commit is pushed again"; else ko "mutation AJ9: apart: rc=$AJRC $AJOUT"; fi
+ajq(){ ajreject; ajg q commit -q --allow-empty -m "$1"; aj q; }
+ajmut last 's/ || \[ -n "$line" \]; do$/; do/'; ajq last
+if [ "$AJRC" = 3 ] && has "$AJOUT" "rules broken" && ! has "$AJOUT" "see policy.md"; then ok "mutation AJ12: without the second test of the loop the line without newline is lost"; else ko "mutation AJ12: last: rc=$AJRC $AJOUT"; fi
+ajmut tab 's/\*:\*$.\\t.\* && (/* \&\& (/'; ajq tab
+if has "$AJOUT" "secret found" && ! has "$AJOUT" "rules broken"; then ok "mutation AJ12: a shorter ref-line pattern swallows a hook line with a tab"; else ko "mutation AJ12: tab: rc=$AJRC $AJOUT"; fi
+ajmut to 's/ || $line == "To "\*. .\* )/ )/'; ajq to
+if has "$AJOUT" "secret found" && ! has "$AJOUT" "To bypass"; then ok "mutation AJ12: without the space test a hook line that starts with To is lost"; else ko "mutation AJ12: to: rc=$AJRC $AJOUT"; fi
+ajmut bang 's/$line == .!.\* || (/(/'; ajg v commit -q --allow-empty -m bang; aj v
+if [ "$AJRC" = 3 ] && ! has "$AJOUT" "$ajrej"; then ok "mutation AJ12: without the rejection clause git's line with the reason is lost"; else ko "mutation AJ12: bang: rc=$AJRC $AJOUT"; fi
+ajmut part 's/if \[ "${st\[0\]}" != 0 \]; then$/if [ "${st[0]}" != 0 ] \&\& [ "${st[1]}" != 0 ]; then/'; ajg v commit -q --allow-empty -m part; aj v
+if [ "$AJRC" = 0 ] && has "$AJOUT" "push ok"; then ok "mutation AJ12: judged by HEAD alone a partly failed push reads as push ok"; else ko "mutation AJ12: part: rc=$AJRC $AJOUT"; fi
 unset AJSTK
 # two relative paths, with a pause between the two messages: the reader of the first cannot win the race
 ajpaths(){ sed 's/        printf .%s=%s relative.*$/&\
         sleep 0.2/' "$1" > "$AJ/slow/bin/stk"; AJRC=0; AJOUT=$(cd "$AJ/slow" && AJENV STK_LOCAL=rel STK_CANON_PATH=rel2 bash bin/stk index 2>&1) || AJRC=$?; }
 mkdir -p "$AJ/slow/bin"; ajpaths "$STK"
-if [ "$AJRC" = 1 ] && has "$AJOUT" "data_dir=rel relative" && ! has "$AJOUT" "canon_path=" && grep -q 'sleep 0.2' "$AJ/slow/bin/stk"; then ok "paths AJ8: two relative paths stop with exit 1 and the first message"; else ko "paths AJ8: rc=$AJRC $AJOUT"; fi
+if [ "$AJRC" = 1 ] && has "$AJOUT" "data_dir=rel relative" && ! has "$AJOUT" "canon_path=" && ! has "$AJOUT" "Broken pipe" && grep -q 'sleep 0.2' "$AJ/slow/bin/stk"; then ok "paths AJ8: two relative paths stop with exit 1 and the first message"; else ko "paths AJ8: rc=$AJRC $AJOUT"; fi
 sed 's/^_paths_check() { .*$/_paths_check() { local e; e=$(_paths_errors | head -1); [[ -z "$e" ]] || die "$e"; }/' "$STK" > "$AJ/old-stk"; ajpaths "$AJ/old-stk"
-if [ "$AJRC" = 141 ] && [ -z "$AJOUT" ]; then ok "mutation AJ8: with head -1 the same run ends with 141 and no message"; else ko "mutation AJ8: rc=$AJRC $AJOUT"; fi
+# CI runners ignore SIGPIPE: there the old form keeps its message and exit 1, and only adds the write error
+if { [ "$AJRC" = 141 ] && [ -z "$AJOUT" ]; } || has "$AJOUT" "Broken pipe"; then ok "mutation AJ8: with head -1 the same run ends with 141 and no message, or with a broken pipe where SIGPIPE is ignored"; else ko "mutation AJ8: rc=$AJRC $AJOUT"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
