@@ -160,7 +160,7 @@ new events (from the watermark) and ask: new open tasks? a new branch? a status 
 the record. Run by hand or on a schedule for a dormancy sweep.
 
 ### Notes between passes (no LLM)
-`stk note --current --kind <intent|past|present|future> "<text>"` (or `--session <id>`).
+`stk note --current --kind <intent|past|present|future> "<text>"` (or `--session <id|unique prefix>`).
 Immediate append to the shard plus a stub md, without waiting for a pass. Capture the intent
 while it is fresh.
 
@@ -227,7 +227,7 @@ local side.
 - *tree of X*: records with `forked_from.session_id == X` (the authoritative edge) plus the
   `pilots` branch. `children[]` is a convenience denormalization, materialized only when trunk
   and child fall in the same pass: navigate on `forked_from`, not on the reciprocal.
-- *where did I discuss Y*: text search on `goal` + `summary`.
+- *where did I discuss Y*: Y is a case-insensitive regex on `goal` + `summary`; dated records newest first, then undated ones in no order; at most 20 rows, and a last line says what was cut; a match may be past the 100 characters shown (open the record), and `'` in Y needs shell quoting: `jq -rn --arg q 'Y' '[inputs | select((.goal // "") + " " + (.summary // "") | test($q; "i"))] | (.[:20][] | [.node, .session_id, (.name // "" | tostring), (.last_activity_at // "" | tostring)[:10], (.summary // .goal)[:100]] | @tsv), (if length > 20 then "\(length - 20) more rows cut, \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated: narrow the term" else empty end)' index.jsonl`.
 - *find the session "X"* (by name): filter on `name` (indexed; reflects `/rename`, falls back
   to the AI title), then `goal` + `summary`.
 - *am I in the right place / where do I continue*: `stk where --current` (deterministic
@@ -302,8 +302,8 @@ When the user says "close this session" (even with open questions left), run thi
 before invoking `stk close`:
 
 1. **Identify the session**: normally the current one (`stk close --current`); otherwise
-   `--session <id>`. To close several sessions with the **same** outcome at once (drop a group
-   of empty artifacts, mark a series of experiments `done`) repeat `--session <id>` (batch): they
+   `--session <id|unique prefix>` (unknown is refused; `--allow-unknown` stubs it). To close several
+   sessions with the **same** outcome (empty artifacts, a series of experiments) repeat it (batch): they
    share `--status/--add-tag/--add-link/--rationale`, while the per-session fields
    (`--name/--class/--distill-target/--summary`) are rejected in a batch (do those one by one).
    For a session that lives on another node: `stk -u <alias> close --session <id> ...`.

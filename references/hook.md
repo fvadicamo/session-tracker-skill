@@ -14,7 +14,8 @@ says what is configured and where the config is broken: a key with a typo, a val
 domain, a relative path, a `naming_map` declared but missing; exit 1 on errors, no network. With
 the product defaults only the name proposal is on (`naming_policy=warn`). With
 `hook_ask_intent=on` it asks Claude to record the goal on the first turn through `stk note
---session <id> --kind intent`; with `naming_policy` other than `off`, if the title is not yet
+--session <id> --allow-unknown --kind intent` (the id comes from the harness, so the note is kept
+even where the shell does not find the transcript); with `naming_policy` other than `off`, if the title is not yet
 canonical, to **propose `/rename wip-<name>` as soon as the theme is clear** (per
 `references/naming.md`): the name proposal applies to **every fresh session, startup included**,
 not only to branches. The `wip-` marker says the session is not closed, and drops at the close,

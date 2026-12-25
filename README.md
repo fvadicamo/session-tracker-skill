@@ -129,14 +129,14 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | subcommand | what it does | where |
 |---|---|---|
 | `scan [--since <dur>] [--all]` | enumerates the node's raw `.jsonl` files and emits a JSONL manifest (one line per session: id, path, timeline, last_uuid, fork, pilot candidates, scan_status) | local, or `-u <alias>` |
-| `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id; a pass never rewrites that section | local, or `-u <alias>` |
+| `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> [--allow-unknown] "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id; a pass never rewrites that section | local, or `-u <alias>` |
 | `link --pilot <id> --piloted <node>:<sid> [--label <s>] [--confidence low\|medium\|high]` | records a pilot to piloted link event; the merge writes it into the records at the next pass that rewrites them (a session unchanged since the last scan gets it with `scan --all`) | local |
 | `sync (pull\|publish\|both)` | `pull`: canon to staging, plus a read-only global mirror in `canon/`; a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon | local and canon |
-| `index` | rebuilds the global `index.jsonl` from the records of every node (serialized with flock) | canon |
-| `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
+| `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted` (serialized with flock) | canon |
+| `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force] [--allow-unknown]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]...` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
-| `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes) | canon, or `-u <alias>` |
+| `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes); without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
 | `where (--current\|--session <id> \| --cwd <p> --node <n>) [--intent <s>] [--human]` | read-only placement: the subject's home versus where you are, JSON `verdict` plus candidates | local (no network) |
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
@@ -155,8 +155,19 @@ stay local and talk to the canon over rsync and ssh.
 
 ## Use cases with examples
 
-Every command is copy-paste. Replace `<sid>` with a full session id and the
+Every command is copy-paste. Replace `<sid>` with a session id and the
 paths with real ones.
+
+`--session` (in `note`, `close`, `branch` and `link --pilot`) takes the whole id of a session of
+this node, one with a transcript or a record (staging, or this node's part of the canon mirror), or
+a prefix that only one id starts with. An ambiguous prefix or an unknown id is refused (exit 1,
+nothing written). A session that the mirror has only under another node is refused too: act on it
+on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
+`<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
+that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
+session's id is ignored. `--current` is never refused. To create an orphan stub for an id that has
+neither transcript nor record, pass `--allow-unknown` to `note` or `close`: it also creates it when
+only other stubs start with that id.
 
 **See what is still open (the typical question):**
 ```sh
@@ -196,7 +207,8 @@ stk publish              # propagates to the canon; with canon_git=auto also com
 stk close --session <sid1> --session <sid2> --session <sid3> \
   --status dropped --add-tag cleanup --rationale "cleanup"
 # in a batch the PER-SESSION fields (--name/--class/--distill-target/--summary)
-# are rejected; a sid with a live tab is SKIPPED (warn) and the batch goes on.
+# are rejected; a sid with a live tab, or one that does not resolve, is SKIPPED (warn), the batch
+# goes on and exits 1.
 ```
 
 **Close a session that lives on another node:**
