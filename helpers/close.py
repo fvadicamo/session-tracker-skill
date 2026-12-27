@@ -24,6 +24,8 @@ ap.add_argument("--summary", default=None)
 ap.add_argument("--name", default=None)                       # canonical name (see references/naming.md)
 ap.add_argument("--class", default=None, dest="session_class")  # task | distill
 ap.add_argument("--distill-target", default=None, dest="distill_target")  # only class=distill
+ap.add_argument("--started-at", default="", dest="started_at")              # first and last timestamp of the
+ap.add_argument("--last-activity-at", default="", dest="last_activity_at")  # transcript; empty: none to read
 a = ap.parse_args()
 
 
@@ -126,20 +128,30 @@ if a.session_class is not None:
 if a.distill_target is not None:
     fm["distill_target"] = a.distill_target
 
+# At every close, not only when the record is created: a date read while the session was open is old
+# by now. Never `last_indexed_*`: those say that the pass has read the transcript, and `scan` would
+# then skip the session.
+if a.started_at:
+    fm["started_at"] = a.started_at
+if a.last_activity_at:
+    fm["last_activity_at"] = a.last_activity_at
+
 fm = stringify_datetimes(fm)
 
 if a.summary is not None:
-    lines = extracted.splitlines() if extracted else []
     out_lines = []
-    replaced = False
-    for ln in lines:
+    replaced = leftover = False
+    for ln in extracted.splitlines():
         if ln.startswith("summary:") and not replaced:
-            out_lines.append(f"summary: {a.summary}")
-            replaced = True
-        else:
+            out_lines.append(f"summary: {stkconfig.one_line(a.summary)}")
+            replaced = leftover = True
+            continue
+        # up to 2.3.0 a summary could span several lines: the rest of the old one ends at the next field
+        leftover = leftover and not re.match(r"(goal|done|open|decisions|internal_branches):", ln)
+        if not leftover:
             out_lines.append(ln)
     if not replaced:
-        out_lines.append(f"summary: {a.summary}")
+        out_lines.append(f"summary: {stkconfig.one_line(a.summary)}")
     extracted = "\n".join(out_lines)
 
 fm_yaml = yaml.safe_dump(

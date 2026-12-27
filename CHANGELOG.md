@@ -29,6 +29,26 @@ All notable changes to this project are documented here. The format follows
 - `references/naming.md` has the known limits of the subject resolver (#31).
 - `references/naming.md` says how to name the sessions of a chain:
   `<subject>-<theme>-<n>-<action>`. The guard already accepted the form.
+- Records created by `close`, `note` and `branch` no longer miss from the queries by time (#46).
+  `close` and `branch` write `started_at` and `last_activity_at` from the transcript, also in a record
+  that already exists; `index` dates the other records from the event log of their node (last note,
+  otherwise last status change) and says so in the new field `last_activity_source`.
+- `index` compares `last_activity_at` as a date and writes it in one form, `YYYY-MM-DDTHH:MM:SSZ`; a
+  value that is not a date goes last (#46).
+- On a session whose transcript ends with a half-written line, `note` and `branch` no longer stop with
+  exit 5, no message and nothing written, and `close` no longer loses the project path.
+- A `--summary` of several lines is written on one line, so the index has all of it and a second
+  `close` replaces all of it. `merge` does the same with the texts of a digest (#48). For the records an
+  earlier version wrote, `close --summary` drops what follows the `summary:` line up to the next field
+  (`goal:`, `done:`, `open:`, `decisions:`, `internal_branches:`), text added there by hand included.
+- `publish` with `canon_git=auto` exits 1 and says that nothing is committed when `git add` fails; before,
+  it said "no changes to commit" and exited 0. The same when git cannot open the canon's repository
+  (it read as "not in a git repo") or cannot answer the check on `.gitattributes` (#52).
+- Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
+  rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
+- Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits
+  nothing; before, it exited 0 and left the new records out. Take the canon out of that `.gitignore`, or
+  set `canon_git=off`.
 
 ## [2.3.0] - 2026-12-25
 
