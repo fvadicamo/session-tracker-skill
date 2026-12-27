@@ -23,6 +23,8 @@ ap.add_argument("--node", required=True)
 ap.add_argument("--project-path", default="", dest="project_path")
 ap.add_argument("--forked-from", required=True, dest="forked_from")  # sid of the parent (same node)
 ap.add_argument("--name", default=None)                              # custom-title of the child
+ap.add_argument("--started-at", default="", dest="started_at")              # first and last timestamp of the
+ap.add_argument("--last-activity-at", default="", dest="last_activity_at")  # transcript; empty: none to read
 a = ap.parse_args()
 
 
@@ -85,6 +87,11 @@ fm["forked_from"] = {"node": a.node, "session_id": a.forked_from}
 if a.name and fm.get("name_source") != "user" and not (fm.get("name") or "").strip():
     fm["name"] = a.name
     fm["name_source"] = "auto"
+
+if a.started_at:
+    fm["started_at"] = a.started_at
+if a.last_activity_at:
+    fm["last_activity_at"] = a.last_activity_at
 
 fm_yaml = yaml.safe_dump(
     fm, allow_unicode=True, sort_keys=False, default_flow_style=None, width=1000

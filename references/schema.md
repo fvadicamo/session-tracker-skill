@@ -40,8 +40,8 @@ distill_target: bot-skill          # class=distill only: target skill of the dis
 children: [{node, session_id}, ...]
 pilots: [{node, session_id, label?, confidence?}, ...]      # remote sessions piloted BY this one
 piloted_by: [{node, session_id, confidence?}, ...]          # pilots that drive this one
-started_at: <iso>
-last_activity_at: <iso>
+started_at: <iso>                  # first and last timestamp of the transcript, written by the pass, `close` and
+last_activity_at: <iso>            # `branch`; a record that only `note` wrote has none (see `index.jsonl`)
 last_indexed_at: <iso>
 last_indexed_uuid: <event-uuid>    # WATERMARK of the incremental delta
 n_events: <int>
@@ -92,7 +92,15 @@ Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.
 
 ## `index.jsonl` (derived)
 
-1 JSON line per session = projection of the filterable frontmatter fields (see `stk index`), plus `goal` and `summary` taken from the `goal:` and `summary:` lines of `## extracted` (never from `## user_notes`; first line of each; a record without the text has no key). It is not a source of truth: it is regenerated from the md. Sorted by `last_activity_at` desc.
+1 JSON line per session = projection of the filterable frontmatter fields (see `stk index`), plus `goal` and `summary` taken from the `goal:` and `summary:` lines of `## extracted` (never from `## user_notes`; first line of each; a record without the text has no key). It is not a source of truth: it is regenerated from the md and the event logs. Sorted by `last_activity_at` desc, compared as dates; what is missing or not a date goes last.
+
+`last_activity_at` has one form here, `YYYY-MM-DDTHH:MM:SSZ`, and `last_activity_source` says when it does not come from the record:
+
+- absent: the record's own date, read from the transcript;
+- `note`: the session's last `note` event, for a record without a date, or for one that is not closed and has an earlier date (the session went on after the last pass). Notes are nearly always written while the session works, so it was at work at least until then; one added from another session makes it look more recent. On a closed record with a date a later note changes nothing;
+- `status_change`: the last `status_change` event, when there is neither a date nor a note. The work was over by then, possibly days before: sessions are also closed later, many at a time.
+
+The events are those of `<node>/events.jsonl` in the canon, so the host of the canon needs no transcript. In a fresh clone of a store under git that file is missing until a `stk publish` rebuilds it: the dates are back at the next index.
 
 ## Local state (driver)
 

@@ -220,7 +220,7 @@ metadata, the resume command highlighted); in a pipe or a capture it stays plain
 `FORCE_COLOR=1` forces it, `NO_COLOR=1` disables it; through `-u` or ssh the color follows the
 local side.
 
-- *yesterday / monday*: time filter on `last_activity_at`, non-terminal status.
+- *yesterday / monday*: time filter on `last_activity_at` (approximate when the row has `last_activity_source`), non-terminal status.
 - *open points on X*: `project` / `tags` + non-terminal status + non-empty `open[]`; merge and
   dedup pilot/piloted.
 - *what is still hanging*: high `dormancy_risk`, sort.
