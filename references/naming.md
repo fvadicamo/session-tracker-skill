@@ -20,6 +20,13 @@ Two classes.
 - examples: `shop-search-index-setup`, `bot-alpha-news-pipeline-refactor`, `corpvpn-diagnostics-fix`
 - examples with the issue: `acme-i-3307-build-tool-setup`, `acme-kb-product-512-invoice-layout-update`
 
+**A chain of sessions on the same block** (each one hands over to the next): the last one takes the canonical name, the earlier ones take
+`<subject>-<theme>-<n>-<action>`, `<n>` being the position in the chain, starting at 1.
+
+For example `shop-search-index-1-setup`, then `shop-search-index-2-setup`, and the last one
+`shop-search-index-setup`. The theme cannot be missing: right after the subject a number is read as
+an issue number, so `shop-2-setup` is a session on issue 2, not the second of a chain.
+
 ### `distill` (fork that distills the parent's findings into a skill)
 ```
 [wip-]<parent-canonical-name>-<skilltag>-distill-<YYYY-MM-DD>
@@ -59,7 +66,7 @@ shop-search-index-setup         the same, closed
 - **`wip-` is reserved**: it is never a subject, a subsubject or a qualifier.
 
 **It is guarded by `stk close`** according to `naming_policy`: a `--name wip-...` is rejected with the rule in the message with `error` **and** with `warn` (default), because the marker is an invariant of the record and not a convention (`--force` does not pass it either); the same holds for characters outside the lexicon below. The same guard (`helpers/naming.py check`, which exits 2, "not checked", when called without `--naming-map`) checks the subject
-against the entry of `contexts` (or of `kb_orgs`) that `naming-map.yaml` assigns to the cwd, admits the
+against the entry of `contexts` (or of `path_overrides`, or of `kb_orgs`) that `naming-map.yaml` assigns to the cwd, admits the
 issue number as a digits-only token right after the subject, and checks the final action against
 the closed set of the "Lexicon" section, which is **read from this file**: changing the set here changes the guard.
 `stk branch --child` does not apply it (the child is born alive: there the marker lives in the
@@ -93,12 +100,52 @@ The subject is the **real target** of the work, derived from the context (cwd/re
   stays not verifiable until the map declares it. The repo is recognized by the local `.git`,
   so an undeclared repo seen from another node falls back to the umbrella: declare them all. Without an entry in `kb_orgs` the rule is
   `<contexts[org]>[-<fn>]`.
+- **A folder whose name means something else** in `contexts` is declared by its path, in
+  `path_overrides`. Here `acme` is a product repo, and the kb has a folder with the same name:
+
+  ```yaml
+  contexts:
+    acme: acme-c
+  path_overrides:
+    wiki/areas/acme: wiki-a-acme
+  ```
+
+  An entry wins over every other rule of this section, `kb_orgs` included, for that folder and
+  everything below it; of two that apply, the deepest folder wins. The key is two or more folder
+  names joined by `/`, matched at any depth like `root` of `kb_layout`, so one map serves nodes with
+  different homes: no leading `/`, no `~` or variables, no wildcards. The value is a subject or a list of
+  subjects. A malformed entry stops the guard (exit 2), like the kb sections. Without an entry a
+  name declared in `contexts` keeps winning inside the kb too, which is right when the tier folder is the
+  home of that project. Provenance of the name: `overrides` is what Prettier, Biome and mypy call
+  the settings that replace the general ones for some paths or modules, and in mypy the most specific one
+  wins; `path_` says what the key is.
 - **Several subjects for one folder**: an entry of `contexts` can list more than one
   (`<folder>: [<default>, <other>]`) when from the same folder you work on different repos.
   The subject is decided by the repo the session actually works on, the first entry being the
-  default. The guard accepts any of them.
+  default. The guard accepts any of them. A value of `kb_orgs` can be a list too.
 - **A family of targets can have a single token**: a `tokens` entry declares it, and the rest follows from it. For example, if `tokens` declares `bot` for a family of bots, the instances are `bot-<name>` and the `<skilltag>` of the distill is `bot`. This is an example of how a `tokens` entry works, not a rule of the skill: each map declares its own.
 - **`{N}` in a subject stands for a number**: a `contexts` value `exp{N}` accepts `exp3-...` as the subject, and that `3` is part of the subject, not an issue number.
+
+### Known limits
+
+- **Under a `kb_tiers` folder only the tier prefix is checked** (`wiki-t-`): the area can be
+  abbreviated or follow from the content, so a wrong area is accepted.
+- **A repo is recognized by its `.git` on the local disk.** Under the orgs folder the same path can
+  give different subjects on two nodes, if only one of them has the clone.
+- **A worktree named `<entry>-<slug>` can fit two entries**: `acme-internal-x` is slug `internal-x` of
+  `acme`, or slug `x` of `acme-internal`. The `.git` file of the worktree says which repo it is;
+  without it on the local disk (a path of another node, a removed worktree), or if the folder of that
+  repo is not one of the entries that fit the name, the longest entry wins. A folder whose whole name is an entry
+  always takes that entry.
+- **An entry of `contexts` without a value is skipped for the worktrees of that repo**: with `acme-internal:`
+  left empty, `acme-internal-x` takes the subject of `acme` if that is an entry. The folder
+  `acme-internal` itself is reported as an entry without a valid subject.
+- **A folder `<repo>/.claude/worktrees/<x>` does not take the subject of its repo**: `<x>` is looked up
+  like any other folder name, and usually it is unknown and the subject is not checked. It is
+  checked under an org of the kb, a tier folder or a folder of `path_overrides`.
+- **In a worktree of the kb itself the path of a folder is another one**: `wiki/areas/acme` is not in
+  `wiki/.claude/worktrees/<x>/areas/acme` nor in `wiki-<x>/areas/acme`. A `path_overrides` key without
+  the root, `areas/acme`, holds in all of them.
 
 ## tmux window
 

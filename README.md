@@ -360,7 +360,8 @@ contexts:
 ```
 
 A knowledge base with tiers and org folders is declared with `kb_layout` (its folder names),
-`kb_tiers` and `kb_orgs`: see `references/naming.md`, "How to choose the subject".
+`kb_tiers` and `kb_orgs`; `path_overrides` gives a subject to one folder by its path, when its name
+means something else in `contexts`: see `references/naming.md`, "How to choose the subject".
 
 `naming_policy` decides how much the guard of `stk close --name` enforces: `warn` (default)
 reports a wrong subject or action and accepts the name, `error` rejects it (`--force` passes), `off`
