@@ -58,6 +58,8 @@ All notable changes to this project are documented here. The format follows
   exits 1 without writing the record; `publish` goes on and leaves the usage to the next one. `sync pull`
   does not take the lock. `merge` writes a record whole, no longer in place,
   and `publish` leaves out the temporary file of a killed writer.
+- `index` replaces `index.jsonl` in one step, so `where` and `dashboard` never read half of it while
+  another session reindexes, and an index that fails midway leaves the previous one (#17). Its mode and group stay.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

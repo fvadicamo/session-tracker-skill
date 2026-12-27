@@ -1139,7 +1139,7 @@ if grep -q '^ssh hubx flock ~/sessions/.stk.lock uv run .* python - ~/sessions$'
 : > "$SSHLOG"; t2 dashboard >/dev/null 2>&1
 if grep -q '^ssh hubx .*python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
 : > "$SSHLOG"; t2 sync pull >/dev/null 2>&1
-if grep -q '^rsync -au --exclude=/events/ hubx:/srv/sessions/testnode/ ' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
+if grep -q '^rsync -au --exclude=/events/ hubx:/srv/sessions/testnode/ ' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
 if [ ! -e "$T/t2/store" ] && [ ! -e "/srv/sessions/testnode" ]; then ok "config AA8: in ssh no local store"; else ko "config AA8: local store created in ssh mode"; fi
 OUTT=$(t2 dashboard --triage 2>&1)
 if printf '%s' "$OUTT" | grep -q 'run first: stk sync pull'; then ok "config AA8: triage without a mirror recommends stk sync pull"; else ko "config AA8: triage in ssh recommends something else: $OUTT"; fi
@@ -3154,6 +3154,40 @@ unset STK_LOCK_WAIT
 STK_LOCK_WAIT=0.2 an note --session an8 --kind past late >/dev/null; eq "lock AN5: the lock of a killed process is free" "$(grep -c '): late  <' "$ANS/-an/an8.md")" "1"
 # what a writer killed before its rename leaves behind stays out of the canon
 : > "$ANS/-an/.an8.md.Ab12Cd.tmp"; an publish >/dev/null; eq "publish AN5: the temporary file of a killed writer is not published, the record is" "$(ls -A "$AN/canon/testnode/-an" | grep 'an8')" "an8.md"
+# AN6: who reads the index during a reindex sees it whole. The fake uv puts a pause in front of the script of
+# the index: at its second row it writes its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
+rm -rf "$AN/local" "$AN/canon" "$AN/repo"; mkdir -p "$AN/bin" "$AN/repo/store"; for i in 1 2 3; do an note --session "an-i$i" --allow-unknown --kind past x >/dev/null; done
+cat > "$AN/pause.py" <<EOF
+import json, os, time
+real, calls = json.dumps, []
+def dumps(*a, **k):
+    calls.append(1)
+    if len(calls) == 2:
+        with open("$AN/ready.tmp", "w") as fh: fh.write(str(os.getpid()))
+        os.replace("$AN/ready.tmp", "$AN/ready"); time.sleep(float(os.environ["STK_TEST_PAUSE"]))
+    if os.environ.get("STK_TEST_FAIL"): raise OSError("planted")
+    return real(*a, **k)
+json.dumps = dumps
+EOF
+printf '#!/usr/bin/env bash\ncat "%s" - | "%s" "$@"\n' "$AN/pause.py" "$(command -v uv)" > "$AN/bin/uv"; chmod +x "$AN/bin/uv"
+anrepo(){ ANENV STK_CANON_GIT=auto STK_CANON_PATH="$AN/repo/store" "$@"; }
+anidx(){ rm -f "$AN/ready"; anrepo env STK_TEST_PAUSE="$1" PATH="$AN/bin:$PATH" bash "${ANSTK:-$STK}" index >/dev/null 2>&1 & ANPID=$!; while [ ! -e "$AN/ready" ] && kill -0 "$ANPID" 2>/dev/null; do sleep 0.02; done; }
+ansee(){ jq -r .session_id "$AN/repo/store/index.jsonl" 2>/dev/null | sort | tr '\n' ' '; }
+antmp(){ ls -A "$AN/repo/store" | grep -c 'tmp$'; }
+git -C "$AN/repo" init -q; git -C "$AN/repo" config user.email t@t; git -C "$AN/repo" config user.name t
+anrepo bash "$STK" publish --no-push >/dev/null 2>&1; chmod 640 "$AN/repo/store/index.jsonl"
+an note --session an-i4 --allow-unknown --kind past x >/dev/null; anrepo bash "$STK" sync publish >/dev/null
+anidx 1; eq "index AN6: during a reindex the reader sees the whole previous index" "$(ansee)" "an-i1 an-i2 an-i3 "
+wait "$ANPID"; eq "index AN6: ... then the whole new one, with the same mode and no temporary file" "$(ansee)|$(fmode "$AN/repo/store/index.jsonl")|$(antmp)" "an-i1 an-i2 an-i3 an-i4 |640|0"
+anidx 60; { kill -9 "$(cat "$AN/ready")"; wait "$ANPID"; } 2>/dev/null
+eq "index AN6: a reindex killed midway leaves the index whole" "$(ansee)|$(antmp)" "an-i1 an-i2 an-i3 an-i4 |1"
+anrepo bash "$STK" publish --no-push >/dev/null 2>&1; eq "index AN6: ... and publish neither commits nor indexes the file it left" "$(git -C "$AN/repo" ls-files | grep -c tmp)|$(git -C "$AN/repo" status --short | grep -c .)|$(ansee)" "0|0|an-i1 an-i2 an-i3 an-i4 "
+anrepo bash "$STK" sync pull >/dev/null; eq "index AN6: ... nor does pull copy it into the mirror" "$(ls -A "$AN/local/canon" | grep -c 'tmp$')|$(jq -s length "$AN/local/canon/index.jsonl")" "0|4"
+ANG=$($PY -c 'import os; print(next((g for g in os.getgroups() if g != os.getegid()), ""))')
+if [ -n "$ANG" ] && chgrp "$ANG" "$AN/repo/store/index.jsonl" 2>/dev/null; then anrepo bash "$STK" index >/dev/null 2>&1; eq "index AN6: a reindex keeps the group" "$($PY -c 'import os,sys; print(os.stat(sys.argv[1]).st_gid)' "$AN/repo/store/index.jsonl")" "$ANG"; else skip "index AN6: the group (this account has one only)"; fi
+rm -f "$AN/repo/store"/index.jsonl.*.tmp; STK_TEST_FAIL=1 anidx 0; wait "$ANPID"; eq "index AN6: a reindex that fails exits non-zero, keeps the index and removes its file" "$?|$(ansee)|$(antmp)" "1|an-i1 an-i2 an-i3 an-i4 |0"
+anmut place bin/stk 's/^tmp = f"{out}.{os.getpid()}.tmp"$/tmp = out/'; anidx 1; ANO=$(ansee); wait "$ANPID"; unset ANSTK
+if [ "$ANO" != "an-i1 an-i2 an-i3 an-i4 " ]; then ok "mutation AN6: written in place, the reader sees part of it"; else ko "mutation AN6: $ANO"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

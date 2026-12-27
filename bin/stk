@@ -750,7 +750,8 @@ cmd_link() {
 # among concurrent sessions, and -au protects the more recent local changes
 # not yet published (close/note/branch) from the clobber of the older canon.
 # (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
-# nobody edits it locally.)
+# nobody edits it locally. Without the temporary file of a reindex: renamed during the
+# transfer, it would make rsync exit 24.)
 # <node>/events/ (the event log split per session, see publish) belongs to the canon: neither
 # direction carries it, or a stale copy in the staging would overwrite the canon's shards. Nor does
 # publish carry `.*.tmp`, what a writer of a record killed before its rename leaves behind.
@@ -780,7 +781,7 @@ cmd_sync() {
         case "$mode" in
             pull)    _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$canon" "$SHARD/"
                      mkdir -p "$STK_LOCAL/canon"
-                     _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+                     _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
                      if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
                          mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
                      fi;;
@@ -811,7 +812,7 @@ cmd_sync() {
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
                  esac
                  mkdir -p "$STK_LOCAL/canon"
-                 _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+                 _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
                  mkdir -p "$(dirname "$STK_NAMING_MAP")"
                  # the map is optional on the canon: a missing one is not an error, a failed transfer is
                  probe=0; _canon_probe "$STK_CANON_PATH/naming-map.yaml" || probe=$?
@@ -923,9 +924,24 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
 rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)
-with open(out, "w", encoding="utf-8") as fh:
-    for _, r in rows:
-        fh.write(json.dumps(r, ensure_ascii=False, default=_enc) + "\n")
+# a temporary file and a rename: who reads the index meanwhile sees the old one or the new one, whole.
+# The name is one that the .gitignore of publish covers: a killed run leaves the file behind.
+tmp = f"{out}.{os.getpid()}.tmp"
+try:
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for _, r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False, default=_enc) + "\n")
+    if os.path.exists(out):   # other accounts may read a shared canon: the group and the mode stay
+        st = os.stat(out)
+        try:
+            os.chown(tmp, -1, st.st_gid)
+        except OSError:   # a group this account is not in
+            pass
+        os.chmod(tmp, st.st_mode & 0o777)
+    os.replace(tmp, out)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
 print(f"[stk] index.jsonl: {len(rows)} sessions -> {out}")
 PY
 )
