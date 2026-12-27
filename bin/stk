@@ -899,7 +899,7 @@ PY
 # git commit of the canon subtree in the repository that hosts the canon. Not meant to
 # run at every close: it is launched at the end of a session/pass. Idempotent: if the
 # subtree did not change it creates no commit. Pushes by DEFAULT; --no-push for the
-# local commit on the canon only. Exit 3 = committed, push failed. With canon_git=off
+# local commit on the canon only. Exit 3 = committed, push failed; exit 1 = not committed. With canon_git=off
 # (the product default) it stops after the index: no commit, no push.
 cmd_publish() {
     # Push by default (see header): --no-push for the local commit only,
@@ -931,7 +931,12 @@ cmd_publish() {
     git_script=$(cat <<'GIT'
 canon="$1"; msg="$2"; do_push="$3"
 root=$(git -C "$canon" rev-parse --show-toplevel 2>/dev/null) || {
-    echo "[stk] publish: $canon is not in a git repo, commit skipped"; exit 0; }
+    # only "not a repository (or any of the parent directories)" is a canon without git; any other
+    # failure (a repository of another owner, no git here) leaves the records uncommitted
+    why=$(LC_ALL=C git -C "$canon" rev-parse --show-toplevel 2>&1)
+    [[ $why != *"not a git repository (or any "* ]] || { echo "[stk] publish: $canon is not in a git repo, commit skipped"; exit 0; }
+    printf '%s\n' "$why" >&2
+    echo "[stk] publish: git cannot open the repository of $canon, nothing committed" >&2; exit 1; }
 # Files that stay on disk and out of the commits: the lockfile, the index (derived, `stk index`
 # regenerates it) and the single event log of each node. The last two are rewritten at every
 # publish and grow forever: where git cannot delta them (git-crypt, any encrypting filter) each
@@ -948,8 +953,8 @@ for d in "$canon"/*/; do
     was=$(git -C "$canon" check-attr filter -- "$n/events.jsonl"); was=${was##*: }
     now=$(git -C "$canon" check-attr filter -- "$n/events/00/x.jsonl"); now=${now##*: }
     # no filter on the log, or the same one. No `case` here: bash 3.2 cannot parse its unbalanced
-    # parenthesis inside the command substitution that holds this script.
-    [ "$was" = unspecified ] || [ "$was" = unset ] || [ "$was" = set ] || [ "$was" = "$now" ] || {
+    # parenthesis inside the command substitution that holds this script. Empty: git failed.
+    [ "$was" = unspecified ] || [ "$was" = unset ] || [ "$was" = set ] || { [ -n "$was" ] && [ "$was" = "$now" ]; } || {
         echo "[stk] publish: .gitattributes gives $n/events.jsonl the filter '$was' and $n/events/ '$now': extend the rule to $n/events/**, nothing committed" >&2; exit 1; }
 done
 uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[stk] publish: event shards FAILED, nothing committed" >&2; exit 1; }
@@ -1120,7 +1125,10 @@ push_commits() {
         echo "[stk] publish: the commit is local, not pushed: git push sent nothing for HEAD, check push.default and the remote.<name>.push refspecs (--no-push silences this)"
     elif [ "${st[1]}" != 4 ]; then echo "[stk] publish: push ok$1"; fi
 }
-git -C "$root" add -- "$canon"
+# Unchecked, a failure here (another git process, a stale index.lock, a canon the repository ignores)
+# leaves nothing staged and reads below as "no changes".
+git -C "$root" add -- "$canon" || {
+    echo "[stk] publish: git add FAILED: the records are on disk, not committed; fix the cause above, then rerun publish" >&2; exit 1; }
 if git -C "$root" diff --cached --quiet -- "$canon"; then
     echo "[stk] publish: no changes to commit ($canon)"
     # a push that failed on an earlier publish left commits behind: retry it now, or the remote of the

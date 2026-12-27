@@ -2859,6 +2859,38 @@ eq "mutation AL5: without the join the text spills over the line" "$(grep -c '^#
 almerge '{"session_id":"al6","goal":"g1\n## user_notes\ng2","summary":"s1\nopen:\n  - fake","done":["d1\n## x"],"open":["o1\n  - o2"],"decisions":[],"internal_branches":[null]}'
 eq "digest AL6: goal, summary and list entries take one line each" "$(albody "$ALS/-al/al6.md")" $'goal: g1 ## user_notes g2\nsummary: s1 open: - fake\ndone:\n  - d1 ## x\nopen:\n  - o1 - o2\ndecisions: []\ninternal_branches:\n  - '
 almerge '{"session_id":"al6","goal":null}'; eq "digest AL6: a missing or null text is empty" "$(albody "$ALS/-al/al6.md" | head -2)" $'goal: \nsummary: '
+# AL7: a git that fails in publish is an error, exit 1, never "no changes to commit"
+mkdir -p "$AL/bin" "$AL/sshbin"; ALGIT=$(command -v git)
+# fake git: the subcommand named in ALFAIL fails; everything else is the real one
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" != "${ALFAIL:-none}" ] || { echo "fatal: ${ALWHY:-planted failure}" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$ALGIT" > "$AL/bin/git"
+printf '#!/usr/bin/env bash\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec bash -c "$1"\n' > "$AL/sshbin/ssh"
+printf '#!/usr/bin/env bash\nargs=(); for a in "$@"; do args+=("${a#hubx:}"); done; exec "%s" "${args[@]}"\n' "$(command -v rsync)" > "$AL/sshbin/rsync"; chmod +x "$AL/bin/git" "$AL/sshbin/ssh" "$AL/sshbin/rsync"
+ALR="$AL/repo"; mkdir -p "$ALR/store"; git -C "$ALR" init -q; git -C "$ALR" config user.email t@t; git -C "$ALR" config user.name t
+alpub(){ ALRC=0; ALO=$(ALENV STK_CANON_GIT=auto STK_CANON_PATH="$ALR/store" "$@" bash "${ALSTK:-$STK}" publish --no-push 2>&1) || ALRC=$?; }
+aldirty(){ git -C "$ALR" status --short | grep -c .; }
+alpub env; eq "publish AL7: control, it commits" "$ALRC|$(aldirty)" "0|0"
+al note --session al8 --kind past "more" >/dev/null; : > "$ALR/.git/index.lock"
+alfailed(){ if [ "$ALRC" = 1 ] && has "$ALO" "git add FAILED" && ! has "$ALO" "no changes to commit" && [ "$(aldirty)" -gt 0 ]; then ok "$1"; else ko "$1: rc=$ALRC $ALO"; fi; }
+alpub env; alfailed "publish AL7: a stale index.lock is exit 1 and says that nothing is committed"
+if has "$ALO" "index.lock"; then ok "publish AL7: ... with git's own reason"; else ko "publish AL7: reason: $ALO"; fi
+ALSSH=(env STK_CANON_MODE=ssh STK_CANON_HOST=hubx PATH="$AL/sshbin:$PATH")
+if command -v flock >/dev/null 2>&1; then alpub "${ALSSH[@]}"; alfailed "publish AL7: the same with canon_mode=ssh"; else skip "publish AL7: canon_mode=ssh (no flock here)"; fi
+almut add bin/stk 's/^git -C "$root" add -- "$canon" || {$/git -C "$root" add -- "$canon"; : || {/'; alpub env; unset ALSTK
+if [ "$ALRC" = 0 ] && has "$ALO" "no changes to commit"; then ok "mutation AL7: unchecked, the failed add reads as no changes, exit 0"; else ko "mutation AL7: add: rc=$ALRC $ALO"; fi
+rm "$ALR/.git/index.lock"; alpub env; eq "publish AL7: with the lock gone the next publish commits it" "$ALRC|$(aldirty)" "0|0"
+al note --session al8 --kind past "again" >/dev/null
+alpub env PATH="$AL/bin:$PATH" ALFAIL=rev-parse ALWHY="detected dubious ownership in repository"
+if [ "$ALRC" = 1 ] && has "$ALO" "dubious ownership" && has "$ALO" "nothing committed" && ! has "$ALO" "not in a git repo"; then ok "publish AL7: a repository git refuses to open is exit 1, not a canon without git"; else ko "publish AL7: rev-parse: rc=$ALRC $ALO"; fi
+alpub env PATH="$AL/bin:$PATH" ALFAIL=check-attr
+if [ "$ALRC" = 1 ] && has "$ALO" "nothing committed" && [ "$(aldirty)" -gt 0 ]; then ok "publish AL7: the encryption check that cannot run stops the commit"; else ko "publish AL7: check-attr: rc=$ALRC $ALO"; fi
+almut why bin/stk 's/^    \[\[ $why != .*(or any "\* \]\] || { echo/    { echo/'; alpub env PATH="$AL/bin:$PATH" ALFAIL=rev-parse
+if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo"; then ok "mutation AL7: without the reason every failure reads as a canon without git"; else ko "mutation AL7: why: rc=$ALRC $ALO"; fi
+almut attr bin/stk 's/{ \[ -n "$was" \] && \[ "$was" = "$now" \]; }/[ "$was" = "$now" ]/'; alpub env PATH="$AL/bin:$PATH" ALFAIL=check-attr; unset ALSTK
+if [ "$ALRC" = 0 ]; then ok "mutation AL7: two empty answers of git compare equal and the commit goes on"; else ko "mutation AL7: attr: rc=$ALRC $ALO"; fi
+echo /store/ > "$ALR/.gitignore"; al note --session al-new --allow-unknown --kind past x >/dev/null; alpub env
+alfailed "publish AL7: a canon its repository ignores is exit 1, not a commit without the new records"
+ALR="$AL/plain"; mkdir -p "$ALR/store"; alpub env GIT_CEILING_DIRECTORIES="$AL"
+if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo, commit skipped"; then ok "publish AL7: control, a canon outside git is still a notice, exit 0"; else ko "publish AL7: plain: rc=$ALRC $ALO"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

@@ -20,8 +20,14 @@ All notable changes to this project are documented here. The format follows
   `close` replaces all of it. `merge` does the same with the texts of a digest (#48). For the records an
   earlier version wrote, `close --summary` drops what follows the `summary:` line up to the next field
   (`goal:`, `done:`, `open:`, `decisions:`, `internal_branches:`), text added there by hand included.
+- `publish` with `canon_git=auto` exits 1 and says that nothing is committed when `git add` fails; before,
+  it said "no changes to commit" and exited 0. The same when git cannot open the canon's repository
+  (it read as "not in a git repo") or cannot answer the check on `.gitattributes` (#52).
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
+- Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits
+  nothing; before, it exited 0 and left the new records out. Take the canon out of that `.gitignore`, or
+  set `canon_git=off`.
 
 ## [2.3.0] - 2026-12-25
 
