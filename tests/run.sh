@@ -2411,7 +2411,7 @@ sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v
 AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
 sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
-sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
+sed -e 's/^        elif section == "extracted":$/        else:/' -e 's/^                break$/                pass/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
 # AI5: the documented query is bounded: dated rows newest first, 20 rows, short pieces, and it says what it cut
 AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
@@ -3026,6 +3026,43 @@ echo /store/ > "$ALR/.gitignore"; al note --session al-new --allow-unknown --kin
 alfailed "publish AL7: a canon its repository ignores is exit 1, not a commit without the new records"
 ALR="$AL/plain"; mkdir -p "$ALR/store"; alpub env GIT_CEILING_DIRECTORIES="$AL"
 if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo, commit skipped"; then ok "publish AL7: control, a canon outside git is still a notice, exit 0"; else ko "publish AL7: plain: rc=$ALRC $ALO"; fi
+
+echo "== AN: writes that lose data (issues 57, 54, 16, 17): headings inside a note, a record only the canon has, two writers at once, a reindex under a reader =="
+AN="$T/an"; ANS="$AN/local/shard"; ANP="$AN/claude/projects/-an"; mkdir -p "$ANP" "$AN/claude/sessions"
+ANENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AN/local" STK_CANON_PATH="$AN/canon" CLAUDE_DIR="$AN/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+an(){ ANENV bash "${ANSTK:-$STK}" "$@" 2>&1; }
+annotes(){ sed -n '/^## user_notes$/,$p' "$1" | sed 1d; }
+# anmut <name> <file under the copy> <sed script>: as almut above, the copy is used until `unset ANSTK`
+anmut(){ mkdir -p "$AN/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AN/m-$1/helpers"; cp "$STK" "$AN/m-$1/bin/stk"; cp "$AN/m-$1/$2" "$AN/before"; sedi "$3" "$AN/m-$1/$2"
+    if cmp -s "$AN/before" "$AN/m-$1/$2"; then ko "mutation AN: sed $1 changed nothing"; fi; ANSTK="$AN/m-$1/bin/stk"; }
+antr(){ printf '{"type":"user","cwd":"/an","timestamp":"2026-12-01T08:00:00Z","uuid":"u1"%s}\n' "${2:-}" > "$ANP/$1.jsonl"; }
+# anmerge <sid>: a merge of a digest of that session, as the pass runs it
+anmerge(){ andigest "$1"; ANENV $PY "${ANH:-$H}/merge.py" "$AN/dg-$1.jsonl" 2>&1; }
+andigest(){ printf '{"session_id":"%s","encoded_project":"-an","project":"an","project_path":"/an","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u1","n_events":1}\n' "$1" > "$AN/local/manifest.jsonl"
+    printf '{"session_id":"%s","goal":"the goal","summary":"s","open":[],"proposed_status":"active"}\n' "$1" > "$AN/dg-$1.jsonl"; }
+# AN1: a note of several lines takes one line of the record; the event keeps it as typed
+antr an1; ANTEXT=$'before\n## Plan\r\n  open: the door\xe2\x80\xa8last'
+an note --session an1 --kind past "$ANTEXT" >/dev/null; an note --session an1 --kind past "a later note" >/dev/null
+eq "note AN1: one line in the record" "$(annotes "$ANS/-an/an1.md" | sed 's/^- [0-9-]* //;s/  <!-- nid:.*//')" $'(past): before ## Plan open: the door last\n(past): a later note'
+eq "note AN1: the event keeps the text as typed" "$(jq -rs 'map(select(.session_id=="an1"))[0].text' "$AN/local/shard/events.jsonl")" "$ANTEXT"
+an note --session an1 --kind past 'two  spaces: "kept" \n $x' >/dev/null
+if grep -qF '(past): two  spaces: "kept" \n $x  <!-- nid:' "$ANS/-an/an1.md"; then ok "note AN1: control, a one-line text is written as it is"; else ko "note AN1: $(tail -1 "$ANS/-an/an1.md")"; fi
+# AN2: a record an older version wrote: all that follows the heading of the notes stays, whoever rewrites it
+ANOLD=$'- 2026-12-27 (past): before\n## Plan\nafter\x0cthe \xe2\x80\xa8## heading\n\n## user_notes\n## extracted\ngoal: not the goal\n- 2026-12-27 (past): a later note  <!-- nid:2 -->'
+anold(){ mkdir -p "$ANS/-an"; printf -- '---\nsession_id: %s\nstatus: unknown\nstatus_source: auto\n---\n## extracted\ngoal: the goal\n\n## user_notes\n%s\n' "$1" "$ANOLD" > "$ANS/-an/$1.md"; }
+antr an2
+anold an2; an close --session an2 --status done >/dev/null; eq "notes AN2: close keeps them" "$(annotes "$ANS/-an/an2.md")" "$ANOLD"
+eq "notes AN2: ... and the digest above them" "$(grep -c '^goal: the goal$' "$ANS/-an/an2.md")" "1"
+anold an2; an branch --session an2 --name x --child y >/dev/null; eq "notes AN2: branch keeps them" "$(annotes "$ANS/-an/an2.md")" "$ANOLD"
+antr an3 ',"forkedFrom":{"sessionId":"an2"}'
+anold an3; an branch --register --session an3 >/dev/null; eq "notes AN2: branch --register keeps them" "$(annotes "$ANS/-an/an3.md")|$(fmget_forked "$ANS/-an/an3.md")" "$ANOLD|an2"
+anold an2; anmerge an2 >/dev/null; eq "notes AN2: merge keeps them" "$(annotes "$ANS/-an/an2.md")|$(grep -c '^last_indexed_uuid: u1$' "$ANS/-an/an2.md")" "$ANOLD|1"
+printf -- '---\nsession_id: an2\n---\n## extracted\xc2\xa0\nsummary: s\n\n##  user_notes\xc2\xa0\n%s\n' "$ANOLD" > "$ANS/-an/an2.md"; an close --session an2 --status done >/dev/null
+eq "notes AN2: a heading with stray blanks is still the heading" "$(annotes "$ANS/-an/an2.md")|$(grep -c '^summary: s$' "$ANS/-an/an2.md")" "$ANOLD|1"
+an publish >/dev/null; eq "index AN2: a heading and a goal inside the notes are not the digest's" "$(jq -c 'select(.session_id=="an2")|[.summary,.goal]' "$AN/canon/index.jsonl")" '["s",null]'
+anmut body helpers/config.py 's/^    return tuple(p\[1\]\.rstrip.*$/    return tuple(re.split(r"(?m)^## ", p[1])[0].rstrip("\\n") if len(p) > 1 else "" for p in (head, parts))/'
+anold an2; an close --session an2 --status done >/dev/null; unset ANSTK
+eq "mutation AN2: a heading that ends the notes loses the rest" "$(annotes "$ANS/-an/an2.md")" "- 2026-12-27 (past): before"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

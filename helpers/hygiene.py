@@ -27,17 +27,6 @@ STK_LOCAL = os.environ.get("STK_LOCAL", os.path.join(HOME, ".local/session-track
 SHARD = a.shard or os.path.join(STK_LOCAL, "shard")
 
 
-def parse_body(body):
-    sections, cur = {}, None
-    for ln in body.splitlines():
-        if ln.startswith("## "):
-            cur = ln[3:].strip()
-            sections[cur] = []
-        elif cur is not None:
-            sections[cur].append(ln)
-    return {k: "\n".join(v).strip() for k, v in sections.items()}
-
-
 def extracted_empty(txt):
     """True if ## extracted has no goal/summary filled in and no list entries."""
     for ln in txt.splitlines():
@@ -61,7 +50,7 @@ for md in glob.glob(os.path.join(SHARD, "*", "*.md")):
         if split is None:
             continue
         fm = yaml.safe_load(split[0]) or {}
-        secs = parse_body(split[1])
+        extracted, user_notes = stkconfig.split_body(split[1])
     except Exception as e:
         sys.stderr.write(f"[hygiene] skip {md}: {e}\n")
         continue
@@ -75,9 +64,9 @@ for md in glob.glob(os.path.join(SHARD, "*", "*.md")):
         continue
     if fm.get("forked_from"):
         continue
-    if secs.get("user_notes", "").strip():
+    if user_notes.strip():
         continue
-    if not extracted_empty(secs.get("extracted", "")):
+    if not extracted_empty(extracted):
         continue
     empties.append(md)
 

@@ -137,6 +137,17 @@ def split_frontmatter(raw):
     return parts[1], parts[2]
 
 
+def split_body(body):
+    """-> (extracted, user_notes): the text of the two sections of a record's body, headings and
+    trailing newlines excluded. `## user_notes` is the last section, so all that follows its heading
+    is notes, a line that starts with `## ` included: a rewrite must not drop it. Lines end at \\n
+    alone, or the notes would not come back byte for byte."""
+    import re
+    parts = re.split(r"(?m)^## [^\S\n]*user_notes[^\S\n]*$\n?", body, maxsplit=1)
+    head = re.split(r"(?m)^## [^\S\n]*extracted[^\S\n]*$\n?", parts[0], maxsplit=1)
+    return tuple(p[1].rstrip("\n") if len(p) > 1 else "" for p in (head, parts))
+
+
 def one_line(text):
     """a value of `## extracted` on the one line its readers take: they stop at the end of the line,
     and a second line that starts with `## ` or `open:` would read as a heading or as a field."""

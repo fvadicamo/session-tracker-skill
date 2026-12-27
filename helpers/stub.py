@@ -28,18 +28,6 @@ ap.add_argument("--last-activity-at", default="", dest="last_activity_at")  # tr
 a = ap.parse_args()
 
 
-def parse_body_sections(body: str) -> dict:
-    """## name -> text (header excluded)."""
-    sections, cur = {}, None
-    for ln in body.splitlines():
-        if ln.startswith("## "):
-            cur = ln.strip()[3:].strip()
-            sections[cur] = []
-        elif cur is not None:
-            sections[cur].append(ln)
-    return {k: "\n".join(v).rstrip("\n") for k, v in sections.items()}
-
-
 fm: dict = {}
 extracted = ""
 user_notes = ""
@@ -51,9 +39,7 @@ if os.path.exists(a.md_path):
     parts = ["", parts[0], parts[1]] if parts else []
     if len(parts) >= 3:
         fm = yaml.safe_load(parts[1]) or {}
-        secs = parse_body_sections(parts[2])
-        extracted = secs.get("extracted", "")
-        user_notes = secs.get("user_notes", "")
+        extracted, user_notes = stkconfig.split_body(parts[2])
     else:
         created = True
 else:

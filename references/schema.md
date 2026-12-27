@@ -16,7 +16,7 @@ The "global log" is the union of the `<node>/events.jsonl`: each node owns only 
 
 ## Per-session record `<session-id>.md`
 
-Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents).
+Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents; the last section, so all that follows its heading is notes).
 
 ```yaml
 ---
@@ -63,7 +63,7 @@ internal_branches: ...  # side tracks/sub-tasks opened in the same session
 
 ## user_notes
 - 2026-05-29 (intent): ...   <!-- nid:<id> -->
-- 2026-05-29 (future): ...   <!-- nid:<id> -->
+- 2026-05-29 (future): ...   <!-- nid:<id> -->   # a note of several lines is joined on one; its event keeps it as typed
 ```
 
 ### `usage`

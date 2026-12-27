@@ -658,6 +658,9 @@ cmd_note() {
           echo "## user_notes"
         } > "$md"
     fi
+    # one note, one line: the readers of the record take a second line for a heading or a field. The
+    # event keeps the text as typed. The line breaks are those of one_line() in helpers/config.py.
+    text=$(jq -nr --arg t "$text" '$t | gsub("\\s*[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]\\s*"; " ") | gsub("^\\s+|\\s+$"; "")')
     printf -- '- %s (%s): %s  <!-- nid:%s -->\n' "$day" "$kind" "$text" "$id" >> "$md"
     echo "[stk] note ($kind) recorded on $node:$sid"
 }
@@ -866,6 +869,8 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     for ln in (parts[2] if len(parts) > 2 else "").splitlines():
         if ln.startswith("## "):
             section = ln[3:].strip()
+            if section == "user_notes":   # the last section: a heading below it is text of a note
+                break
         elif section == "extracted":
             k, sep, v = ln.partition(":")
             if sep and k in ("goal", "summary") and v.strip():

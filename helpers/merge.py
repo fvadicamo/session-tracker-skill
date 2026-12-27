@@ -91,17 +91,6 @@ for sid in manifest:
     if fk and fk in indexed:
         children.setdefault(fk, []).append(sid)
 
-def parse_body(body_text):
-    """## name -> text (header excluded)."""
-    sections, cur = {}, None
-    for ln in body_text.splitlines():
-        if ln.startswith("## "):
-            cur = ln[3:].strip()
-            sections[cur] = []
-        elif cur is not None:
-            sections[cur].append(ln)
-    return {k: "\n".join(v).rstrip("\n") for k, v in sections.items()}
-
 def read_existing(md_path):
     """({frontmatter}, user_notes_text). ({}, '') if missing or malformed."""
     if not os.path.exists(md_path):
@@ -116,8 +105,7 @@ def read_existing(md_path):
         fm = yaml.safe_load(parts[1]) or {}
     except Exception:
         fm = {}
-    secs = parse_body(parts[2])
-    return fm, secs.get("user_notes", "")
+    return fm, stkconfig.split_body(parts[2])[1]
 
 def stringify_datetimes(o):
     if isinstance(o, dict): return {k: stringify_datetimes(v) for k, v in o.items()}

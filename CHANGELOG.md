@@ -44,6 +44,9 @@ All notable changes to this project are documented here. The format follows
 - `publish` with `canon_git=auto` exits 1 and says that nothing is committed when `git add` fails; before,
   it said "no changes to commit" and exited 0. The same when git cannot open the canon's repository
   (it read as "not in a git repo") or cannot answer the check on `.gitattributes` (#52).
+- A note with a line that starts with `## ` no longer makes the next `close`, `branch` or `merge` drop
+  the rest of that note and every later one (#57). `note` writes its text on one line of the record, the
+  event keeps it as typed; in the records already written, all that follows `## user_notes` is notes.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits
