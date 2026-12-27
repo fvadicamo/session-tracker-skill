@@ -137,6 +137,9 @@ The subject is the **real target** of the work, derived from the context (cwd/re
   without it on the local disk (a path of another node, a removed worktree), or if the folder of that
   repo is not one of the entries that fit the name, the longest entry wins. A folder whose whole name is an entry
   always takes that entry.
+- **An entry of `contexts` without a value is skipped for the worktrees of that repo**: with `acme-internal:`
+  left empty, `acme-internal-x` takes the subject of `acme` if that is an entry. The folder
+  `acme-internal` itself is reported as an entry without a valid subject.
 - **A folder `<repo>/.claude/worktrees/<x>` does not take the subject of its repo**: `<x>` is looked up
   like any other folder name, and usually it is unknown and the subject is not checked. It is
   checked under an org of the kb, a tier folder or a folder of `path_overrides`.

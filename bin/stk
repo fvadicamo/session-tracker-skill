@@ -118,8 +118,8 @@
 #                 emits additionalContext with the clauses turned on in config:
 #                 hook_ask_intent asks to record the intent; naming_policy
 #                 != off proposes the name with the context resolved from the payload's cwd
-#                 (helpers/naming.py context: the contexts, kb_orgs or
-#                 kb_tiers row and its comment, the subject, the set of actions);
+#                 (helpers/naming.py context: the contexts, path_overrides,
+#                 kb_orgs or kb_tiers row and its comment, the subject, the set of actions);
 #                 hook_tmux_tab asks, if the tmux window was never named or is
 #                 <prefix>-<number>, to rename it <prefix>-<issue|slug>,
 #                 otherwise to leave it; hook_placement and hook_primary_check;
