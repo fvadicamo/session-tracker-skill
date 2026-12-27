@@ -132,7 +132,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> [--allow-unknown] "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id; a pass never rewrites that section | local, or `-u <alias>` |
 | `link --pilot <id> --piloted <node>:<sid> [--label <s>] [--confidence low\|medium\|high]` | records a pilot to piloted link event; the merge writes it into the records at the next pass that rewrites them (a session unchanged since the last scan gets it with `scan --all`) | local |
 | `sync (pull\|publish\|both)` | `pull`: canon to staging, plus a read-only global mirror in `canon/`; a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon | local and canon |
-| `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted` (serialized with flock) | canon |
+| `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted`, newest first; a record without a date takes it from its last note, or from its last status change, and `last_activity_source` says which (serialized with flock) | canon |
 | `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force] [--allow-unknown]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]...` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
@@ -141,7 +141,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
-| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
+| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 1 = not committed, exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
 | `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), what `stk` resolves to in PATH, tools. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on every alias of `remote_aliases` and every slug of `known_nodes` other than this node | config |
 | `shim (install [--dest <path>] [--force] \| resolve)` | `install`: writes the shim to `<path>` (default `~/.local/bin/stk`); replaces its own shim or a symlink to a session-tracker `bin/stk`; anything else only with `--force`. `resolve`: prints the `bin/stk` the shim would run here | node |
@@ -270,6 +270,10 @@ on the canon's host unnoticed (`stk primary-check` from a secondary node reports
 `primary-ahead`). For a deliberate
 staging without an immediate push, `stk publish --no-push`: the record is safe in the local
 history, the push comes later (`stk publish`, or a manual push of the repo).
+
+When the commit cannot happen (another git process holds `index.lock`, git refuses to open the
+repository, the repository ignores the canon), `publish` prints git's reason and **exits 1**: the
+records are on disk, not committed. Fix the cause and rerun it.
 
 When the push cannot happen, the commit is still there:
 

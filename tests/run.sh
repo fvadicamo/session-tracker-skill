@@ -2290,14 +2290,14 @@ eq "query AI5: node, id, name, date and 100 characters of text" "$(awk -F'\t' 'N
 AIM=${AIQ/length > 20/length > 999}; eq "mutation AI5: without the notice a cut answer reads as complete" "$(ai5 "$AIM" | grep -c 'rows cut')" "0"
 head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon5/index.jsonl"; ai5 > "$AI/q.out"
 eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
-# AI6: records without a date (the ones close creates) sort last: the notice says they were cut
+# AI6: records without a date sort last: the notice says they were cut
 AIS="$AI/canon6/testnode/-p"; mkdir -p "$AIS"
 ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>&1; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
 aiold(){ printf -- '---\nsession_id: r%s\nnode: testnode\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword\n' "$1" "$1" > "$AIS/r$1.md"; }
 for i in {10..29}; do aiold "$i"; done
-# today's session, as close --summary writes it: no date at all
+# today's session, as an earlier version of close wrote it, with no event in this canon: no date at all
 STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "manyword today" >/dev/null 2>&1
-cp "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md "$AIS/today.md"
+sed '/^started_at:/d; /^last_activity_at:/d' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/today.md"
 ai6
 eq "query AI6: 20 old dated records and today's undated one: the notice says an undated row was cut" "$(grep -c 'today' "$AI/q.out")|$(tail -1 "$AI/q.out")" "0|1 more rows cut, 1 of them undated: narrow the term"
 AIM=${AIQ/ of them undated/}; ai6 "$AIM"   # no `/` in the pattern: bash 3.2 cuts it there even when quoted
@@ -2307,10 +2307,10 @@ for i in u1 u2; do printf -- '---\nsession_id: %s\nlast_activity_at: ""\n---\n##
 ai6
 eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2 "$AI/q.out" | head -2 | tr '\n' ' ')|$(awk -F'\t' '$4==""' "$AI/q.out" | grep -c .)|$(grep -c . "$AI/q.out")" "r21 r20 |3|5"
 # a name or a date of the wrong type does not stop jq before the notice
-for i in {10..19} {22..38}; do aiold "$i"; done
-printf -- '---\nsession_id: bad\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' > "$AIS/bad.md"
+# (they sort last, with the undated ones: 2 dated rows, 23 of the others, so some are shown and some cut)
+for i in {1..20}; do printf -- '---\nsession_id: bad%s\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/bad$i.md"; done
 ai6
-eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2=="bad"{print $3, $4}' "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
+eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
 AIM=${AIQ//| tostring/}; ai6 "$AIM"
 eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
@@ -2450,7 +2450,7 @@ akrun branch --session "$R1" --name t
 eq "AK: branch updates the existing record, no second one" "$AKRC|$(fmget "$AKS/-rec/$R1.md" status)|$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "0|branched|1"
 akmut branch '_resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
-    mkdir' 'encoded=_unindexed; cwd=""
+    mkdir' 'encoded=_unindexed; cwd=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     local md="$SHARD/$encoded/$sid.md"
     mkdir'
 akrun branch --session "$R1" --name t
@@ -2742,6 +2742,155 @@ if [ "$AJRC" = 1 ] && has "$AJOUT" "data_dir=rel relative" && ! has "$AJOUT" "ca
 sed 's/^_paths_check() { .*$/_paths_check() { local e; e=$(_paths_errors | head -1); [[ -z "$e" ]] || die "$e"; }/' "$STK" > "$AJ/old-stk"; ajpaths "$AJ/old-stk"
 # CI runners ignore SIGPIPE: there the old form keeps its message and exit 1, and only adds the write error
 if { [ "$AJRC" = 141 ] && [ -z "$AJOUT" ]; } || has "$AJOUT" "Broken pipe"; then ok "mutation AJ8: with head -1 the same run ends with 141 and no message, or with a broken pipe where SIGPIPE is ignored"; else ko "mutation AJ8: rc=$AJRC $AJOUT"; fi
+
+echo "== AL: dates of the records that close, note and branch create, one-line summaries, a git step of publish that fails (issues 46, 48, 52) =="
+AL="$T/al"; ALP="$AL/claude/projects/-al"; ALS="$AL/local/shard"; mkdir -p "$ALP" "$AL/claude/sessions"
+ALENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AL/local" STK_CANON_PATH="$AL/canon" CLAUDE_DIR="$AL/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+al(){ ALENV bash "${ALSTK:-$STK}" "$@" 2>&1; }
+altr(){ local id="$1" t; shift; printf '{"type":"summary"}\n' > "$ALP/$id.jsonl"; for t in "$@"; do printf '{"type":"user","cwd":"/al","timestamp":"%s","uuid":"u-%s"}\n' "$t" "$t" >> "$ALP/$id.jsonl"; done; }
+alrow(){ jq -r --arg s "$1" 'select(.session_id==$s)|"\(.last_activity_at) \(.last_activity_source)"' "$AL/canon/index.jsonl"; }
+aldates(){ echo "$(fmget "$ALS/-al/$1.md" started_at) $(fmget "$ALS/-al/$1.md" last_activity_at)"; }
+# almut <name> <file under the copy> <sed script>: a copy of stk and helpers, changed; the sed must change something
+almut(){ mkdir -p "$AL/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AL/m-$1/helpers"; cp "$STK" "$AL/m-$1/bin/stk"; cp "$AL/m-$1/$2" "$AL/before"; sedi "$3" "$AL/m-$1/$2"
+    if cmp -s "$AL/before" "$AL/m-$1/$2"; then ko "mutation AL: sed $1 changed nothing"; fi; ALSTK="$AL/m-$1/bin/stk"; }
+# AL1: close writes the dates of the transcript, in a record it creates and in one a note created
+altr al1 2026-12-10T08:00:00.000Z 2026-12-10T09:30:00.500Z
+al close --session al1 --status done >/dev/null
+eq "dates AL1: close creates the record with the first and last timestamp of the transcript" "$(aldates al1)" "2026-12-10T08:00:00.000Z 2026-12-10T09:30:00.500Z"
+eq "dates AL1: close does not claim that the pass read the transcript" "$(grep -c '^last_indexed' "$ALS/-al/al1.md")" "0"
+altr al2 2026-12-11T08:00:00.000Z; al note --session al2 --kind intent "x" >/dev/null
+altr al2 2026-12-11T08:00:00.000Z 2026-12-11T12:00:00.000Z; al close --session al2 --status done >/dev/null
+eq "dates AL1: ... and dates the record a note created" "$(aldates al2)" "2026-12-11T08:00:00.000Z 2026-12-11T12:00:00.000Z"
+altr al2 2026-12-11T08:00:00.000Z 2026-12-12T12:00:00.000Z; al close --session al2 --status done >/dev/null
+eq "dates AL1: a second close moves an old date forward" "$(aldates al2)" "2026-12-11T08:00:00.000Z 2026-12-12T12:00:00.000Z"
+rm "$ALP/al2.jsonl"; al close --session al2 --status done >/dev/null
+eq "dates AL1: without the transcript the dates stay" "$(aldates al2)" "2026-12-11T08:00:00.000Z 2026-12-12T12:00:00.000Z"
+altr al3 2026-12-13T08:00:00.000Z; printf '{"type":"assist' >> "$ALP/al3.jsonl"
+ALO=$(al note --session al3 --kind past "x"); ALRC=$?
+eq "dates AL1: a half-written last line does not stop note" "$ALRC|$(grep -c '^project_path: "/al"' "$ALS/-al/al3.md")" "0|1"
+al close --session al3 --status done >/dev/null; eq "dates AL1: ... and close reads the lines before it" "$(aldates al3)" "2026-12-13T08:00:00.000Z 2026-12-13T08:00:00.000Z"
+# in a batch a session without a transcript does not take the dates of the one before it
+al close --session al1 --session al-none --allow-unknown --status done >/dev/null
+eq "dates AL1: a batch gives each session its own dates" "$(grep -c '_at:' "$ALS/_unindexed/al-none.md")|$(aldates al1)" "0|2026-12-10T08:00:00.000Z 2026-12-10T09:30:00.500Z"
+# a branch: both sides
+altr al4 2026-12-14T08:00:00.000Z; al branch --session al4 --name t --child c >/dev/null
+printf '{"type":"user","cwd":"/al","timestamp":"2026-12-14T10:00:00.000Z","uuid":"u","forkedFrom":{"sessionId":"al4"}}\n' > "$ALP/al5.jsonl"; al branch --register --session al5 >/dev/null
+eq "dates AL1: branch dates the trunk and the child" "$(aldates al4)|$(aldates al5)" "2026-12-14T08:00:00.000Z 2026-12-14T08:00:00.000Z|2026-12-14T10:00:00.000Z 2026-12-14T10:00:00.000Z"
+eq "dates AL1: ... and neither claims that the pass read it" "$(cat "$ALS/-al/al4.md" "$ALS/-al/al5.md" | grep -c '^last_indexed')" "0"
+# AL2: the pass still sees those records as unread, and writes its own dates over them
+altr al6 2026-12-15T08:00:00.000Z; al close --session al6 --status done >/dev/null; altr al6 2026-12-15T08:00:00.000Z 2026-12-15T18:00:00.000Z
+al scan | jq -c 'select(.session_id=="al6")' > "$AL/local/manifest.jsonl"
+eq "dates AL2: scan reports the closed record as changed" "$(jq -r .scan_status "$AL/local/manifest.jsonl")" "changed"
+almerge(){ printf '%s\n' "$1" > "$AL/dig.jsonl"; ALENV $PY "$H/merge.py" "$AL/dig.jsonl" >/dev/null 2>&1; }
+almerge '{"session_id":"al6","goal":"g","summary":"s","done":[],"open":[]}'
+eq "dates AL2: merge writes the date of the scan over the one of close" "$(aldates al6)" "2026-12-15T08:00:00.000Z 2026-12-15T18:00:00.000Z"
+al scan --all | jq -c 'select(.session_id=="al6")' > "$AL/local/manifest.jsonl"; eq "dates AL2: control, after the pass it is unchanged" "$(jq -r .scan_status "$AL/local/manifest.jsonl")" "unchanged"
+# AL3: the index dates the records that have no date from the event log of their node, on the canon alone
+rm -rf "$AL/canon"; mkdir -p "$AL/canon/testnode/-p" "$AL/canon/other/-p"
+alrec(){ printf -- '---\nsession_id: %s\nnode: %s\n%s\n---\n## extracted\n\n## user_notes\n' "$2" "$1" "$3" > "$AL/canon/$1/-p/$2.md"; }
+alev(){ printf '{"ts":"%s","node":"%s","event":"%s","session_id":"%s"}\n' "$4" "$1" "$3" "$2" >> "$AL/canon/$1/events.jsonl"; }
+alrec other noted 'status: done'; alev other noted note 2026-11-02T10:00:00Z; alev other noted note 2026-11-01T10:00:00Z; alev other noted status_change 2026-11-20T10:00:00Z
+alrec other closed 'status: done'; alev other closed status_change 2026-11-20T10:00:00Z; alev other closed link 2026-11-25T10:00:00Z
+alrec other nothing 'status: done'; alev testnode nothing note 2026-11-05T10:00:00Z
+alrec other resumed $'status: active\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other resumed note 2026-11-12T10:00:00Z
+for i in done dropped superseded; do alrec other "$i" "status: $i"$'\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other "$i" note 2026-11-12T10:00:00Z; done
+alrec other measured 'last_activity_at: "2026-11-15T10:00:00.000Z"'; alev other measured note 2026-11-14T10:00:00Z; alev other measured status_change 2026-11-30T10:00:00Z
+printf 'not json\n[1]\n{"ts":"soon","event":"note","session_id":"nothing"}\n{"ts":5,"event":"note","session_id":["x"]}\n\377\n' >> "$AL/canon/other/events.jsonl"
+ALO=$(al index); ALRC=$?
+eq "index AL3: broken lines in the event log do not stop it" "$ALRC|$(wc -l < "$AL/canon/index.jsonl" | tr -d ' ')" "0|8"
+eq "index AL3: no date: the last note, not the closure that came later, and the row says so" "$(alrow noted)" "2026-11-02T10:00:00Z note"
+eq "index AL3: no date and no note: the status change, and the row says so" "$(alrow closed)" "2026-11-20T10:00:00Z status_change"
+eq "index AL3: no event on its own node: no date" "$(alrow nothing)" "null null"
+eq "index AL3: a note later than the date of an open session replaces it" "$(alrow resumed)" "2026-11-12T10:00:00Z note"
+eq "index AL3: ... not that of a closed one, whose date was read at the close" "$(for i in done dropped superseded; do alrow $i; done | sort | uniq -c | tr -s ' ')" " 3 2026-11-10T10:00:00Z null"
+eq "index AL3: control, a date later than the notes stays, a closure does not move it" "$(alrow measured)" "2026-11-15T10:00:00Z null"
+# AL4: dates are compared as dates, in every form a record can have; what is not one goes last
+rm -rf "$AL/canon"; mkdir -p "$AL/canon/testnode/-p"
+alrec testnode d1 'last_activity_at: 2026-12-01T23:00:00Z'; alrec testnode d2 'last_activity_at: "2026-12-01T10:00:00Z"'; alrec testnode d3 'last_activity_at: "2026-12-01T23:30:00+14:00"'
+alrec testnode d4 'last_activity_at: 2026-12-01'; alrec testnode d5 'last_activity_at: 2026-12-01 12:00:00'; alrec testnode d6 'last_activity_at: "2026-12-01T10:00:00.250Z"'
+alrec testnode x1 'last_activity_at: soon'; alrec testnode x2 'last_activity_at: 99999999'; alrec testnode x3 'last_activity_at: "0001-01-01T00:00:00+14:00"'; alrec testnode x4 'last_activity_at: [a]'
+alorder(){ jq -r .session_id "$AL/canon/index.jsonl" | paste -sd' ' - ; }
+ALO=$(TZ=America/New_York al index); ALRC=$?   # a date without an offset is UTC wherever the index runs
+eq "index AL4: newest first across the forms, the unreadable ones last" "$ALRC|$(alorder | cut -d' ' -f1-6)|$(alorder | cut -d' ' -f7- | tr ' ' '\n' | sort | paste -sd' ' -)" "0|d1 d5 d6 d2 d3 d4|x1 x2 x3 x4"
+eq "index AL4: one form in the index, so that a comparison as text gives the same order" "$(jq -r 'select(.session_id|startswith("d")).last_activity_at' "$AL/canon/index.jsonl" | paste -sd' ' -)" "2026-12-01T23:00:00Z 2026-12-01T12:00:00Z 2026-12-01T10:00:00Z 2026-12-01T10:00:00Z 2026-12-01T09:30:00Z 2026-12-01T00:00:00Z"
+# mutations of AL1-AL4
+almut close helpers/close.py '/^if a.last_activity_at:$/{N;d;}'; altr al7 2026-12-16T08:00:00.000Z; al close --session al7 --status done >/dev/null
+eq "mutation AL1: without the write in close the record has no last date" "$(aldates al7)" "2026-12-16T08:00:00.000Z "
+almut stub helpers/stub.py '/^if a.last_activity_at:$/{N;d;}'; rm "$ALS/-al/al5.md"; al branch --register --session al5 >/dev/null
+eq "mutation AL1: ... nor in the stub of a branch" "$(aldates al5)" "2026-12-14T10:00:00.000Z "
+almut tol bin/stk 's/jq -Rrn .reduce (inputs | fromjson? | objects)/jq -rn '"'"'reduce inputs/'; printf '{"type":"assist' >> "$ALP/al7.jsonl"; rm "$ALS/-al/al7.md"; al note --session al7 --kind past x >/dev/null
+eq "mutation AL1: read as one JSON stream the half-written line loses the folder" "$(grep -c '^project_path: "/al"' "$ALS/-al/al7.md")" "0"
+rm -rf "$AL/canon"; mkdir -p "$AL/canon/other/-p"; alrec other noted 'status: done'; alev other noted note 2026-11-02T10:00:00Z; alev other noted status_change 2026-11-20T10:00:00Z
+alrec other resumed $'status: active\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other resumed note 2026-11-12T10:00:00Z
+alrec other shut $'status: done\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other shut note 2026-11-12T10:00:00Z
+almut note bin/stk 's/^    if note and (own is None or .*$/    if False:/'; al index >/dev/null
+eq "mutation AL3: without the note the date is the closure's, and an outlived one stays" "$(alrow noted)|$(alrow resumed)" "2026-11-20T10:00:00Z status_change|2026-11-10T10:00:00Z null"
+almut shut bin/stk 's/^    if note and (own is None or .*$/    if note and (own is None or note > own):/'; al index >/dev/null
+eq "mutation AL3: without the status a later note moves the date of a closed session" "$(alrow shut)" "2026-11-12T10:00:00Z note"
+almut own bin/stk 's/^    if note and (own is None or .*$/    if note and own is None:/'; al index >/dev/null
+eq "mutation AL3: with the note for missing dates only, the outlived one stays" "$(alrow noted)|$(alrow resumed)" "2026-11-02T10:00:00Z note|2026-11-10T10:00:00Z null"
+rm -rf "$AL/canon"; mkdir -p "$AL/canon/testnode/-p"; alrec testnode d3 'last_activity_at: "2026-12-01T23:30:00+14:00"'; alrec testnode d5 'last_activity_at: 2026-12-01 12:00:00'
+almut text bin/stk 's/^rows.sort(key=lambda r: r\[0\], reverse=True).*$/rows.sort(key=lambda r: str(data_of(r)), reverse=True)/; s/^rows = \[\]$/&; data_of = lambda r: r[1].get("last_activity_at")/; s/^        row\["last_activity_at"\] = at.isoformat.*$/        pass/'; al index >/dev/null
+eq "mutation AL4: compared as text the order is wrong" "$(alorder)" "d3 d5"
+unset ALSTK; al index >/dev/null; eq "index AL4: control, the same two as dates" "$(alorder)" "d5 d3"
+# AL5: a summary of several lines is one line, whatever its lines look like, and a second close leaves nothing of the first
+rm -rf "$AL/canon"; ALM="$ALS/-al/al8.md"; altr al8 2026-12-17T08:00:00.000Z
+albody(){ sed -n '/^## extracted$/,/^## user_notes$/p' "$1" | sed '1d;$d' | sed '/^$/d'; }
+al note --session al8 --kind intent "keep me" >/dev/null
+al close --session al8 --status done --summary $'first line\n\n## heading\n  open: the door\r\nlast\xe2\x80\xa8line' >/dev/null
+eq "summary AL5: one line in the record" "$(albody "$ALM")" "summary: first line ## heading open: the door last line"
+al publish >/dev/null; eq "summary AL5: ... and whole in the index" "$(jq -r 'select(.session_id=="al8").summary' "$AL/canon/index.jsonl")" "first line ## heading open: the door last line"
+al close --session al8 --status done --summary $'new\nsecond' >/dev/null
+eq "summary AL5: a second close replaces it, the notes stay" "$(albody "$ALM")|$(grep -c 'keep me' "$ALM")" "summary: new second|1"
+al close --session al8 --status done --summary 'two  spaces: "kept"' >/dev/null; eq "summary AL5: control, a one-line summary is written as it is" "$(albody "$ALM")" 'summary: two  spaces: "kept"'
+# a record of 2.3.0: the rest of its summary goes, the fields after it stay
+alold(){ printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\ngoal: the goal\nsummary: old one\nold two\n\nsummary: old three\ndone:\n  - a step\nopen: []\n\n## user_notes\n- keep me\n' > "$ALM"; al close --session al8 --status done --summary "new" >/dev/null; }
+ALWANT=$'goal: the goal\nsummary: new\ndone:\n  - a step\nopen: []'
+alold; eq "summary AL5: the lines an older version left are dropped, up to the next field" "$(albody "$ALM")" "$ALWANT"
+for i in goal done open decisions internal_branches; do printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\nsummary: old\nrest\n%s: kept\n\n## user_notes\n' "$i" > "$ALM"; al close --session al8 --status done --summary new >/dev/null; albody "$ALM" | sed 1d; done > "$AL/fields"
+eq "summary AL5: every field stops the drop" "$(paste -sd, - < "$AL/fields")" "goal: kept,done: kept,open: kept,decisions: kept,internal_branches: kept"
+printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\ngoal: the goal\n\n## user_notes\n- keep me\n' > "$ALM"; al close --session al8 --status done --summary "new" >/dev/null
+eq "summary AL5: control, without a summary line it is added after the fields" "$(albody "$ALM")" $'goal: the goal\nsummary: new'
+almut left helpers/close.py 's/^            replaced = leftover = True$/            replaced = True/'; alold; unset ALSTK
+eq "mutation AL5: without the drop the old lines stay" "$(albody "$ALM" | grep -c '^old two$')" "1"
+almut line helpers/config.py 's/^    return " ".join(p.strip().*$/    return str(text)/'; al close --session al8 --status done --summary $'a\n## b' >/dev/null; unset ALSTK
+eq "mutation AL5: without the join the text spills over the line" "$(grep -c '^## b$' "$ALM")" "1"
+# AL6: the same for what merge writes from the digest
+almerge '{"session_id":"al6","goal":"g1\n## user_notes\ng2","summary":"s1\nopen:\n  - fake","done":["d1\n## x"],"open":["o1\n  - o2"],"decisions":[],"internal_branches":[null]}'
+eq "digest AL6: goal, summary and list entries take one line each" "$(albody "$ALS/-al/al6.md")" $'goal: g1 ## user_notes g2\nsummary: s1 open: - fake\ndone:\n  - d1 ## x\nopen:\n  - o1 - o2\ndecisions: []\ninternal_branches:\n  - '
+almerge '{"session_id":"al6","goal":null}'; eq "digest AL6: a missing or null text is empty" "$(albody "$ALS/-al/al6.md" | head -2)" $'goal: \nsummary: '
+# AL7: a git that fails in publish is an error, exit 1, never "no changes to commit"
+mkdir -p "$AL/bin" "$AL/sshbin"; ALGIT=$(command -v git)
+# fake git: the subcommand named in ALFAIL fails; everything else is the real one
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" != "${ALFAIL:-none}" ] || { echo "fatal: ${ALWHY:-planted failure}" >&2; exit 128; }; done\nexec "%s" "$@"\n' "$ALGIT" > "$AL/bin/git"
+printf '#!/usr/bin/env bash\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec bash -c "$1"\n' > "$AL/sshbin/ssh"
+printf '#!/usr/bin/env bash\nargs=(); for a in "$@"; do args+=("${a#hubx:}"); done; exec "%s" "${args[@]}"\n' "$(command -v rsync)" > "$AL/sshbin/rsync"; chmod +x "$AL/bin/git" "$AL/sshbin/ssh" "$AL/sshbin/rsync"
+ALR="$AL/repo"; mkdir -p "$ALR/store"; git -C "$ALR" init -q; git -C "$ALR" config user.email t@t; git -C "$ALR" config user.name t
+alpub(){ ALRC=0; ALO=$(ALENV STK_CANON_GIT=auto STK_CANON_PATH="$ALR/store" "$@" bash "${ALSTK:-$STK}" publish --no-push 2>&1) || ALRC=$?; }
+aldirty(){ git -C "$ALR" status --short | grep -c .; }
+alpub env; eq "publish AL7: control, it commits" "$ALRC|$(aldirty)" "0|0"
+al note --session al8 --kind past "more" >/dev/null; : > "$ALR/.git/index.lock"
+alfailed(){ if [ "$ALRC" = 1 ] && has "$ALO" "git add FAILED" && ! has "$ALO" "no changes to commit" && [ "$(aldirty)" -gt 0 ]; then ok "$1"; else ko "$1: rc=$ALRC $ALO"; fi; }
+alpub env; alfailed "publish AL7: a stale index.lock is exit 1 and says that nothing is committed"
+if has "$ALO" "index.lock"; then ok "publish AL7: ... with git's own reason"; else ko "publish AL7: reason: $ALO"; fi
+ALSSH=(env STK_CANON_MODE=ssh STK_CANON_HOST=hubx PATH="$AL/sshbin:$PATH")
+if command -v flock >/dev/null 2>&1; then alpub "${ALSSH[@]}"; alfailed "publish AL7: the same with canon_mode=ssh"; else skip "publish AL7: canon_mode=ssh (no flock here)"; fi
+almut add bin/stk 's/^git -C "$root" add -- "$canon" || {$/git -C "$root" add -- "$canon"; : || {/'; alpub env; unset ALSTK
+if [ "$ALRC" = 0 ] && has "$ALO" "no changes to commit"; then ok "mutation AL7: unchecked, the failed add reads as no changes, exit 0"; else ko "mutation AL7: add: rc=$ALRC $ALO"; fi
+rm "$ALR/.git/index.lock"; alpub env; eq "publish AL7: with the lock gone the next publish commits it" "$ALRC|$(aldirty)" "0|0"
+al note --session al8 --kind past "again" >/dev/null
+alpub env PATH="$AL/bin:$PATH" ALFAIL=rev-parse ALWHY="detected dubious ownership in repository"
+if [ "$ALRC" = 1 ] && has "$ALO" "dubious ownership" && has "$ALO" "nothing committed" && ! has "$ALO" "not in a git repo"; then ok "publish AL7: a repository git refuses to open is exit 1, not a canon without git"; else ko "publish AL7: rev-parse: rc=$ALRC $ALO"; fi
+alpub env PATH="$AL/bin:$PATH" ALFAIL=check-attr
+if [ "$ALRC" = 1 ] && has "$ALO" "nothing committed" && [ "$(aldirty)" -gt 0 ]; then ok "publish AL7: the encryption check that cannot run stops the commit"; else ko "publish AL7: check-attr: rc=$ALRC $ALO"; fi
+almut why bin/stk 's/^    \[\[ $why != .*(or any "\* \]\] || { echo/    { echo/'; alpub env PATH="$AL/bin:$PATH" ALFAIL=rev-parse
+if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo"; then ok "mutation AL7: without the reason every failure reads as a canon without git"; else ko "mutation AL7: why: rc=$ALRC $ALO"; fi
+almut attr bin/stk 's/{ \[ -n "$was" \] && \[ "$was" = "$now" \]; }/[ "$was" = "$now" ]/'; alpub env PATH="$AL/bin:$PATH" ALFAIL=check-attr; unset ALSTK
+if [ "$ALRC" = 0 ]; then ok "mutation AL7: two empty answers of git compare equal and the commit goes on"; else ko "mutation AL7: attr: rc=$ALRC $ALO"; fi
+echo /store/ > "$ALR/.gitignore"; al note --session al-new --allow-unknown --kind past x >/dev/null; alpub env
+alfailed "publish AL7: a canon its repository ignores is exit 1, not a commit without the new records"
+ALR="$AL/plain"; mkdir -p "$ALR/store"; alpub env GIT_CEILING_DIRECTORIES="$AL"
+if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo, commit skipped"; then ok "publish AL7: control, a canon outside git is still a notice, exit 0"; else ko "publish AL7: plain: rc=$ALRC $ALO"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

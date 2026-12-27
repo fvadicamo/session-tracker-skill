@@ -130,7 +130,7 @@ def stringify_datetimes(o):
 
 def ylist(items, indent="  "):
     if not items: return " []"
-    return "\n" + "\n".join(f"{indent}- {str(x)}" for x in items)
+    return "\n" + "\n".join(f"{indent}- {stkconfig.one_line(x)}" for x in items)
 
 link_events = []
 written = []
@@ -264,8 +264,8 @@ for sid, dg in digests.items():
 
     body = []
     body.append("## extracted")
-    body.append(f"goal: {dg.get('goal','')}")
-    body.append(f"summary: {dg.get('summary','')}")
+    body.append(f"goal: {stkconfig.one_line(dg.get('goal'))}")
+    body.append(f"summary: {stkconfig.one_line(dg.get('summary'))}")
     body.append("done:" + ylist(dg.get("done") or []))
     body.append("open:" + ylist(openitems))
     body.append("decisions:" + ylist(dg.get("decisions") or []))

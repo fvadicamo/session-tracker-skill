@@ -383,14 +383,21 @@ _resolve_current_sid() {
 
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
 # RESOLVED_ENCODED / RESOLVED_CWD. Order: live JSONL -> record in the shard -> record in the
-# canon mirror -> _unindexed (avoids dupes/orphans on old sessions).
+# canon mirror -> _unindexed (avoids dupes/orphans on old sessions). RESOLVED_STARTED and
+# RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads them; empty
+# without a transcript or without a timestamp in it.
 _resolve_encoded() {
-    local sid="$1" f rec
-    RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""
+    local sid="$1" f rec span
+    RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
     if [[ -n "$f" ]]; then
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
-        RESOLVED_CWD=$(jq -rn 'reduce inputs as $e (null; if $e.cwd!=null then $e.cwd else . end)' "$f" 2>/dev/null)
+        # line by line: the last line of a live session may be half written, and it must not lose the rest
+        span=$(jq -Rrn 'reduce (inputs | fromjson? | objects) as $e ({};
+                  (if $e.cwd != null then .cwd = $e.cwd else . end)
+                  | (if ($e.timestamp | type) == "string" then (.first //= $e.timestamp | .last = $e.timestamp) else . end))
+                | "\(.first // "")\n\(.last // "")\n\(.cwd // "")"' "$f" 2>/dev/null) || span=""
+        { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
         return 0
     fi
     rec=$(ls "$SHARD"/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
@@ -782,6 +789,7 @@ cmd_index() {
     local PY
     PY=$(cat <<'PY'
 import sys, os, json, glob, re, yaml
+from datetime import date, datetime, timezone
 root = sys.argv[1]
 out = os.path.join(root, "index.jsonl")
 fields = ["schema","session_id","node","project","project_path","git_branch","lang",
@@ -789,6 +797,50 @@ fields = ["schema","session_id","node","project","project_path","git_branch","la
           "status","status_source","dormancy_risk","tags","links","forked_from","distill_target","children",
           "pilots","piloted_by","started_at","last_activity_at","last_indexed_at",
           "last_indexed_uuid","n_events","usage"]
+def when(v):
+    """a date of a record or of an event, as an aware UTC datetime (without an offset it is UTC);
+    None when it is not one. YAML gives a datetime or a date for a bare value, a str for a quoted one."""
+    try:
+        if isinstance(v, str):
+            v = datetime.fromisoformat(v)
+        elif isinstance(v, date) and not isinstance(v, datetime):
+            v = datetime(v.year, v.month, v.day)
+        if not isinstance(v, datetime):
+            return None
+        return (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+# (node, session, event) -> date of the last note and of the last status change
+last = {}
+for log in glob.glob(os.path.join(root, "*", "events.jsonl")):
+    node = os.path.basename(os.path.dirname(log))
+    try:
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                try:
+                    ev = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict) or ev.get("event") not in ("note", "status_change"):
+                    continue
+                key, at = (node, str(ev.get("session_id")), ev["event"]), when(ev.get("ts"))
+                if at and (key not in last or at > last[key]):
+                    last[key] = at
+    except OSError as e:
+        sys.stderr.write(f"[stk index] skip {log}: {e}\n")
+def activity(node, sid, value, status):
+    """-> (date, source): when the session last worked, and the event the date comes from, None when
+    it is the record's own. A note is nearly always written while the session works, so it stands in
+    for a missing date, and for one that an open session has outlived; a closed one had its date read
+    at the close, and a later note is somebody else's, about it. A status change only says that the work
+    was over by then (sessions are also closed days later, many at a time): it counts when there is
+    nothing else."""
+    own, note = when(value), last.get((node, sid, "note"))
+    if note and (own is None or (note > own and status not in ("done", "dropped", "superseded"))):
+        return note, "note"
+    if own is None and (node, sid, "status_change") in last:
+        return last[(node, sid, "status_change")], "status_change"
+    return own, None
 rows = []
 for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     try:
@@ -803,6 +855,11 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     except Exception as e:
         sys.stderr.write(f"[stk index] skip {md}: {e}\n"); continue
     row = {k: data.get(k) for k in fields if k in data}
+    at, source = activity(md.split(os.sep)[-3], os.path.basename(md)[:-3], row.get("last_activity_at"), row.get("status"))
+    if at:   # one format for every row: who reads the index compares these dates as text
+        row["last_activity_at"] = at.isoformat(timespec="seconds").replace("+00:00", "Z")
+    if source:
+        row["last_activity_source"] = source
     # goal and summary are lines of `## extracted` in the body, not frontmatter; the same words in
     # `## user_notes` are not them. No text, no key.
     section = ""
@@ -813,12 +870,12 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
             k, sep, v = ln.partition(":")
             if sep and k in ("goal", "summary") and v.strip():
                 row.setdefault(k, v.strip())
-    rows.append(row)
-rows.sort(key=lambda r: str(r.get("last_activity_at") or ""), reverse=True)
+    rows.append((at or datetime.min.replace(tzinfo=timezone.utc), row))
+rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)
 with open(out, "w", encoding="utf-8") as fh:
-    for r in rows:
+    for _, r in rows:
         fh.write(json.dumps(r, ensure_ascii=False, default=_enc) + "\n")
 print(f"[stk] index.jsonl: {len(rows)} sessions -> {out}")
 PY
@@ -842,7 +899,7 @@ PY
 # git commit of the canon subtree in the repository that hosts the canon. Not meant to
 # run at every close: it is launched at the end of a session/pass. Idempotent: if the
 # subtree did not change it creates no commit. Pushes by DEFAULT; --no-push for the
-# local commit on the canon only. Exit 3 = committed, push failed. With canon_git=off
+# local commit on the canon only. Exit 3 = committed, push failed; exit 1 = not committed. With canon_git=off
 # (the product default) it stops after the index: no commit, no push.
 cmd_publish() {
     # Push by default (see header): --no-push for the local commit only,
@@ -874,7 +931,12 @@ cmd_publish() {
     git_script=$(cat <<'GIT'
 canon="$1"; msg="$2"; do_push="$3"
 root=$(git -C "$canon" rev-parse --show-toplevel 2>/dev/null) || {
-    echo "[stk] publish: $canon is not in a git repo, commit skipped"; exit 0; }
+    # only "not a repository (or any of the parent directories)" is a canon without git; any other
+    # failure (a repository of another owner, no git here) leaves the records uncommitted
+    why=$(LC_ALL=C git -C "$canon" rev-parse --show-toplevel 2>&1)
+    [[ $why != *"not a git repository (or any "* ]] || { echo "[stk] publish: $canon is not in a git repo, commit skipped"; exit 0; }
+    printf '%s\n' "$why" >&2
+    echo "[stk] publish: git cannot open the repository of $canon, nothing committed" >&2; exit 1; }
 # Files that stay on disk and out of the commits: the lockfile, the index (derived, `stk index`
 # regenerates it) and the single event log of each node. The last two are rewritten at every
 # publish and grow forever: where git cannot delta them (git-crypt, any encrypting filter) each
@@ -891,8 +953,8 @@ for d in "$canon"/*/; do
     was=$(git -C "$canon" check-attr filter -- "$n/events.jsonl"); was=${was##*: }
     now=$(git -C "$canon" check-attr filter -- "$n/events/00/x.jsonl"); now=${now##*: }
     # no filter on the log, or the same one. No `case` here: bash 3.2 cannot parse its unbalanced
-    # parenthesis inside the command substitution that holds this script.
-    [ "$was" = unspecified ] || [ "$was" = unset ] || [ "$was" = set ] || [ "$was" = "$now" ] || {
+    # parenthesis inside the command substitution that holds this script. Empty: git failed.
+    [ "$was" = unspecified ] || [ "$was" = unset ] || [ "$was" = set ] || { [ -n "$was" ] && [ "$was" = "$now" ]; } || {
         echo "[stk] publish: .gitattributes gives $n/events.jsonl the filter '$was' and $n/events/ '$now': extend the rule to $n/events/**, nothing committed" >&2; exit 1; }
 done
 uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[stk] publish: event shards FAILED, nothing committed" >&2; exit 1; }
@@ -1063,7 +1125,10 @@ push_commits() {
         echo "[stk] publish: the commit is local, not pushed: git push sent nothing for HEAD, check push.default and the remote.<name>.push refspecs (--no-push silences this)"
     elif [ "${st[1]}" != 4 ]; then echo "[stk] publish: push ok$1"; fi
 }
-git -C "$root" add -- "$canon"
+# Unchecked, a failure here (another git process, a stale index.lock, a canon the repository ignores)
+# leaves nothing staged and reads below as "no changes".
+git -C "$root" add -- "$canon" || {
+    echo "[stk] publish: git add FAILED: the records are on disk, not committed; fix the cause above, then rerun publish" >&2; exit 1; }
 if git -C "$root" diff --cached --quiet -- "$canon"; then
     echo "[stk] publish: no changes to commit ($canon)"
     # a push that failed on an earlier publish left commits behind: retry it now, or the remote of the
@@ -1201,7 +1266,7 @@ _close_one() {
     # naming-guard-end
     mkdir -p "$SHARD/$encoded"
 
-    local args=("$md" --status "$status" --session "$sid" --node "$node" --project-path "${cwd:-}")
+    local args=("$md" --status "$status" --session "$sid" --node "$node" --project-path "${cwd:-}" --started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
     if [[ ${#tags[@]} -gt 0 ]];  then for t in "${tags[@]}";  do args+=(--add-tag "$t");  done; fi
     if [[ ${#links[@]} -gt 0 ]]; then for l in "${links[@]}"; do args+=(--add-link "$l"); done; fi
     [[ -n "$summary" ]] && args+=(--summary "$summary")
@@ -1329,6 +1394,7 @@ cmd_branch() {
         title=$(jq -rn 'last(inputs | select(.type=="custom-title" and .customTitle!=null) | .customTitle) // empty' "$f" 2>/dev/null || true)
         local args=("$md" --session "$sid" --node "$node" --project-path "${cwd:-}" --forked-from "$parent")
         [[ -n "$title" ]] && args+=(--name "$title")
+        args+=(--started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
         local result
         result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/stub.py" "${args[@]}") || die "branch --register: stub.py failed"
         echo "[stk] branch --register: $sid <- forked_from $node:$parent"
@@ -1337,7 +1403,7 @@ cmd_branch() {
     fi
 
     # TRUNK side: checkpoint at status=branched
-    local cargs=("$md" --status branched --session "$sid" --node "$node" --project-path "${cwd:-}")
+    local cargs=("$md" --status branched --session "$sid" --node "$node" --project-path "${cwd:-}" --started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
     [[ -n "$name" ]] && cargs+=(--name "$name")
     if [[ ${#tags[@]} -gt 0 ]]; then for t in "${tags[@]}"; do cargs+=(--add-tag "$t"); done; fi
     local result
