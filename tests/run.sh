@@ -743,7 +743,7 @@ if grep -q 'allowed = \[ctx\["guard_prefix"\]\]' "$T/mut3/naming.py"; then ok "m
 eq "mutation Y5: without the list acme-c-4201 from acme-internal is rejected (Y1 measures the list)" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-c-4201-sync-report-rows-fix)" "1"
 eq "mutation Y5: control, acme-i-3307 passes in both" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)$(mchk "$H/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)" "00"
 
-echo "== AM: subject of one folder by its path (path_overrides, issue 55) =="
+echo "== AM: subject of one folder by its path (path_overrides, issue 55), edge cases of the resolver (issue 31) =="
 AM="$T/am"; mkdir -p "$AM"
 cat > "$AM/map.yaml" <<'YML'
 schema: v0
@@ -822,6 +822,47 @@ ambad "a nested list" '{wiki/acme: [a, [b]]}' "wiki/acme: ['a', ['b']] is not a 
 printf 'contexts: {}\npath_overrides: {lab/game: "exp{N}"}\n' > "$AM/n.yaml"
 eq "override AM5: control, a subject with {N} is valid" "$(amc /x/lab/game exp3-map-fix "$AM/n.yaml")$(amc /x/lab/game exp-map-fix "$AM/n.yaml")" "01"
 if has "$(STK_NAMING_MAP="$AM/map.yaml" bash "$STK" doctor 2>&1)" ' 4 path_overrides,'; then ok "override AM5: doctor counts the entries (a misspelled section shows as 0)"; else ko "override AM5: doctor does not count the entries"; fi
+# AM6: a function repo whose .git is a file (worktree, submodule), under an org named only in contexts
+printf 'contexts: {acme: acme-c, duo: [d-i, d-c]}\nkb_layout: {root: wiki, orgs_dir: orgs, token: wiki}\n' > "$AM/ctxorg.yaml"
+mkdir -p "$AM/wiki/orgs/acme/dir/.git" "$AM/wiki/orgs/acme/file" "$AM/wiki/orgs/acme/plain" "$AM/wiki/orgs/duo/fn/.git"
+printf 'gitdir: /x/.git/modules/file\n' > "$AM/wiki/orgs/acme/file/.git"
+eq "edge AM6: .git file -> function repo, like a .git folder" "$(amk "$AM/wiki/orgs/acme/file" "$AM/ctxorg.yaml") / $(amk "$AM/wiki/orgs/acme/dir" "$AM/ctxorg.yaml")" "kb-org acme-c-file / kb-org acme-c-dir"
+eq "edge AM6: control, a folder without .git stays on the org" "$(amk "$AM/wiki/orgs/acme/plain" "$AM/ctxorg.yaml")" "kb-org acme-c"
+# AM7: an org whose value is a list
+eq "edge AM7: list value: the subjects, not the text of the list" "$(amk /h/wiki/orgs/duo "$AM/ctxorg.yaml") / $(amk "$AM/wiki/orgs/duo/fn" "$AM/ctxorg.yaml")" "kb-org d-i,d-c / kb-org d-i-fn,d-c-fn"
+eq "edge AM7: the guard accepts each of them and no other" "$(amc /h/wiki/orgs/duo d-i-x-fix "$AM/ctxorg.yaml")$(amc /h/wiki/orgs/duo d-c-x-fix "$AM/ctxorg.yaml")$(amc /h/wiki/orgs/duo duo-x-fix "$AM/ctxorg.yaml")" "001"
+if has "$(amt /h/wiki/orgs/duo "$AM/ctxorg.yaml")" 'Allowed subjects: `d-i` (default) and `d-c`'; then ok "edge AM7: the text lists the allowed subjects"; else ko "edge AM7: text: $(amt /h/wiki/orgs/duo "$AM/ctxorg.yaml")"; fi
+printf 'contexts: {}\nkb_layout: {root: wiki, orgs_dir: orgs, token: wiki}\nkb_orgs: {hub: {umbrella: [h-a, h-b]}}\n' > "$AM/umb.yaml"
+eq "edge AM7: a list in kb_orgs too, for a repo and for the umbrella" "$(amk /h/wiki/orgs/globex/docs) / $(amk /h/wiki/orgs/hub "$AM/umb.yaml")" "kb-org gx-d,gx-e / kb-org h-a,h-b"
+if has "$(amt /h/wiki/orgs/globex)" 'The subject is `gx`: every proposed name starts with `gx-`.'; then ok "edge AM7: control, one subject: the text does not list alternatives"; else ko "edge AM7: text of a single subject: $(amt /h/wiki/orgs/globex)"; fi
+# AM8: a worktree whose slug begins with the rest of another entry: its .git file says the repo
+printf 'contexts: {acme: acme-c, acme-internal: acme-i, acme-bad: [a, [b]], acme-nil: , shop-web: shop}\n' > "$AM/wt.yaml"
+amwt(){ mkdir -p "$AM/$1"; printf 'gitdir: %s\n' "$2" > "$AM/$1/.git"; }
+amwt acme-internal-x /x/acme/.git/worktrees/acme-internal-x
+amwt acme-internal-y /x/acme-internal/.git/worktrees/acme-internal-y
+amwt acme-internal-r ../acme/.git/worktrees/acme-internal-r
+amwt acme-internal-z /x/renamed/.git/worktrees/acme-internal-z
+eq "edge AM8: worktree of acme with slug internal-x -> acme" "$(amk "$AM/acme-internal-x" "$AM/wt.yaml")" "prefix acme-c"
+eq "edge AM8: ... also with a relative gitdir" "$(amk "$AM/acme-internal-r" "$AM/wt.yaml")" "prefix acme-c"
+eq "edge AM8: worktree of acme-internal with slug y -> acme-internal" "$(amk "$AM/acme-internal-y" "$AM/wt.yaml")" "prefix acme-i"
+eq "edge AM8: repo not declared, or no .git on this disk -> the longest entry" "$(amk "$AM/acme-internal-z" "$AM/wt.yaml") / $(amk /x/acme-internal-x "$AM/wt.yaml")" "prefix acme-i / prefix acme-i"
+amwt acme-internal-s /x/shop-web/.git/worktrees/acme-internal-s
+amwt acme-internal-m /x/acme/.git/modules/acme-internal-m
+mkdir -p "$AM/acme-internal-b"; printf 'gitdir: \377\376\n' > "$AM/acme-internal-b/.git"
+eq "edge AM8: a declared repo that does not fit the name, a submodule, an unreadable .git -> the longest entry" "$(amk "$AM/acme-internal-s" "$AM/wt.yaml") / $(amk "$AM/acme-internal-m" "$AM/wt.yaml") / $(amk "$AM/acme-internal-b" "$AM/wt.yaml")" "prefix acme-i / prefix acme-i / prefix acme-i"
+eq "edge AM8: the candidate theme is what follows the entry chosen" "$($PY "$H/naming.py" context --cwd "$AM/acme-internal-x" --naming-map "$AM/wt.yaml" | jq -r .theme_hint)" "internal-x"
+eq "edge AM8: a real worktree made by git" "$(git init -q "$AM/r/acme" && git -C "$AM/r/acme" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x && git -C "$AM/r/acme" worktree add -q "$AM/r/acme-internal-x" 2>/dev/null; amk "$AM/r/acme-internal-x" "$AM/wt.yaml")" "prefix acme-c"
+# AM9: the root of a tier has no area; a nested list is not a subject, and its worktrees do not fall on another entry
+OUTM=$(amt /h/wiki/areas)
+if has "$OUTM" '``'; then ko "edge AM9: empty area in the text: $OUTM"; else ok "edge AM9: no empty area at the root of a tier"; fi
+if has "$OUTM" 'starts with `wiki-a-<area>`, with the area taken from the content of the work'; then ok "edge AM9: the text says where the area comes from"; else ko "edge AM9: text at the tier root: $OUTM"; fi
+if has "$(amt /h/wiki/areas/net/deep)" '(here `net`; deeper levels go in the theme)'; then ok "edge AM9: control, below the root the area is the folder"; else ko "edge AM9: area text changed"; fi
+eq "edge AM9: nested list -> entry without a valid subject" "$(amk /x/acme-bad "$AM/wt.yaml" | cut -d' ' -f1)" "unknown"
+eq "edge AM9: a worktree of that entry does not take the shorter entry" "$(amk /x/acme-bad-x "$AM/wt.yaml" | cut -d' ' -f1)" "unknown"
+if has "$(amt /x/acme-bad-x "$AM/wt.yaml")" "contexts: acme-bad: entry without a valid subject"; then ok "edge AM9: ... and the text names the malformed entry"; else ko "edge AM9: malformed entry not named"; fi
+printf 'contexts: {acme: [a, [b]], nil: , site: shop}\nkb_layout: {root: wiki, orgs_dir: orgs, token: wiki}\n' > "$AM/badorg.yaml"
+eq "edge AM9: nor do the folders of that org take the entry of a repo with their name" "$(amk /h/wiki/orgs/acme/site "$AM/badorg.yaml" | cut -d' ' -f1) / $(amk /h/wiki/orgs/acme "$AM/badorg.yaml" | cut -d' ' -f1)" "unknown / unknown"
+eq "edge AM9: control, an empty entry behaves as in 2.3.0" "$(amk /x/acme-nil-x "$AM/wt.yaml") / $(amk /h/wiki/orgs/nil/site "$AM/badorg.yaml")" "prefix acme-c / map shop"
 # AM11: MUTATIONS: each test above falls without the code it measures, and a control does not move
 ammut(){ mkdir -p "$AM/$1"; sed "$2" "$H/naming.py" > "$AM/$1/naming.py"; AMNM="$AM/$1/naming.py"
   if grep -qF -- "$3" "$AMNM" && ! cmp -s "$H/naming.py" "$AMNM"; then ok "mutation AM11 $1: applied"; else ko "mutation AM11 $1: sed did not apply"; fi; }
@@ -829,6 +870,10 @@ ammut no-override 's/^    if key is not None:$/    if False:  # mut/' 'if False:
 eq "mutation AM11: without the override branch the folder's name is rejected, the repo's one passes" "$(amc /h/wiki/areas/acme wiki-a-acme-notes-check)$(amc /h/wiki/areas/acme acme-c-notes-check)$(amc /x/acme acme-c-x-fix)" "100"
 ammut key-length 's/found.append((end, len(segs), key))/found.append((len(segs), end, key))/' 'found.append((len(segs), end, key))'
 eq "mutation AM11: ranking by key length takes the wrong folder" "$(amk /h/wiki/areas/acme/labs/x) / $(amk /h/wiki/areas/acme)" "map wiki-a-acme / map wiki-a-acme"
+ammut git-dir 's/os.path.exists(os.path.join(root, \*parts\[:kb_i + 4\], ".git"))/os.path.isdir(os.path.join(root, *parts[:kb_i + 4], ".git"))/' 'os.path.isdir('
+eq "mutation AM11: with isdir a .git file is not a repo" "$(amk "$AM/wiki/orgs/acme/file" "$AM/ctxorg.yaml") / $(amk "$AM/wiki/orgs/acme/dir" "$AM/ctxorg.yaml")" "kb-org acme-c / kb-org acme-c-dir"
+ammut no-worktree 's/^        repo = worktree_repo(cwd)$/        repo = ""/' 'repo = ""'
+eq "mutation AM11: without the .git file the longest entry wins" "$(amk "$AM/acme-internal-x" "$AM/wt.yaml") / $(amk "$AM/acme-internal-y" "$AM/wt.yaml")" "prefix acme-i / prefix acme-i"
 unset AMNM
 
 echo "== Z: tmux window (the hook decides from the current name, with a fake tmux; mutation on the predicate) =="

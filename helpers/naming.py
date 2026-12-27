@@ -18,7 +18,8 @@ Context resolution, in order:
   map       basename in contexts         -> contexts[basename]   (real-target -> kind real-target;
             a list [a, b] = allowed subjects, the first is the default)
   kb-tier   <root>/<dir>/<area>         -> <kb_layout.token>-<kb_tiers[dir]>-<area> (declared folders only)
-  prefix    basename = <key>-<slug>      -> contexts[key], candidate theme <slug> (a worktree named after a story)
+  prefix    basename = <key>-<slug>      -> contexts[key], candidate theme <slug> (a worktree named after a story;
+            several keys fit: the repo of the git worktree if it is one of them, otherwise the longest)
   unknown   anything else                -> default subject the basename, not verified
   none      no cwd
 
@@ -213,6 +214,17 @@ def path_override(parts, overrides):
     return max(found)[2] if found else None
 
 
+def worktree_repo(cwd):
+    """Folder name of the repo that a git worktree belongs to, read from its `.git` file. "" if the
+    cwd is not the root of a worktree, or is not on this disk."""
+    try:
+        with open(os.path.join(cwd, ".git"), encoding="utf-8") as fh:
+            m = re.match(r"gitdir: (?:.*/)?([^/]+)/\.git/worktrees/[^/]+$", fh.readline().strip())
+    except (OSError, ValueError):
+        return ""
+    return m.group(1) if m else ""
+
+
 def _resolve(cwd, nm):
     ctx = nm.get("contexts", {})
     res = {"kind": "none", "key": None, "subject": None, "subjects": None, "guard_prefix": None, "rule": "",
@@ -226,8 +238,11 @@ def _resolve(cwd, nm):
 
     def valid(v):
         if isinstance(v, list):    # several allowed subjects for the same entry
-            return bool(v) and all(valid(x) and x != REAL_TARGET for x in v)
+            return bool(v) and all(isinstance(x, str) and x.strip() and x != REAL_TARGET for x in v)
         return isinstance(v, str) and v.strip() != ""
+
+    def nested(v):
+        return isinstance(v, list) and any(isinstance(x, list) for x in v)
 
     def subjects(v):
         return [str(x).strip() for x in v] if isinstance(v, list) else [str(v).strip()]
@@ -270,7 +285,7 @@ def _resolve(cwd, nm):
         fn = rest[2] if len(rest) > 2 else None
         fn_repo = fn is not None and os.path.exists(os.path.join(root, *parts[:kb_i + 4], ".git"))
         if fn in repos and valid(repos[fn]):
-            subj, line = str(repos[fn]).strip(), f"kb_orgs: {org}: repos: {fn}: {repos[fn]}"
+            subj, line = subjects(repos[fn]), f"kb_orgs: {org}: repos: {fn}: {shown(repos[fn])}"
         elif fn in repos or fn_repo:
             # repo declared without a value, or repo (.git dir or file) not declared: it is not
             # the umbrella, and the map does not say its subject. Detects the .git only locally
@@ -278,25 +293,29 @@ def _resolve(cwd, nm):
                        rule=f"naming-map.yaml kb_orgs: {org}: the repo {fn} has no subject in repos, subject not verifiable")
             return res
         elif valid(spec.get("umbrella")):
-            subj, line = str(spec["umbrella"]).strip(), f"kb_orgs: {org}: umbrella: {spec['umbrella']}"
+            subj, line = subjects(spec["umbrella"]), f"kb_orgs: {org}: umbrella: {shown(spec['umbrella'])}"
         else:
             res.update(kind="unknown", key=org, subject=None,
                        rule=f"naming-map.yaml kb_orgs: {org}: no valid subject for {cwd}, subject not verifiable")
             return res
-        res.update(kind="kb-org", key=org, subject=subj,
-                   rule=f"naming-map.yaml {line} -> {subj}-<theme>")
+        res.update(kind="kb-org", key=org, subject=subj[0], subjects=subj,
+                   rule=f"naming-map.yaml {line} -> " + " | ".join(f"{x}-<theme>" for x in subj))
         return res
 
     # <root>/<orgs_dir>/<org>[/<function repo>] without an entry in kb_orgs: only for an org DECLARED in contexts (the basename of a
     # function repo is generic and collides: <root>/<orgs_dir>/<org>/<fn> is not the repo called <fn>)
-    if kb_i is not None and len(rest) > 1 and rest[0] == orgs_dir and rest[1] in ctx and valid(ctx[rest[1]]) \
-            and ctx[rest[1]] != REAL_TARGET:
+    if kb_i is not None and len(rest) > 1 and rest[0] == orgs_dir and rest[1] in ctx \
+            and (valid(ctx[rest[1]]) or nested(ctx[rest[1]])) and ctx[rest[1]] != REAL_TARGET:
         org = rest[1]
-        subj = str(ctx[org])
-        if len(rest) > 2 and os.path.isdir(os.path.join(root, *parts[:kb_i + 4], ".git")):
-            subj = f"{subj}-{rest[2]}"
-        res.update(kind="kb-org", key=org, subject=subj,
-                   rule=f"naming-map.yaml contexts: {org}: {ctx[org]} + {kb_root}/{orgs_dir}/{org}/<function repo> -> {subj}-<theme>",
+        if nested(ctx[org]):
+            return declared("contexts", org, ctx[org])
+        subj = subjects(ctx[org])
+        # .git is a folder in a clone, a file in a worktree or a submodule: a repo in either case
+        if len(rest) > 2 and os.path.exists(os.path.join(root, *parts[:kb_i + 4], ".git")):
+            subj = [f"{x}-{rest[2]}" for x in subj]
+        res.update(kind="kb-org", key=org, subject=subj[0], subjects=subj,
+                   rule=f"naming-map.yaml contexts: {org}: {shown(ctx[org])} + {kb_root}/{orgs_dir}/{org}/<function repo> -> "
+                        + " | ".join(f"{x}-<theme>" for x in subj),
                    entry_lines=entry_lines(nm.get("raw", ""), org))
         return res
 
@@ -313,20 +332,17 @@ def _resolve(cwd, nm):
                    rule="naming-map.yaml kb_tiers: " + rest[0] + ": " + tok + " -> " + kb_tok + "-" + tok + "-<area> from the path (naming.md § How to choose the subject, Inside the kb)")
         return res
 
-    pref = sorted((k for k in ctx if isinstance(k, str) and base.startswith(k + "-")
-                   and (ctx[k] == REAL_TARGET or valid(ctx[k]))), key=len)
+    # <repo>-<slug>: when several entries fit (repo `acme`, slug `internal-x`, and an entry
+    # `acme-internal`) the name alone cannot tell, the .git file of the worktree can
+    pref = [k for k in ctx if isinstance(k, str) and base.startswith(k + "-")
+            and (ctx[k] == REAL_TARGET or valid(ctx[k]) or nested(ctx[k]))]
     if pref:
-        key = pref[-1]
-        val = ctx[key]
-        res.update(key=key, theme_hint=base[len(key) + 1:],
-                   entry_lines=entry_lines(nm.get("raw", ""), key))
-        if val == REAL_TARGET:
-            res.update(kind=REAL_TARGET, subject=None,
-                       rule=f"naming-map.yaml contexts: {key}: {REAL_TARGET} (prefix of {base}) -> NEVER the repo name, use the real target")
-        else:
-            res.update(kind="prefix", subject=subjects(val)[0], subjects=subjects(val),
-                       rule=f"naming-map.yaml contexts: {key}: {shown(val)} (prefix of {base}; candidate theme: {res['theme_hint']})")
-        return res
+        repo = worktree_repo(cwd)
+        key = repo if repo in pref else max(pref, key=len)
+        val, hint = ctx[key], base[len(key) + 1:]
+        res["theme_hint"] = hint
+        return declared("contexts", key, val, "prefix",
+                        f" (prefix of {base})" if val == REAL_TARGET else f" (prefix of {base}; candidate theme: {hint})")
 
     res.update(kind="unknown", subject=base or None,
                rule=f"{base!r} is not an entry of contexts: subject not verifiable from the map")
@@ -487,13 +503,15 @@ def context_text(ctx, actions, map_path, errors=(), policy="warn", map_present=T
             head += " Comment of the entry in the map: " + " ".join(com)
         return head + tail
     if k == "kb-tier":
+        area = ctx["subject"][len(ctx["guard_prefix"]) + 1:]
+        here = (f"taken from the folder right under the tier (here `{area}`; deeper levels go in the theme)" if area
+                else "taken from the content of the work (this folder is the root of the tier)")
         return (f"Naming context resolved from the cwd {cwd}: {ctx['rule']}. Every proposed name starts with "
-                f"`{ctx['guard_prefix']}-<area>`, with the area taken from the folder right under the tier (here `{ctx['subject'][len(ctx['guard_prefix']) + 1:]}`; "
-                "deeper levels go in the theme), "
+                f"`{ctx['guard_prefix']}-<area>`, with the area {here}, "
                 "abbreviated with the tokens of the map if it has one (e.g. net for network)." + tail)
     if k == "kb-org":
-        return (f"Naming context resolved from the cwd {cwd}: {ctx['rule']}. The subject is `{s}`: every proposed name "
-                f"starts with `{s}-`." + tail)
+        return (f"Naming context resolved from the cwd {cwd}: {ctx['rule']}. "
+                + (several if len(alls) > 1 else f"The subject is `{s}`: every proposed name starts with `{s}-`.") + tail)
     if k == REAL_TARGET:
         return (f"Naming context resolved from the cwd {cwd}: row `{ctx['key']}: real-target` of contexts in {map_path}. "
                 f"The subject is NOT `{ctx['basename']}`: it is the real target of the work (node, instance, tool, domain), "

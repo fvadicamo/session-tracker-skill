@@ -115,9 +115,27 @@ The subject is the **real target** of the work, derived from the context (cwd/re
 - **Several subjects for one folder**: an entry of `contexts` can list more than one
   (`<folder>: [<default>, <other>]`) when from the same folder you work on different repos.
   The subject is decided by the repo the session actually works on, the first entry being the
-  default. The guard accepts any of them.
+  default. The guard accepts any of them. A value of `kb_orgs` can be a list too.
 - **A family of targets can have a single token**: a `tokens` entry declares it, and the rest follows from it. For example, if `tokens` declares `bot` for a family of bots, the instances are `bot-<name>` and the `<skilltag>` of the distill is `bot`. This is an example of how a `tokens` entry works, not a rule of the skill: each map declares its own.
 - **`{N}` in a subject stands for a number**: a `contexts` value `exp{N}` accepts `exp3-...` as the subject, and that `3` is part of the subject, not an issue number.
+
+### Known limits
+
+- **Under a `kb_tiers` folder only the tier prefix is checked** (`wiki-t-`): the area can be
+  abbreviated or follow from the content, so a wrong area is accepted.
+- **A repo is recognized by its `.git` on the local disk.** Under the orgs folder the same path can
+  give different subjects on two nodes, if only one of them has the clone.
+- **A worktree named `<entry>-<slug>` can fit two entries**: `acme-internal-x` is slug `internal-x` of
+  `acme`, or slug `x` of `acme-internal`. The `.git` file of the worktree says which repo it is;
+  without it on the local disk (a path of another node, a removed worktree), or if the folder of that
+  repo is not one of the entries that fit the name, the longest entry wins. A folder whose whole name is an entry
+  always takes that entry.
+- **A folder `<repo>/.claude/worktrees/<x>` does not take the subject of its repo**: `<x>` is looked up
+  like any other folder name, and usually it is unknown and the subject is not checked. It is
+  checked under an org of the kb, a tier folder or a folder of `path_overrides`.
+- **In a worktree of the kb itself the path of a folder is another one**: `wiki/areas/acme` is not in
+  `wiki/.claude/worktrees/<x>/areas/acme` nor in `wiki-<x>/areas/acme`. A `path_overrides` key without
+  the root, `areas/acme`, holds in all of them.
 
 ## tmux window
 

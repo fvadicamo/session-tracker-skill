@@ -14,6 +14,20 @@ All notable changes to this project are documented here. The format follows
   malformed entry stops the guard with exit 2. A map without the section works as before, and an
   older version ignores the section. `stk doctor` counts the entries (#55).
 
+### Fixed
+
+- Edge cases of the subject taken from the folder (#31):
+  - under an org without an entry in `kb_orgs`, a repo whose `.git` is a file (worktree, submodule)
+    counts as a repo: its subject is now `<contexts[org]>-<repo>`, no longer the org's;
+  - a worktree `<repo>-<slug>` that fits two entries of `contexts` takes the one of its own repo, read
+    from its `.git` file; without that file the longest entry wins, as before;
+  - a list of subjects works for an org without an entry in `kb_orgs`, and as a value of `kb_orgs`;
+    before, no correct name was accepted there;
+  - a nested list in `contexts` is reported as an entry without a valid subject, also from a worktree
+    of it and from the folders of an org; before, its text was taken as a subject;
+  - at the root of a tier the hook no longer proposes an empty area.
+- `references/naming.md` has the known limits of the subject resolver (#31).
+
 ## [2.3.0] - 2026-12-25
 
 ### Changed
