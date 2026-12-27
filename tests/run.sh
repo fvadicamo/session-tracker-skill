@@ -2065,9 +2065,9 @@ if ! grep -q 'left behind' "$T/mut-push/bin/stk" && [ "$(git -C "$T/af-repo" rev
 AF10="${AF}15"; EPAF10=$(mkw "$AF10" /x/foo-repo); mkdir -p "$T/af-local/shard/$EPAF10"; echo "CANARY-UNTOUCHED" > "$T/af-canary.txt"; ln -sfn "$T/af-canary.txt" "$T/af-local/shard/$EPAF10/$AF10.md.tmp"
 af bash "$STK" close --session "$AF10" --status done >/dev/null 2>&1
 if [ "$(cat "$T/af-canary.txt")" = "CANARY-UNTOUCHED" ] && [ -f "$T/af-local/shard/$EPAF10/$AF10.md" ]; then ok "tmp AF10: close writes the record and leaves the planted symlink's target alone"; else ko "tmp AF10: canary=$(head -c 30 "$T/af-canary.txt")"; fi
-mkmut tmp close.py 'fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(a.md_path)}.", suffix=".tmp", dir=os.path.dirname(a.md_path))
-with os.fdopen(fd, "w", encoding="utf-8") as fh:' 'tmp = a.md_path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as fh:'
+mkmut tmp config.py 'fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(md_path)}.", suffix=".tmp", dir=os.path.dirname(md_path))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:' 'tmp = md_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:'
 AF10b="${AF}16"; EPAF10b=$(mkw "$AF10b" /x/foo-repo); mkdir -p "$T/af-local/shard/$EPAF10b"; echo "CANARY-UNTOUCHED" > "$T/af-canary2.txt"; ln -sfn "$T/af-canary2.txt" "$T/af-local/shard/$EPAF10b/$AF10b.md.tmp"
 af bash "$T/mut-tmp/bin/stk" close --session "$AF10b" --status done >/dev/null 2>&1
 if [ "$(cat "$T/af-canary2.txt")" != "CANARY-UNTOUCHED" ]; then ok "mutation AF10: the predictable name follows the symlink and overwrites the target (AF10 measures the exclusive file)"; else ko "mutation AF10: the mutant did not follow the symlink"; fi
@@ -2108,8 +2108,8 @@ AFMODE=$(fmode "$T/af-local/shard/$EPAF14/$AF14.md"); AFWANT=$(printf '%o' $(( 0
 eq "mode AF13: a new record takes the umask's mode" "$AFMODE" "$AFWANT"
 chmod 640 "$T/af-local/shard/$EPAF14/$AF14.md"; af bash "$STK" close --session "$AF14" --status dropped >/dev/null 2>&1
 eq "mode AF13: a rewritten record keeps its mode" "$(fmode "$T/af-local/shard/$EPAF14/$AF14.md")" "640"
-mkmut mode close.py 'os.chmod(tmp, mode)
-os.replace(tmp, a.md_path)' 'os.replace(tmp, a.md_path)'
+mkmut mode config.py 'os.chmod(tmp, mode)
+    os.replace(tmp, md_path)' 'os.replace(tmp, md_path)'
 chmod 640 "$T/af-local/shard/$EPAF14/$AF14.md"; af bash "$T/mut-mode/bin/stk" close --session "$AF14" --status done >/dev/null 2>&1
 eq "mutation AF13: without the chmod the rewrite leaves mkstemp's 0600 (AF13 measures the chmod)" "$(fmode "$T/af-local/shard/$EPAF14/$AF14.md")" "600"
 
@@ -3093,6 +3093,67 @@ anmut py helpers/config.py 's/^    if os.path.exists(md_path):$/    if True:/'; 
 eq "mutation AN3: without the restore close puts an empty record over the full one" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
 anmut sh bin/stk 's/^    _restore_record "$md" "$node"$/    :/'; anlost an4; an note --session an4 --kind past x >/dev/null; unset ANSTK; an publish >/dev/null
 eq "mutation AN3: without the restore note does too" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
+# AN4: two writers on one record. slow.py runs a helper with a pause between its read and its write (for
+# hygiene, between the listing and the removal), so that the second writer always lands inside it
+cat > "$AN/slow.py" <<'EOF'
+import os, runpy, sys, time, yaml
+ready, helper = sys.argv[1:3]
+def paused(real):
+    def f(*a, **k):
+        open(ready, "w").close(); time.sleep(3); return real(*a, **k)
+    return f
+yaml.safe_dump = paused(yaml.safe_dump)
+if helper.endswith("hygiene.py"): os.path.relpath = paused(os.path.relpath)
+sys.path.insert(0, os.path.dirname(helper)); sys.argv = sys.argv[2:]; runpy.run_path(helper, run_name="__main__")
+EOF
+# anrace <name> <helper and its arguments, @ is the record> -- <stk command>: its own staging, with the record of
+# session race; the stk command starts when the helper has read the record
+anrace(){ local d="$AN/r-$1" h="$2" a=() i; shift 2; mkdir -p "$d/shard/-an"
+    printf -- '---\nsession_id: race\nnode: testnode\nstatus: unknown\nstatus_source: auto\nname: ""\n---\n## extracted\n\n## user_notes\n%s' "${ANFIRST-- 2026-12-01 (past): first$'\n'}" > "$d/shard/-an/race.md"
+    cp "$AN/local/manifest.jsonl" "$d/"; while [ "$1" != -- ]; do a+=("${1/@/$d/shard/-an/race.md}"); shift; done; shift
+    ANENV STK_LOCAL="$d" $PY "$AN/slow.py" "$d/ready" "${ANH:-$H}/$h" "${a[@]}" > "$d/out1" 2>&1 & i=$!
+    while [ ! -e "$d/ready" ] && kill -0 "$i" 2>/dev/null; do sleep 0.02; done
+    ANENV STK_LOCAL="$d" bash "${ANSTK:-$STK}" "$@" > "$d/out2" 2>&1; wait "$i"; }
+antr race ',"forkedFrom":{"sessionId":"an4"}'; andigest race; ANID=(--session race --node testnode)
+anraces(){ rm -rf "$AN"/r-*
+    anrace close close.py @ --status done "${ANID[@]}" -- note --session race --kind past second &
+    anrace stub stub.py @ --forked-from an4 "${ANID[@]}" -- note --session race --kind past second &
+    anrace merge merge.py "$AN/dg-race.jsonl" -- note --session race --kind past second &
+    anrace merge-close merge.py "$AN/dg-race.jsonl" -- close --session race --status done &
+    anrace close-close close.py @ --status done --add-tag one "${ANID[@]}" -- close --session race --status done --add-tag two &
+    ANFIRST="" anrace hygiene hygiene.py --apply -- note --session race --kind past second &
+    wait; }
+anr(){ cat "$AN/r-$1/shard/-an/race.md" 2>/dev/null; }
+anraces
+for i in close stub merge; do eq "lock AN4: a note written while $i.py rewrites the record is kept" "$(anr $i | grep -cE '\): first$|\): second  <')|$(anr $i | grep -cE '^status: done$|^forked_from: \{node|^goal: the goal$')" "2|1"; done
+eq "lock AN4: a close while merge.py rewrites the record is kept" "$(anr merge-close | grep -cE '^status: done$|^status_source: user$|^goal: the goal$')" "3"
+eq "lock AN4: two closes at once keep both tags" "$(anr close-close | grep '^tags:')" "tags: [one, two]"
+eq "lock AN4: hygiene does not remove a stub that a note has just filled" "$(anr hygiene | grep -c '): second  <')" "1"
+# without the lock, on either side, the first writer wins over the second
+cp -R "$(cd "$H" && pwd)" "$AN/m-h"; sedi 's/^            fcntl.flock(fh, .*$/            pass/' "$AN/m-h/config.py"
+ANH="$AN/m-h"; anmut nolock bin/stk 's/^    _staging_lock || exit 1 .*$/    :/'; sedi 's/^            fcntl.flock(fh, .*$/            pass/' "$AN/m-nolock/helpers/config.py"; anraces; unset ANH ANSTK
+for i in close stub merge; do eq "mutation AN4: without the lock $i.py loses the note" "$(anr $i | grep -c '): second  <')" "0"; done
+eq "mutation AN4: ... merge.py the close, and close.py the tag of the other one" "$(anr merge-close | grep -c '^status: done$')|$(anr close-close | grep '^tags:')" "0|tags: [one]"
+# many at once, no pause
+antr an8; an note --session an8 --kind past n0 >/dev/null
+for i in 1 2 3 4 5 6 7 8; do an note --session an8 --kind past "n$i" >/dev/null & an close --session an8 --status done --add-tag "t$i" >/dev/null & done; wait
+eq "lock AN4: eight notes and eight closes at once, all there" "$(grep -c '^- .*): n[0-8]  <' "$ANS/-an/an8.md")|$(grep '^tags:' "$ANS/-an/an8.md" | tr -cd t | wc -c | tr -d ' ')" "9|9"
+# AN5: a lock that does not come free: exit 1, said, nothing written; a holder that is killed leaves nothing behind
+antr an9; an note --session an9 --kind past n0 >/dev/null   # a second record for the usage step to measure
+cp "$ANS/-an/an8.md" "$AN/an8.before"; cp "$ANS/events.jsonl" "$AN/ev.before"; andigest an8; rm -f "$AN/held"
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f,2); open(sys.argv[2],"w").close(); time.sleep(60)' "$AN/local/shard.lock" "$AN/held" & ANPID=$!
+while [ ! -e "$AN/held" ] && kill -0 "$ANPID" 2>/dev/null; do sleep 0.02; done
+anbusy(){ local rc=0 o; o=$("${@:2}" 2>&1) || rc=$?; if [ "$rc" = 1 ] && has "$o" "another stk process holds $AN/local/shard.lock" && cmp -s "$AN/an8.before" "$ANS/-an/an8.md" && cmp -s "$AN/ev.before" "$ANS/events.jsonl"; then ok "lock AN5: $1 gives up, says why and writes nothing"; else ko "lock AN5: $1: rc=$rc $o"; fi; }
+export STK_LOCK_WAIT=0.2
+anbusy note an note --session an8 --kind past late; anbusy close an close --session an8 --status dropped; anbusy branch an branch --session an8 --name x --child y; anbusy merge anmerge an8
+printf -- '---\nsession_id: an-empty\nstatus: unknown\n---\n## extracted\n\n## user_notes\n' > "$ANS/-an/an-empty.md"; anbusy hygiene an hygiene --apply; eq "lock AN5: ... and the stub is still there" "$(ls "$ANS/-an" | grep -c an-empty)" "1"; rm "$ANS/-an/an-empty.md"
+ANRC=0; ANO=$(an publish) || ANRC=$?
+if [ "$ANRC" = 0 ] && [ "$(printf '%s\n' "$ANO" | grep -c 'not measured: TimeoutError')" = 1 ] && cmp -s "$AN/an8.before" "$ANS/-an/an8.md" && has "$ANO" "index.jsonl:"; then ok "lock AN5: publish waits once, says it and goes on without the usage"; else ko "lock AN5: publish: rc=$ANRC $ANO"; fi
+unset STK_LOCK_WAIT
+{ kill -9 "$ANPID"; wait "$ANPID"; } 2>/dev/null
+STK_LOCK_WAIT=0.2 an note --session an8 --kind past late >/dev/null; eq "lock AN5: the lock of a killed process is free" "$(grep -c '): late  <' "$ANS/-an/an8.md")" "1"
+# what a writer killed before its rename leaves behind stays out of the canon
+: > "$ANS/-an/.an8.md.Ab12Cd.tmp"; an publish >/dev/null; eq "publish AN5: the temporary file of a killed writer is not published, the record is" "$(ls -A "$AN/canon/testnode/-an" | grep 'an8')" "an8.md"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

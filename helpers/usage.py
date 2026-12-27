@@ -141,8 +141,8 @@ def write_record(md, fm, body, st):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("---\n" + text + "---\n" + body)
         os.chmod(tmp, os.stat(md).st_mode & 0o777)
-        # a note or a close of another session wins: no lock covers the records, so this check
-        # sits right before the rename, and the next publish measures the session again
+        # the caller holds the lock of the staging, which an editor or `sync pull` does not take: what
+        # they wrote meanwhile wins, and the next publish measures the session again
         if stamp(md) != st:
             return False
         os.replace(tmp, md)
@@ -215,7 +215,11 @@ def main():
                 try:
                     if err:
                         raise err
-                    done = update(md, usage)
+                    with stkconfig.lock_staging():
+                        done = update(md, usage)
+                except TimeoutError as e:   # the lock: the next record would wait as long
+                    failed(md, e)
+                    break
                 except Exception as e:
                     failed(md, e)
                     continue

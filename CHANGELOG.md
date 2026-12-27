@@ -51,6 +51,13 @@ All notable changes to this project are documented here. The format follows
   node's staging restore it and say so, instead of starting an empty one that the next `publish` put
   over the full one (#54). It comes from the canon itself with `canon_mode=local`, from the mirror of the
   last `sync pull` with `ssh`.
+- Two commands that write the same record at the same moment no longer lose what the first one wrote
+  (#16). `close`, `note`, `branch`, `merge`, the usage step of `publish` and `hygiene --apply` hold one
+  lock, `<data_dir>/shard.lock`, from the read to the write; it needs no `flock` program, and a killed
+  process releases it. If it does not come free in 10 seconds (`STK_LOCK_WAIT`) the command says so and
+  exits 1 without writing the record; `publish` goes on and leaves the usage to the next one. `sync pull`
+  does not take the lock. `merge` writes a record whole, no longer in place,
+  and `publish` leaves out the temporary file of a killed writer.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

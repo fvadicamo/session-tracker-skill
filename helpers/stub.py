@@ -10,7 +10,6 @@
 # Output: one JSON line with created / forked_from / name.
 import sys, os, json, argparse
 import re
-import tempfile
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -33,6 +32,10 @@ extracted = ""
 user_notes = ""
 created = False
 
+try:
+    lock = stkconfig.lock_staging()   # held to the end of the process: from the read to the write
+except TimeoutError as e:
+    sys.exit(f"stub.py: {e}")
 stkconfig.restore_record(a.md_path, a.node)
 if os.path.exists(a.md_path):
     raw = open(a.md_path, encoding="utf-8").read()
@@ -87,21 +90,7 @@ out_md = "---\n" + fm_yaml + "---\n"
 out_md += f"## extracted\n{extracted}\n\n" if extracted else "## extracted\n\n"
 out_md += f"## user_notes\n{user_notes}\n" if user_notes else "## user_notes\n"
 
-os.makedirs(os.path.dirname(a.md_path), exist_ok=True)
-# an exclusive temporary file in the record's folder (mkstemp: created, never followed, so a
-# pre-existing symlink of a predictable name cannot redirect the write), then an atomic rename
-fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(a.md_path)}.", suffix=".tmp", dir=os.path.dirname(a.md_path))
-with os.fdopen(fd, "w", encoding="utf-8") as fh:
-    fh.write(out_md)
-# mkstemp creates 0600: a rewritten record keeps the mode it had, a new one takes the umask's
-# (a shared canon is read by other accounts after rsync -a)
-try:
-    mode = os.stat(a.md_path).st_mode & 0o777
-except FileNotFoundError:
-    umask = os.umask(0); os.umask(umask)
-    mode = 0o666 & ~umask
-os.chmod(tmp, mode)
-os.replace(tmp, a.md_path)
+stkconfig.write_record(a.md_path, out_md)
 
 print(json.dumps({
     "created": created,
