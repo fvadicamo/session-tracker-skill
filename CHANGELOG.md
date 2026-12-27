@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format follows
     of it and from the folders of an org; before, its text was taken as a subject;
   - at the root of a tier the hook no longer proposes an empty area.
 - `references/naming.md` has the known limits of the subject resolver (#31).
+- `references/naming.md` says how to name the sessions of a chain:
+  `<subject>-<theme>-<n>-<action>`. The guard already accepted the form.
 
 ## [2.3.0] - 2026-12-25
 

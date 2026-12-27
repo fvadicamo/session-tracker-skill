@@ -20,6 +20,13 @@ Two classes.
 - examples: `shop-search-index-setup`, `bot-alpha-news-pipeline-refactor`, `corpvpn-diagnostics-fix`
 - examples with the issue: `acme-i-3307-build-tool-setup`, `acme-kb-product-512-invoice-layout-update`
 
+**A chain of sessions on the same block** (each one hands over to the next): the last one takes the canonical name, the earlier ones take
+`<subject>-<theme>-<n>-<action>`, `<n>` being the position in the chain, starting at 1.
+
+For example `shop-search-index-1-setup`, then `shop-search-index-2-setup`, and the last one
+`shop-search-index-setup`. The theme cannot be missing: right after the subject a number is read as
+an issue number, so `shop-2-setup` is a session on issue 2, not the second of a chain.
+
 ### `distill` (fork that distills the parent's findings into a skill)
 ```
 [wip-]<parent-canonical-name>-<skilltag>-distill-<YYYY-MM-DD>

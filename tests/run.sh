@@ -743,7 +743,7 @@ if grep -q 'allowed = \[ctx\["guard_prefix"\]\]' "$T/mut3/naming.py"; then ok "m
 eq "mutation Y5: without the list acme-c-4201 from acme-internal is rejected (Y1 measures the list)" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-c-4201-sync-report-rows-fix)" "1"
 eq "mutation Y5: control, acme-i-3307 passes in both" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)$(mchk "$H/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)" "00"
 
-echo "== AM: subject of one folder by its path (path_overrides, issue 55), edge cases of the resolver (issue 31) =="
+echo "== AM: subject of one folder by its path (path_overrides, issue 55), edge cases of the resolver (issue 31), names of a chain =="
 AM="$T/am"; mkdir -p "$AM"
 cat > "$AM/map.yaml" <<'YML'
 schema: v0
@@ -863,6 +863,8 @@ if has "$(amt /x/acme-bad-x "$AM/wt.yaml")" "contexts: acme-bad: entry without a
 printf 'contexts: {acme: [a, [b]], nil: , site: shop}\nkb_layout: {root: wiki, orgs_dir: orgs, token: wiki}\n' > "$AM/badorg.yaml"
 eq "edge AM9: nor do the folders of that org take the entry of a repo with their name" "$(amk /h/wiki/orgs/acme/site "$AM/badorg.yaml" | cut -d' ' -f1) / $(amk /h/wiki/orgs/acme "$AM/badorg.yaml" | cut -d' ' -f1)" "unknown / unknown"
 eq "edge AM9: control, an empty entry behaves as in 2.3.0" "$(amk /x/acme-nil-x "$AM/wt.yaml") / $(amk /h/wiki/orgs/nil/site "$AM/badorg.yaml")" "prefix acme-c / map shop"
+# AM10: the names of a chain of sessions: the position goes before the action
+eq "chain AM10: <subject>-<theme>-<n>-<action> accepted, <action>-<n> rejected" "$(amc /x/acme acme-c-rows-2-fix)$(amc /x/acme acme-c-rows-fix-2)" "01"
 # AM11: MUTATIONS: each test above falls without the code it measures, and a control does not move
 ammut(){ mkdir -p "$AM/$1"; sed "$2" "$H/naming.py" > "$AM/$1/naming.py"; AMNM="$AM/$1/naming.py"
   if grep -qF -- "$3" "$AMNM" && ! cmp -s "$H/naming.py" "$AMNM"; then ok "mutation AM11 $1: applied"; else ko "mutation AM11 $1: sed did not apply"; fi; }
