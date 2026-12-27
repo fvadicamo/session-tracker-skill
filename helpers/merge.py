@@ -131,6 +131,7 @@ for sid, dg in digests.items():
     dst_dir = f"{SHARD}/{ep}"
     os.makedirs(dst_dir, exist_ok=True)
     md_path = f"{dst_dir}/{sid}.md"
+    stkconfig.restore_record(md_path, NODE)
     existing_fm, existing_user_notes = read_existing(md_path)
 
     proposed = dg.get("proposed_status","unknown")

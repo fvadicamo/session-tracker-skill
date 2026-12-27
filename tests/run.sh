@@ -3063,6 +3063,36 @@ an publish >/dev/null; eq "index AN2: a heading and a goal inside the notes are 
 anmut body helpers/config.py 's/^    return tuple(p\[1\]\.rstrip.*$/    return tuple(re.split(r"(?m)^## ", p[1])[0].rstrip("\\n") if len(p) > 1 else "" for p in (head, parts))/'
 anold an2; an close --session an2 --status done >/dev/null; unset ANSTK
 eq "mutation AN2: a heading that ends the notes loses the rest" "$(annotes "$ANS/-an/an2.md")" "- 2026-12-27 (past): before"
+# AN3: a record that only the canon has is restored before the write, for every writer
+# anlost <sid>: publishes a full record of that session, then takes it from the staging
+anlost(){ rm -rf "$AN/local/shard" "$AN/local/canon" "$AN/canon"; antr "$1" "${2:-}"; an note --session "$1" --kind past "old note" >/dev/null; an close --session "$1" --status done --summary "old summary" >/dev/null
+    an publish >/dev/null; an sync pull >/dev/null; rm "$ANS/-an/$1.md"; }
+# ankept <test> <sid>: after a publish the canon still has the note and the summary
+ankept(){ an publish >/dev/null; eq "$1" "$(grep -c 'old note' "$AN/canon/testnode/-an/$2.md")|$(grep -c '^summary: old summary$' "$AN/canon/testnode/-an/$2.md")" "1|1"; }
+anlost an4; chmod 640 "$AN/canon/testnode/-an/an4.md"; ANO=$(an close --session an4 --status dropped)
+eq "restore AN3: close finds the record, its status and its mode" "$(printf '%s\n' "$ANO" | grep '^{' | jq -c '[.created,.prev_status]')|$(fmode "$ANS/-an/an4.md")" '[false,"done"]|640'
+if has "$ANO" "an4: not in the staging, record restored from $AN/canon/testnode/-an/an4.md"; then ok "restore AN3: ... and says where it took it from"; else ko "restore AN3: message: $ANO"; fi
+ankept "restore AN3: close loses nothing" an4
+anlost an4; an note --session an4 --kind past "new note" >/dev/null; ankept "restore AN3: note loses nothing" an4; eq "restore AN3: ... and adds its own" "$(grep -c 'new note' "$AN/canon/testnode/-an/an4.md")|$(ls -A "$ANS/-an" | grep -c tmp)" "1|0"
+anlost an4; an branch --session an4 --name x --child y >/dev/null; ankept "restore AN3: branch loses nothing" an4
+anlost an5 ',"forkedFrom":{"sessionId":"an4"}'; an branch --register --session an5 >/dev/null; ankept "restore AN3: branch --register loses nothing" an5
+anlost an4; anmerge an4 >/dev/null; eq "restore AN3: merge keeps the notes and the user's status" "$(grep -c 'old note' "$ANS/-an/an4.md")|$(fmget "$ANS/-an/an4.md" status)" "1|done"
+# without a transcript the id is known from the mirror alone, and its folder may be _unindexed (the case of the issue)
+rm -rf "$AN/local/shard" "$AN/local/canon" "$AN/canon"; an note --session an6 --allow-unknown --kind past "old note" >/dev/null; an publish >/dev/null; an sync pull >/dev/null; rm "$ANS/_unindexed/an6.md"
+an close --session an6 --status dropped >/dev/null; an publish >/dev/null; eq "restore AN3: the same under _unindexed" "$(grep -c 'old note' "$AN/canon/testnode/_unindexed/an6.md")" "1"
+# a mirror older than the canon: with the canon on this host the canon is read
+anstale(){ anlost an4; echo "- newer note" >> "$AN/canon/testnode/-an/an4.md"; }
+for i in "close --status dropped" "note --kind past x"; do anstale; an ${i%% *} --session an4 ${i#* } >/dev/null; eq "restore AN3: ${i%% *} takes the canon's record, not an older mirror's" "$(grep -c 'newer note' "$ANS/-an/an4.md")" "1"; done
+for i in "close --status dropped" "note --kind past x"; do anlost an4; rm "$AN/canon/testnode/-an/an4.md"; an ${i%% *} --session an4 ${i#* } >/dev/null; eq "restore AN3: ${i%% *} does not bring back from the mirror a record removed from the canon on this host" "$(grep -c 'old note' "$ANS/-an/an4.md")" "0"; done
+# with ssh canon_path is a path of the host: a local folder of that name is not read, the mirror is
+for i in "close --status dropped" "note --kind past x"; do anstale; ANENV STK_CANON_MODE=ssh STK_CANON_HOST=hubx bash "$STK" ${i%% *} --session an4 ${i#* } >/dev/null 2>&1
+    eq "restore AN3: ${i%% *} with canon_mode=ssh takes the mirror's" "$(grep -c 'old note' "$ANS/-an/an4.md")|$(grep -c 'newer note' "$ANS/-an/an4.md")" "1|0"; done
+antr an7; ANO=$(an note --session an7 --kind past x; an close --session an7 --status done)
+if ! has "$ANO" restored && [ -f "$ANS/-an/an7.md" ]; then ok "restore AN3: control, a new session starts its own record and nothing is said"; else ko "restore AN3: control: $ANO"; fi
+anmut py helpers/config.py 's/^    if os.path.exists(md_path):$/    if True:/'; anlost an4; an close --session an4 --status dropped >/dev/null; unset ANSTK; an publish >/dev/null
+eq "mutation AN3: without the restore close puts an empty record over the full one" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
+anmut sh bin/stk 's/^    _restore_record "$md" "$node"$/    :/'; anlost an4; an note --session an4 --kind past x >/dev/null; unset ANSTK; an publish >/dev/null
+eq "mutation AN3: without the restore note does too" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

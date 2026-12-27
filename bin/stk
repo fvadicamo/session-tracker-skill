@@ -605,6 +605,19 @@ cmd_scan() {
     done
 }
 
+# _restore_record <md> <node>: a record that the staging lost and the canon has goes back in its place
+# before `note` writes. Same rule as restore_record() in helpers/config.py, for the writers in Python.
+_restore_record() {
+    local md="$1" root="$STK_LOCAL/canon" src tmp
+    [[ ! -f "$md" ]] || return 0
+    [[ "$STK_CANON_MODE" != local ]] || root="$STK_CANON_PATH"
+    src="$root/$2/${md#"$SHARD"/}"
+    [[ -f "$src" ]] || return 0
+    tmp="${md%/*}/.${md##*/}.$$.tmp"
+    cp "$src" "$tmp" && mv -f "$tmp" "$md" || die "cannot restore $md from $src"
+    echo "[stk] $(basename "$md" .md): not in the staging, record restored from $src" >&2
+}
+
 # ---- subcommand: note -------------------------------------------------------
 cmd_note() {
     _paths_check   # a relative path in config stops every writer before it writes
@@ -636,12 +649,13 @@ cmd_note() {
     ts=$(iso_now); day=$(date -u +%Y-%m-%d)
 
     mkdir -p "$SHARD/$encoded"
+    local md="$SHARD/$encoded/$sid.md"
+    _restore_record "$md" "$node"
     jq -nc --arg ts "$ts" --arg id "$id" --arg node "$node" --arg sid "$sid" \
            --arg kind "$kind" --arg text "$text" \
        '{ts:$ts,id:$id,node:$node,event:"note",session_id:$sid,kind:$kind,text:$text}' \
        >> "$SHARD/events.jsonl"
 
-    local md="$SHARD/$encoded/$sid.md"
     if [[ ! -f "$md" ]]; then
         {
           echo "---"

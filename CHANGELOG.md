@@ -47,6 +47,10 @@ All notable changes to this project are documented here. The format follows
 - A note with a line that starts with `## ` no longer makes the next `close`, `branch` or `merge` drop
   the rest of that note and every later one (#57). `note` writes its text on one line of the record, the
   event keeps it as typed; in the records already written, all that follows `## user_notes` is notes.
+- `close`, `note`, `branch` and `merge` on a session whose record is in the canon and no longer in this
+  node's staging restore it and say so, instead of starting an empty one that the next `publish` put
+  over the full one (#54). It comes from the canon itself with `canon_mode=local`, from the mirror of the
+  last `sync pull` with `ssh`.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

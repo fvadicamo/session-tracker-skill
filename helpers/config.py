@@ -148,6 +148,26 @@ def split_body(body):
     return tuple(p[1].rstrip("\n") if len(p) > 1 else "" for p in (head, parts))
 
 
+def restore_record(md_path, node):
+    """a record that the staging lost and the canon has goes back in its place, or the caller would
+    start an empty one and the next publish would put it over the full one. From the canon itself when
+    it is on this host (what it no longer has was removed on purpose), otherwise from the mirror, as old
+    as the last `sync pull`. `_restore_record` in bin/stk is the same for `note`."""
+    import shutil, sys
+    if os.path.exists(md_path):
+        return
+    cfg = load()
+    project, name = os.path.split(md_path)
+    root = cfg["canon_path"] if cfg["canon_mode"] == "local" else os.path.join(cfg["data_dir"], "canon")
+    src = os.path.join(root, node, os.path.basename(project), name)
+    if os.path.isfile(src):
+        os.makedirs(project, exist_ok=True)
+        tmp = os.path.join(project, f".{name}.{os.getpid()}.tmp")
+        shutil.copy(src, tmp)
+        os.replace(tmp, md_path)
+        print(f"[stk] {name[:-3]}: not in the staging, record restored from {src}", file=sys.stderr)
+
+
 def one_line(text):
     """a value of `## extracted` on the one line its readers take: they stop at the end of the line,
     and a second line that starts with `## ` or `open:` would read as a heading or as a field."""

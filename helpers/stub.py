@@ -33,6 +33,7 @@ extracted = ""
 user_notes = ""
 created = False
 
+stkconfig.restore_record(a.md_path, a.node)
 if os.path.exists(a.md_path):
     raw = open(a.md_path, encoding="utf-8").read()
     parts = stkconfig.split_frontmatter(raw) or []   # delimiter LINES: a --- inside a value is data
