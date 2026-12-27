@@ -50,7 +50,7 @@ ownership" most likely has the declaration on the other node.
 
 1. **current cwd + node**: the "where you are" (from transcript / `resolve_node`).
 2. **ownership block `## Node ownership`** (`CLAUDE.md` / `CLAUDE.local.md`): `Primary`/`Secondaries` with node + path: **authoritative** for the home. Sparse (few repos use it in structured form; some delegate to `CLAUDE.local.md` or use prose).
-3. **naming-map** (`contexts`/`tokens`): identity of the **subject** (current and of the candidates). `ops -> real-target` (a heterogeneous repo) cannot be resolved from the path alone: the intent is needed.
+3. **naming-map** (`contexts`/`path_overrides`/`tokens`): identity of the **subject** (current and of the candidates). `ops -> real-target` (a heterogeneous repo) cannot be resolved from the path alone: the intent is needed.
 4. **emerging cluster** (`index.jsonl`: `name`/`tags`/`project_path`): where the work really **lands** + the trunk. Noisy: requires a threshold. NB: the cluster alone can mislead (e.g. the development of a repo may historically run from `laptop:.../ops`, but the real home is `workstation`): that is why **ownership beats the cluster**.
 5. **declared intent** (`intent` note of the 1st turn): disambiguates the subject in heterogeneous repos.
 6. **`forked_from`**: if you are already a branch, do not propose a branch toward the lineage again.

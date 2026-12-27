@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Added
+
+- `path_overrides` in the naming map gives a subject to a folder by its path, and to everything below
+  it. It is for a knowledge base folder with the same name as an entry of `contexts`, which was forced
+  to the subject of that entry: the hook, `close --name` and `where` now take the declared one. A
+  malformed entry stops the guard with exit 2. A map without the section works as before, and an
+  older version ignores the section. `stk doctor` counts the entries (#55).
+
 ## [2.3.0] - 2026-12-25
 
 ### Changed

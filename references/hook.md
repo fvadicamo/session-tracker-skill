@@ -23,7 +23,7 @@ where `--name` gets the same value without it. Inside tmux, with `hook_tmux_tab=
 clause on the window, per `references/naming.md` "tmux window". To the name request the hook
 appends the **naming context resolved from the payload's `cwd`** (`helpers/naming.py context
 --text`): the `contexts` row of `naming-map.yaml` that applies to that folder **with its
-comment** (or the `kb_orgs` entry), the subject that follows, the set of actions read from
+comment** (or the `path_overrides` or `kb_orgs` entry), the subject that follows, the set of actions read from
 `references/naming.md`, and the request to read the two files anyway and cite the row in the
 proposal. On a `real-target` repo it says the subject is not the repo; on a cwd unknown to the
 map it says so instead of inventing; with no map at all it says to apply the generic rules only.

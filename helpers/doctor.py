@@ -256,7 +256,7 @@ def run(settings_path, plugins_dir="", remote=False):
         else:
             lay = nm.get("kb_layout") or {}
             layout = f"kb_layout {lay['root']}/{lay['orgs_dir']}, token {lay['token']}" if lay else "no kb_layout"
-            r.ok("naming_map", f"{nm_path} ({len(nm['contexts'])} contexts, {len(nm['kb_orgs'])} kb_orgs, {len(nm['kb_tiers'])} kb_tiers, {layout})")
+            r.ok("naming_map", f"{nm_path} ({len(nm['contexts'])} contexts, {len(nm['path_overrides'])} path_overrides, {len(nm['kb_orgs'])} kb_orgs, {len(nm['kb_tiers'])} kb_tiers, {layout})")
 
     # -- overlay -----------------------------------------------------------------------------
     extra = cfg["hook_extra_context_file"]

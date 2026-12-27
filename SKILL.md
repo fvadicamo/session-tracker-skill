@@ -335,7 +335,7 @@ before invoking `stk close`:
    - From the analyzed content plus the context (repo/cwd) derive
      `<subject>[-<issue number>]-<theme>-<action>` (number without `#`, absent only without an
      issue). The subject is the real TARGET (never the repo name); resolve it with the
-     `contexts` / `kb_orgs` / `tokens` sections of `naming-map.yaml`.
+     `contexts` / `path_overrides` / `kb_orgs` / `tokens` sections of `naming-map.yaml`.
    - Distill (a fork that distills into a skill): go back to `forked_from`, read the parent's
      `name` and compose `<parent-name>-<skilltag>-distill-<YYYY-MM-DD>` (`--class distill`,
      `--distill-target <skill>`).
@@ -393,7 +393,7 @@ before invoking `stk close`:
    `off` does not check): with `error`, `--name` is rejected without writing anything if it starts with `wip-`,
    if it leaves the lexicon, if the final action is not in the closed set of
    `references/naming.md`, if the first token is not the subject (or one of the subjects, when
-   the entry lists several) that `naming-map.yaml` assigns to the session's cwd (repo basename,
+   the entry lists several) that `naming-map.yaml` assigns to the session's cwd (a `path_overrides` folder, repo basename,
    the `<entry>-<slug>` prefix of a worktree, `<kb token>-<tier token>-` inside a knowledge base
    declared in `kb_layout`, for the tiers of `kb_tiers`, the `kb_orgs` entry for the umbrella and the function repos
    under the orgs folder, or `<contexts[org]>[-<function repo>]` for an org without an entry),

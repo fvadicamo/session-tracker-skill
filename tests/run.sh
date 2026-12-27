@@ -743,6 +743,94 @@ if grep -q 'allowed = \[ctx\["guard_prefix"\]\]' "$T/mut3/naming.py"; then ok "m
 eq "mutation Y5: without the list acme-c-4201 from acme-internal is rejected (Y1 measures the list)" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-c-4201-sync-report-rows-fix)" "1"
 eq "mutation Y5: control, acme-i-3307 passes in both" "$(mchk "$T/mut3/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)$(mchk "$H/naming.py" /x/acme-internal acme-i-3307-build-tool-setup)" "00"
 
+echo "== AM: subject of one folder by its path (path_overrides, issue 55) =="
+AM="$T/am"; mkdir -p "$AM"
+cat > "$AM/map.yaml" <<'YML'
+schema: v0
+contexts:
+  acme: acme-c
+  tool: [tl, tl-x]
+  infra: real-target
+path_overrides:
+  wiki/areas/acme: wiki-a-acme   # the kb folder, not the product repo
+  acme/labs: wiki-a-labs
+  wiki/orgs/globex/site: gx-site
+  code/shared: [sh-a, sh-b]
+kb_layout: {root: wiki, orgs_dir: orgs, token: wiki}
+kb_tiers: {areas: a}
+kb_orgs:
+  globex: {umbrella: gx, repos: {site: gx-old, docs: [gx-d, gx-e]}}
+window_prefix: {wiki-a: wa}
+YML
+sed -e '/^path_overrides:/,/^kb_layout:/{/^kb_layout:/!d;}' "$AM/map.yaml" > "$AM/map-23.yaml"   # the same map as 2.3.0 knew it
+amk(){ $PY "${AMNM:-$H/naming.py}" context --cwd "$1" --naming-map "${2:-$AM/map.yaml}" 2>/dev/null | jq -r '"\(.kind) \(.subjects // [] | join(","))"'; }
+amc(){ $PY "${AMNM:-$H/naming.py}" check --cwd "$1" --name "$2" --naming-map "${3:-$AM/map.yaml}" --naming-md "$H/../references/naming.md" >/dev/null 2>&1; echo $?; }
+amt(){ $PY "$H/naming.py" context --text --cwd "$1" --naming-map "${2:-$AM/map.yaml}" 2>/dev/null; }
+# AM1: the reproduction of the issue, then the folder below it
+eq "override AM1: wiki/areas/acme accepts the name of the folder" "$(amc /h/wiki/areas/acme wiki-a-acme-notes-check)" "0"
+eq "override AM1: ... and rejects the one of the repo with the same name" "$(amc /h/wiki/areas/acme acme-c-notes-check)" "1"
+eq "override AM1: ... and another area of the tier: the whole subject is checked" "$(amc /h/wiki/areas/acme wiki-a-other-notes-check)" "1"
+eq "override AM1: a deeper folder, even one that contexts declares" "$(amk /h/wiki/areas/acme/docs/2026) / $(amk /h/wiki/areas/acme/infra)" "map wiki-a-acme / map wiki-a-acme"
+eq "override AM1: the product repo keeps its subject" "$(amk /x/acme) / $(amk /x/acme-rows)" "map acme-c / prefix acme-c"
+eq "override AM1: a folder whose name only begins like the key is not covered" "$(amk /h/wiki/areas/acme2) / $(amk /h/mywiki/areas/acme)" "kb-tier wiki-a / map acme-c"
+# AM2: precedence: the deepest declared folder, then kb_orgs too is overridden
+eq "override AM2: of two entries the deepest folder wins, not the longest key" "$(amk /h/wiki/areas/acme/labs/x)" "map wiki-a-labs"
+eq "override AM2: it wins over kb_orgs, for that repo only" "$(amk /h/wiki/orgs/globex/site/pages) / $(amk /h/wiki/orgs/globex)" "map gx-site / kb-org gx"
+eq "override AM2: a list of subjects: both pass, no other" "$(amc /y/code/shared sh-a-x-fix)$(amc /y/code/shared sh-b-x-fix)$(amc /y/code/shared shared-x-fix)" "001"
+printf 'contexts: {}\npath_overrides: {areas/acme: short, wiki/areas/acme: long, a/a: twice, a/a/b: deep}\n' > "$AM/tie.yaml"
+eq "override AM2: two keys for the same folder: the longest" "$(amk /h/wiki/areas/acme/x "$AM/tie.yaml") / $(amk /h/areas/acme "$AM/tie.yaml")" "map long / map short"
+eq "override AM2: a key without the root holds in a worktree of the kb" "$(amk /h/wiki/.claude/worktrees/w/areas/acme "$AM/tie.yaml") / $(amk /h/wiki-w/areas/acme "$AM/tie.yaml")" "map short / map short"
+eq "override AM2: a key that occurs twice in the path counts where it is deepest" "$(amk /a/a/b/a/a "$AM/tie.yaml")" "map twice"
+# AM3: the three consumers: hook, close, where
+OUTM=$(STK_NAMING_MAP="$AM/map.yaml" hookctx 99999999-0000-0000-0000-0000000000a1 /h/wiki/areas/acme/docs)
+if has "$OUTM" 'row `wiki/areas/acme: wiki-a-acme` of path_overrides' && has "$OUTM" 'starts with `wiki-a-acme-`'; then ok "override AM3: the hook cites the row and its section"; else ko "override AM3: hook: $OUTM"; fi
+if has "$OUTM" 'the kb folder, not the product repo'; then ok "override AM3: the hook injects the comment of the entry"; else ko "override AM3: comment of the entry lost: $OUTM"; fi
+mkw 99999999-0000-0000-0000-0000000000a2 /h/wiki/areas/acme >/dev/null
+export STK_NAMING_MAP="$AM/map.yaml"
+if tryclose 99999999-0000-0000-0000-0000000000a2 --name acme-c-notes-check; then ko "override AM3: close ACCEPTS the repo's subject"; else ok "override AM3: close rejects the repo's subject"; fi
+if tryclose 99999999-0000-0000-0000-0000000000a2 --name wiki-a-acme-notes-check; then ok "override AM3: close accepts the folder's subject"; else ko "override AM3: close rejects the folder's subject: $WERR"; fi
+unset STK_NAMING_MAP
+amw(){ bash "$STK" where --index "$WIDX" --naming-map "$AM/map.yaml" --node bravo --cwd "$1" | jq -r .current.subject; }
+eq "override AM3: where takes the same subject, at the folder and below it" "$(amw /h/wiki/areas/acme) $(amw /h/wiki/areas/acme/docs) $(amw /x/acme)" "wiki-a-acme wiki-a-acme acme-c"
+OUTM=$($PY "$H/naming.py" context --text --cwd /h/wiki/areas/acme --naming-map "$AM/map.yaml" --window-auto=1 --window-name=zsh 2>/dev/null)
+if has "$OUTM" '"$TMUX_PANE" wa-<issue number>'; then ok "override AM3: the tmux prefix follows the subject"; else ko "override AM3: tmux prefix: $OUTM"; fi
+# AM4: a map without the section behaves as before: the name declared in contexts wins inside the kb
+eq "override AM4: without the section contexts wins inside the kb" "$(amk /h/wiki/areas/acme "$AM/map-23.yaml") / $(amk /h/wiki/orgs/globex/site "$AM/map-23.yaml")" "map acme-c / kb-org gx-old"
+printf 'contexts: {acme: acme-c}\npath_overrides:\n' > "$AM/empty.yaml"
+eq "override AM4: an empty section is no section" "$(amk /h/wiki/areas/acme "$AM/empty.yaml")" "map acme-c"
+# AM5: a malformed entry is an error that names it, for every cwd, never a skipped line
+ambad(){ printf 'contexts: {}\npath_overrides: %s\n' "$2" > "$AM/bad.yaml"
+  OUTM=$($PY "$H/naming.py" check --cwd /x/zzz --name zzz-a-fix --naming-map "$AM/bad.yaml" 2>/dev/null); RC=$?
+  if [ "$RC" -eq 2 ] && has "$OUTM" 'path_overrides' && has "$OUTM" "$3"; then ok "override AM5: $1 -> exit 2, and the reason names it"; else ko "override AM5: $1: rc=$RC $OUTM"; fi; }
+ambad "not a mapping" '[a/b]' 'is not a mapping'
+ambad "a bare folder name" '{acme: x}' "'acme' is not a folder path"
+ambad "an absolute path" '{/h/acme: x}' "'/h/acme' is not a folder path"
+ambad "a path from the home" '{"~/wiki/acme": x}' "'~/wiki/acme' is not a folder path"
+ambad "a trailing slash" '{wiki/acme/: x}' "'wiki/acme/' is not a folder path"
+ambad "a parent folder" '{../acme: x}' "'../acme' is not a folder path"
+ambad "the same folder" '{./acme: x}' "'./acme' is not a folder path"
+ambad "the home of a user" '{"~u/acme": x}' "'~u/acme' is not a folder path"
+ambad "a variable" '{"$HOME/acme": x}' "'\$HOME/acme' is not a folder path"
+ambad "a wildcard" '{"wiki/*": x}' "'wiki/*' is not a folder path"
+ambad "a one-character wildcard" '{"wiki/acm?": x}' "'wiki/acm?' is not a folder path"
+ambad "a character class" '{"wiki/[ab]": x}' "'wiki/[ab]' is not a folder path"
+ambad "an empty list" '{wiki/acme: []}' "wiki/acme: [] is not a subject"
+ambad "no subject" '{wiki/acme: }' 'wiki/acme: None is not a subject'
+ambad "a subject outside the lexicon" '{wiki/acme: Wiki_A}' "wiki/acme: 'Wiki_A' is not a subject"
+ambad "real-target" '{wiki/acme: real-target}' "wiki/acme: 'real-target' is not a subject"
+ambad "a nested list" '{wiki/acme: [a, [b]]}' "wiki/acme: ['a', ['b']] is not a subject"
+printf 'contexts: {}\npath_overrides: {lab/game: "exp{N}"}\n' > "$AM/n.yaml"
+eq "override AM5: control, a subject with {N} is valid" "$(amc /x/lab/game exp3-map-fix "$AM/n.yaml")$(amc /x/lab/game exp-map-fix "$AM/n.yaml")" "01"
+if has "$(STK_NAMING_MAP="$AM/map.yaml" bash "$STK" doctor 2>&1)" ' 4 path_overrides,'; then ok "override AM5: doctor counts the entries (a misspelled section shows as 0)"; else ko "override AM5: doctor does not count the entries"; fi
+# AM11: MUTATIONS: each test above falls without the code it measures, and a control does not move
+ammut(){ mkdir -p "$AM/$1"; sed "$2" "$H/naming.py" > "$AM/$1/naming.py"; AMNM="$AM/$1/naming.py"
+  if grep -qF -- "$3" "$AMNM" && ! cmp -s "$H/naming.py" "$AMNM"; then ok "mutation AM11 $1: applied"; else ko "mutation AM11 $1: sed did not apply"; fi; }
+ammut no-override 's/^    if key is not None:$/    if False:  # mut/' 'if False:  # mut'
+eq "mutation AM11: without the override branch the folder's name is rejected, the repo's one passes" "$(amc /h/wiki/areas/acme wiki-a-acme-notes-check)$(amc /h/wiki/areas/acme acme-c-notes-check)$(amc /x/acme acme-c-x-fix)" "100"
+ammut key-length 's/found.append((end, len(segs), key))/found.append((len(segs), end, key))/' 'found.append((len(segs), end, key))'
+eq "mutation AM11: ranking by key length takes the wrong folder" "$(amk /h/wiki/areas/acme/labs/x) / $(amk /h/wiki/areas/acme)" "map wiki-a-acme / map wiki-a-acme"
+unset AMNM
+
 echo "== Z: tmux window (the hook decides from the current name, with a fake tmux; mutation on the predicate) =="
 mkdir -p "$T/ftmux"
 cat > "$T/ftmux/tmux" <<'SH'
