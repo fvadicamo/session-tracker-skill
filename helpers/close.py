@@ -139,17 +139,19 @@ if a.last_activity_at:
 fm = stringify_datetimes(fm)
 
 if a.summary is not None:
-    lines = extracted.splitlines() if extracted else []
     out_lines = []
-    replaced = False
-    for ln in lines:
+    replaced = leftover = False
+    for ln in extracted.splitlines():
         if ln.startswith("summary:") and not replaced:
-            out_lines.append(f"summary: {a.summary}")
-            replaced = True
-        else:
+            out_lines.append(f"summary: {stkconfig.one_line(a.summary)}")
+            replaced = leftover = True
+            continue
+        # up to 2.3.0 a summary could span several lines: the rest of the old one ends at the next field
+        leftover = leftover and not re.match(r"(goal|done|open|decisions|internal_branches):", ln)
+        if not leftover:
             out_lines.append(ln)
     if not replaced:
-        out_lines.append(f"summary: {a.summary}")
+        out_lines.append(f"summary: {stkconfig.one_line(a.summary)}")
     extracted = "\n".join(out_lines)
 
 fm_yaml = yaml.safe_dump(

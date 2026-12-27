@@ -2833,6 +2833,32 @@ rm -rf "$AL/canon"; mkdir -p "$AL/canon/testnode/-p"; alrec testnode d3 'last_ac
 almut text bin/stk 's/^rows.sort(key=lambda r: r\[0\], reverse=True).*$/rows.sort(key=lambda r: str(data_of(r)), reverse=True)/; s/^rows = \[\]$/&; data_of = lambda r: r[1].get("last_activity_at")/; s/^        row\["last_activity_at"\] = at.isoformat.*$/        pass/'; al index >/dev/null
 eq "mutation AL4: compared as text the order is wrong" "$(alorder)" "d3 d5"
 unset ALSTK; al index >/dev/null; eq "index AL4: control, the same two as dates" "$(alorder)" "d5 d3"
+# AL5: a summary of several lines is one line, whatever its lines look like, and a second close leaves nothing of the first
+rm -rf "$AL/canon"; ALM="$ALS/-al/al8.md"; altr al8 2026-12-17T08:00:00.000Z
+albody(){ sed -n '/^## extracted$/,/^## user_notes$/p' "$1" | sed '1d;$d' | sed '/^$/d'; }
+al note --session al8 --kind intent "keep me" >/dev/null
+al close --session al8 --status done --summary $'first line\n\n## heading\n  open: the door\r\nlast\xe2\x80\xa8line' >/dev/null
+eq "summary AL5: one line in the record" "$(albody "$ALM")" "summary: first line ## heading open: the door last line"
+al publish >/dev/null; eq "summary AL5: ... and whole in the index" "$(jq -r 'select(.session_id=="al8").summary' "$AL/canon/index.jsonl")" "first line ## heading open: the door last line"
+al close --session al8 --status done --summary $'new\nsecond' >/dev/null
+eq "summary AL5: a second close replaces it, the notes stay" "$(albody "$ALM")|$(grep -c 'keep me' "$ALM")" "summary: new second|1"
+al close --session al8 --status done --summary 'two  spaces: "kept"' >/dev/null; eq "summary AL5: control, a one-line summary is written as it is" "$(albody "$ALM")" 'summary: two  spaces: "kept"'
+# a record of 2.3.0: the rest of its summary goes, the fields after it stay
+alold(){ printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\ngoal: the goal\nsummary: old one\nold two\n\nsummary: old three\ndone:\n  - a step\nopen: []\n\n## user_notes\n- keep me\n' > "$ALM"; al close --session al8 --status done --summary "new" >/dev/null; }
+ALWANT=$'goal: the goal\nsummary: new\ndone:\n  - a step\nopen: []'
+alold; eq "summary AL5: the lines an older version left are dropped, up to the next field" "$(albody "$ALM")" "$ALWANT"
+for i in goal done open decisions internal_branches; do printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\nsummary: old\nrest\n%s: kept\n\n## user_notes\n' "$i" > "$ALM"; al close --session al8 --status done --summary new >/dev/null; albody "$ALM" | sed 1d; done > "$AL/fields"
+eq "summary AL5: every field stops the drop" "$(paste -sd, - < "$AL/fields")" "goal: kept,done: kept,open: kept,decisions: kept,internal_branches: kept"
+printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\ngoal: the goal\n\n## user_notes\n- keep me\n' > "$ALM"; al close --session al8 --status done --summary "new" >/dev/null
+eq "summary AL5: control, without a summary line it is added after the fields" "$(albody "$ALM")" $'goal: the goal\nsummary: new'
+almut left helpers/close.py 's/^            replaced = leftover = True$/            replaced = True/'; alold; unset ALSTK
+eq "mutation AL5: without the drop the old lines stay" "$(albody "$ALM" | grep -c '^old two$')" "1"
+almut line helpers/config.py 's/^    return " ".join(p.strip().*$/    return str(text)/'; al close --session al8 --status done --summary $'a\n## b' >/dev/null; unset ALSTK
+eq "mutation AL5: without the join the text spills over the line" "$(grep -c '^## b$' "$ALM")" "1"
+# AL6: the same for what merge writes from the digest
+almerge '{"session_id":"al6","goal":"g1\n## user_notes\ng2","summary":"s1\nopen:\n  - fake","done":["d1\n## x"],"open":["o1\n  - o2"],"decisions":[],"internal_branches":[null]}'
+eq "digest AL6: goal, summary and list entries take one line each" "$(albody "$ALS/-al/al6.md")" $'goal: g1 ## user_notes g2\nsummary: s1 open: - fake\ndone:\n  - d1 ## x\nopen:\n  - o1 - o2\ndecisions: []\ninternal_branches:\n  - '
+almerge '{"session_id":"al6","goal":null}'; eq "digest AL6: a missing or null text is empty" "$(albody "$ALS/-al/al6.md" | head -2)" $'goal: \nsummary: '
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

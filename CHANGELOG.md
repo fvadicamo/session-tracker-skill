@@ -16,6 +16,10 @@ All notable changes to this project are documented here. The format follows
   value that is not a date goes last (#46).
 - On a session whose transcript ends with a half-written line, `note` and `branch` no longer stop with
   exit 5, no message and nothing written, and `close` no longer loses the project path.
+- A `--summary` of several lines is written on one line, so the index has all of it and a second
+  `close` replaces all of it. `merge` does the same with the texts of a digest (#48). For the records an
+  earlier version wrote, `close --summary` drops what follows the `summary:` line up to the next field
+  (`goal:`, `done:`, `open:`, `decisions:`, `internal_branches:`), text added there by hand included.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 

@@ -135,3 +135,9 @@ def split_frontmatter(raw):
     if len(parts) < 3:
         return None
     return parts[1], parts[2]
+
+
+def one_line(text):
+    """a value of `## extracted` on the one line its readers take: they stop at the end of the line,
+    and a second line that starts with `## ` or `open:` would read as a heading or as a field."""
+    return " ".join(p.strip() for p in str("" if text is None else text).splitlines() if p.strip())
