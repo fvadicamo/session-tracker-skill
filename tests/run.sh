@@ -3532,6 +3532,18 @@ aslin asplain subprocess asp1; eq "fork AS3: control, a session that another one
 aslin asodd none "" asp1; sedi 's/"forkedFrom":{[^}]*}/"forkedFrom":"asp1"/' "$AP/claude/projects/-x-repo/asodd.jsonl"; eq "fork AS4: a forkedFrom of another shape is not a parent, and does not hide the session" "$(asparent asodd)" "none null null"
 apmut ashook bin/stk 's/(startup|resume|clear|fork)/(startup|resume|clear)/'; eq "mutation AS1: without fork in the list the hook says nothing" "$(ashook asfork-9 fork)" ""
 apmut asline bin/stk 's/^    (\[\.sessions\[\].*$/    null else null end;'"'"'/'; rm -rf "$APS"; eq "mutation AS3: without the line the child is not a branch, and the grandchild has the wrong parent" "$(asparent aschild)|$(asparent asgrand)" "none null null|asp1 asp1 asp1"; unset APSTK
+echo "== AT: two hygiene --apply at once (issue 64) =="
+# the race made certain: this run lists the stubs while the lock is taken, and one of them goes before it is let in
+athyg(){ local i; rm -rf "$APS"; mkdir -p "$APS/-at"; for i in 1 2 3; do printf -- '---\nsession_id: at%s\nstatus: unknown\n---\n## extracted\n\n## user_notes\n' $i > "$APS/-at/at$i.md"; done
+    rm -f "$AP/at-held" "$AP/at-out"; ( python3 -ISc 'import fcntl,os,sys,time
+f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); end=time.monotonic()+60
+while not (os.path.exists(sys.argv[3]) and "at1.md" in open(sys.argv[3]).read()) and time.monotonic()<end: time.sleep(0.02)
+os.remove(sys.argv[4])' "$AP/local/shard.lock" "$AP/at-held" "$AP/at-out" "$APS/-at/at1.md" ) & while [ ! -e "$AP/at-held" ] && kill -0 $! 2>/dev/null; do sleep 0.02; done
+    PYTHONUNBUFFERED=1 STK_LOCK_WAIT=60 ap hygiene --apply > "$AP/at-out"; ATR=$?; wait; ATO=$(cat "$AP/at-out"); }
+athyg; eq "hygiene AT1: a stub that is already gone does not stop it, the others are removed" "$ATR|$(ls "$APS/-at" | wc -l | tr -d ' ')" "0|0"
+eq "hygiene AT1: ... and it is reported, once" "$(printf '%s\n' "$ATO" | grep -A1 'at1.md' | tail -1)|$(printf '%s\n' "$ATO" | grep -c 'already removed')" "    already removed meanwhile|1"
+apmut athyg helpers/hygiene.py 's/^        except FileNotFoundError:.*$/        except ZeroDivisionError:/'; athyg; unset APSTK
+if [ "$ATR" -eq 1 ] && has "$ATO" FileNotFoundError && [ -e "$APS/-at/at3.md" ]; then ok "mutation AT1: without it the run ends there, with a traceback"; else ko "mutation AT1: rc=$ATR $ATO"; fi
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

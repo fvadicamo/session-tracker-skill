@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows
 - `branch --register`, `scan` and `where` find the parent of a session born from `--fork-session` (#2). Its
   transcript names it in a `derived-from` line and no longer in `forkedFrom`, so the session read as "not a
   branch"; the fork of a fork was linked to the first session instead of its own parent.
+- Two `hygiene --apply` at once no longer end one of them with a traceback (#64): a stub that the other run
+  has already removed is reported as such, and the run goes on.
 
 ## [2.4.0] - 2026-12-28
 
