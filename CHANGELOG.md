@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The text that the `SessionStart` hook adds to every fresh session is about a third shorter (#28): from about 1190 to
+  820 tokens with every clause on, from 560 to 375 with the defaults. The clauses are the same and ask for the same
+  things; what they repeated is gone. The text of `hook_extra_context_file` is not touched.
 - `index`, `dashboard`, `sync`, `scan` and `repo-status` refuse an argument they do not know, exit 1, as the other
   subcommands do (#56): `stk index` with a typo rebuilt the index, `stk sync pull --dry-run` pulled for real. `note`
   refuses a second text: without quotes around it, only the last word was recorded.
