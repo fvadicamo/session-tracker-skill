@@ -91,17 +91,6 @@ for sid in manifest:
     if fk and fk in indexed:
         children.setdefault(fk, []).append(sid)
 
-def parse_body(body_text):
-    """## name -> text (header excluded)."""
-    sections, cur = {}, None
-    for ln in body_text.splitlines():
-        if ln.startswith("## "):
-            cur = ln[3:].strip()
-            sections[cur] = []
-        elif cur is not None:
-            sections[cur].append(ln)
-    return {k: "\n".join(v).rstrip("\n") for k, v in sections.items()}
-
 def read_existing(md_path):
     """({frontmatter}, user_notes_text). ({}, '') if missing or malformed."""
     if not os.path.exists(md_path):
@@ -116,8 +105,7 @@ def read_existing(md_path):
         fm = yaml.safe_load(parts[1]) or {}
     except Exception:
         fm = {}
-    secs = parse_body(parts[2])
-    return fm, secs.get("user_notes", "")
+    return fm, stkconfig.split_body(parts[2])[1]
 
 def stringify_datetimes(o):
     if isinstance(o, dict): return {k: stringify_datetimes(v) for k, v in o.items()}
@@ -134,6 +122,7 @@ def ylist(items, indent="  "):
 
 link_events = []
 written = []
+busy = None
 for sid, dg in digests.items():
     m = manifest.get(sid)
     if not m:
@@ -143,6 +132,11 @@ for sid, dg in digests.items():
     dst_dir = f"{SHARD}/{ep}"
     os.makedirs(dst_dir, exist_ok=True)
     md_path = f"{dst_dir}/{sid}.md"
+    try:
+        lock = stkconfig.lock_staging()   # one record at a time, so that a note waits for one and not for the pass
+    except TimeoutError as e:
+        busy = e; break
+    stkconfig.restore_record(md_path, NODE)
     existing_fm, existing_user_notes = read_existing(md_path)
 
     proposed = dg.get("proposed_status","unknown")
@@ -276,7 +270,8 @@ for sid, dg in digests.items():
         body.append(existing_user_notes)
 
     out_md = "---\n" + fm_yaml + "---\n" + "\n".join(body) + "\n"
-    open(md_path, "w", encoding="utf-8").write(out_md)
+    stkconfig.write_record(md_path, out_md)
+    lock.close()
     written.append((sid, status, risk, len(openitems), [p["node"] for p in pilots]))
 
 # append link events to the local shard
@@ -288,3 +283,5 @@ if link_events:
 for sid, st, rk, no, pl in written:
     print(f"{sid[:8]}  status={st:<9} risk={rk:<6} open={no}  pilots={pl}")
 print(f"-- {len(written)} records written, {len(link_events)} link events")
+if busy:
+    sys.exit(f"merge.py: {sum(s in manifest for s in digests) - len(written)} records left out: {busy}")

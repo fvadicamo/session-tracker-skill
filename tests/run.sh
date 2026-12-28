@@ -1139,7 +1139,7 @@ if grep -q '^ssh hubx flock ~/sessions/.stk.lock uv run .* python - ~/sessions$'
 : > "$SSHLOG"; t2 dashboard >/dev/null 2>&1
 if grep -q '^ssh hubx .*python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
 : > "$SSHLOG"; t2 sync pull >/dev/null 2>&1
-if grep -q '^rsync -au --exclude=/events/ hubx:/srv/sessions/testnode/ ' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
+if grep -q '^rsync -au --exclude=/events/ hubx:/srv/sessions/testnode/ ' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
 if [ ! -e "$T/t2/store" ] && [ ! -e "/srv/sessions/testnode" ]; then ok "config AA8: in ssh no local store"; else ko "config AA8: local store created in ssh mode"; fi
 OUTT=$(t2 dashboard --triage 2>&1)
 if printf '%s' "$OUTT" | grep -q 'run first: stk sync pull'; then ok "config AA8: triage without a mirror recommends stk sync pull"; else ko "config AA8: triage in ssh recommends something else: $OUTT"; fi
@@ -2065,9 +2065,9 @@ if ! grep -q 'left behind' "$T/mut-push/bin/stk" && [ "$(git -C "$T/af-repo" rev
 AF10="${AF}15"; EPAF10=$(mkw "$AF10" /x/foo-repo); mkdir -p "$T/af-local/shard/$EPAF10"; echo "CANARY-UNTOUCHED" > "$T/af-canary.txt"; ln -sfn "$T/af-canary.txt" "$T/af-local/shard/$EPAF10/$AF10.md.tmp"
 af bash "$STK" close --session "$AF10" --status done >/dev/null 2>&1
 if [ "$(cat "$T/af-canary.txt")" = "CANARY-UNTOUCHED" ] && [ -f "$T/af-local/shard/$EPAF10/$AF10.md" ]; then ok "tmp AF10: close writes the record and leaves the planted symlink's target alone"; else ko "tmp AF10: canary=$(head -c 30 "$T/af-canary.txt")"; fi
-mkmut tmp close.py 'fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(a.md_path)}.", suffix=".tmp", dir=os.path.dirname(a.md_path))
-with os.fdopen(fd, "w", encoding="utf-8") as fh:' 'tmp = a.md_path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as fh:'
+mkmut tmp config.py 'fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(md_path)}.", suffix=".tmp", dir=os.path.dirname(md_path))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:' 'tmp = md_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:'
 AF10b="${AF}16"; EPAF10b=$(mkw "$AF10b" /x/foo-repo); mkdir -p "$T/af-local/shard/$EPAF10b"; echo "CANARY-UNTOUCHED" > "$T/af-canary2.txt"; ln -sfn "$T/af-canary2.txt" "$T/af-local/shard/$EPAF10b/$AF10b.md.tmp"
 af bash "$T/mut-tmp/bin/stk" close --session "$AF10b" --status done >/dev/null 2>&1
 if [ "$(cat "$T/af-canary2.txt")" != "CANARY-UNTOUCHED" ]; then ok "mutation AF10: the predictable name follows the symlink and overwrites the target (AF10 measures the exclusive file)"; else ko "mutation AF10: the mutant did not follow the symlink"; fi
@@ -2108,8 +2108,8 @@ AFMODE=$(fmode "$T/af-local/shard/$EPAF14/$AF14.md"); AFWANT=$(printf '%o' $(( 0
 eq "mode AF13: a new record takes the umask's mode" "$AFMODE" "$AFWANT"
 chmod 640 "$T/af-local/shard/$EPAF14/$AF14.md"; af bash "$STK" close --session "$AF14" --status dropped >/dev/null 2>&1
 eq "mode AF13: a rewritten record keeps its mode" "$(fmode "$T/af-local/shard/$EPAF14/$AF14.md")" "640"
-mkmut mode close.py 'os.chmod(tmp, mode)
-os.replace(tmp, a.md_path)' 'os.replace(tmp, a.md_path)'
+mkmut mode config.py 'os.chmod(tmp, mode)
+    os.replace(tmp, md_path)' 'os.replace(tmp, md_path)'
 chmod 640 "$T/af-local/shard/$EPAF14/$AF14.md"; af bash "$T/mut-mode/bin/stk" close --session "$AF14" --status done >/dev/null 2>&1
 eq "mutation AF13: without the chmod the rewrite leaves mkstemp's 0600 (AF13 measures the chmod)" "$(fmode "$T/af-local/shard/$EPAF14/$AF14.md")" "600"
 
@@ -2411,7 +2411,7 @@ sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v
 AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
 sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
-sed 's/^        elif section == "extracted":$/        else:/' "$STK" > "$AI/mut/bin/stk"
+sed -e 's/^        elif section == "extracted":$/        else:/' -e 's/^                break$/                pass/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
 # AI5: the documented query is bounded: dated rows newest first, 20 rows, short pieces, and it says what it cut
 AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
@@ -3026,6 +3026,168 @@ echo /store/ > "$ALR/.gitignore"; al note --session al-new --allow-unknown --kin
 alfailed "publish AL7: a canon its repository ignores is exit 1, not a commit without the new records"
 ALR="$AL/plain"; mkdir -p "$ALR/store"; alpub env GIT_CEILING_DIRECTORIES="$AL"
 if [ "$ALRC" = 0 ] && has "$ALO" "not in a git repo, commit skipped"; then ok "publish AL7: control, a canon outside git is still a notice, exit 0"; else ko "publish AL7: plain: rc=$ALRC $ALO"; fi
+
+echo "== AN: writes that lose data (issues 57, 54, 16, 17): headings inside a note, a record only the canon has, two writers at once, a reindex under a reader =="
+AN="$T/an"; ANS="$AN/local/shard"; ANP="$AN/claude/projects/-an"; mkdir -p "$ANP" "$AN/claude/sessions"
+ANENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AN/local" STK_CANON_PATH="$AN/canon" CLAUDE_DIR="$AN/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+an(){ ANENV bash "${ANSTK:-$STK}" "$@" 2>&1; }
+annotes(){ sed -n '/^## user_notes$/,$p' "$1" | sed 1d; }
+# anmut <name> <file under the copy> <sed script>: as almut above, the copy is used until `unset ANSTK`
+anmut(){ mkdir -p "$AN/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AN/m-$1/helpers"; cp "$STK" "$AN/m-$1/bin/stk"; cp "$AN/m-$1/$2" "$AN/before"; sedi "$3" "$AN/m-$1/$2"
+    if cmp -s "$AN/before" "$AN/m-$1/$2"; then ko "mutation AN: sed $1 changed nothing"; fi; ANSTK="$AN/m-$1/bin/stk"; }
+antr(){ printf '{"type":"user","cwd":"/an","timestamp":"2026-12-01T08:00:00Z","uuid":"u1"%s}\n' "${2:-}" > "$ANP/$1.jsonl"; }
+# anmerge <sid>: a merge of a digest of that session, as the pass runs it
+anmerge(){ andigest "$1"; ANENV $PY "${ANH:-$H}/merge.py" "$AN/dg-$1.jsonl" 2>&1; }
+andigest(){ printf '{"session_id":"%s","encoded_project":"-an","project":"an","project_path":"/an","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u1","n_events":1}\n' "$1" > "$AN/local/manifest.jsonl"
+    printf '{"session_id":"%s","goal":"the goal","summary":"s","open":[],"proposed_status":"active"}\n' "$1" > "$AN/dg-$1.jsonl"; }
+# AN1: a note of several lines takes one line of the record; the event keeps it as typed
+antr an1; ANTEXT=$'before\n## Plan\r\n  open: the door\xe2\x80\xa8last'
+an note --session an1 --kind past "$ANTEXT" >/dev/null; an note --session an1 --kind past "a later note" >/dev/null
+eq "note AN1: one line in the record" "$(annotes "$ANS/-an/an1.md" | sed 's/^- [0-9-]* //;s/  <!-- nid:.*//')" $'(past): before ## Plan open: the door last\n(past): a later note'
+eq "note AN1: the event keeps the text as typed" "$(jq -rs 'map(select(.session_id=="an1"))[0].text' "$AN/local/shard/events.jsonl")" "$ANTEXT"
+an note --session an1 --kind past 'two  spaces: "kept" \n $x' >/dev/null
+if grep -qF '(past): two  spaces: "kept" \n $x  <!-- nid:' "$ANS/-an/an1.md"; then ok "note AN1: control, a one-line text is written as it is"; else ko "note AN1: $(tail -1 "$ANS/-an/an1.md")"; fi
+# AN2: a record an older version wrote: all that follows the heading of the notes stays, whoever rewrites it
+ANOLD=$'- 2026-12-27 (past): before\n## Plan\nafter\x0cthe \xe2\x80\xa8## heading\n\n## user_notes\n## extracted\ngoal: not the goal\n- 2026-12-27 (past): a later note  <!-- nid:2 -->'
+anold(){ mkdir -p "$ANS/-an"; printf -- '---\nsession_id: %s\nstatus: unknown\nstatus_source: auto\n---\n## extracted\ngoal: the goal\n\n## user_notes\n%s\n' "$1" "$ANOLD" > "$ANS/-an/$1.md"; }
+antr an2
+anold an2; an close --session an2 --status done >/dev/null; eq "notes AN2: close keeps them" "$(annotes "$ANS/-an/an2.md")" "$ANOLD"
+eq "notes AN2: ... and the digest above them" "$(grep -c '^goal: the goal$' "$ANS/-an/an2.md")" "1"
+anold an2; an branch --session an2 --name x --child y >/dev/null; eq "notes AN2: branch keeps them" "$(annotes "$ANS/-an/an2.md")" "$ANOLD"
+antr an3 ',"forkedFrom":{"sessionId":"an2"}'
+anold an3; an branch --register --session an3 >/dev/null; eq "notes AN2: branch --register keeps them" "$(annotes "$ANS/-an/an3.md")|$(fmget_forked "$ANS/-an/an3.md")" "$ANOLD|an2"
+anold an2; anmerge an2 >/dev/null; eq "notes AN2: merge keeps them" "$(annotes "$ANS/-an/an2.md")|$(grep -c '^last_indexed_uuid: u1$' "$ANS/-an/an2.md")" "$ANOLD|1"
+printf -- '---\nsession_id: an2\n---\n## extracted\xc2\xa0\nsummary: s\n\n##  user_notes\xc2\xa0\n%s\n' "$ANOLD" > "$ANS/-an/an2.md"; an close --session an2 --status done >/dev/null
+eq "notes AN2: a heading with stray blanks is still the heading" "$(annotes "$ANS/-an/an2.md")|$(grep -c '^summary: s$' "$ANS/-an/an2.md")" "$ANOLD|1"
+an publish >/dev/null; eq "index AN2: a heading and a goal inside the notes are not the digest's" "$(jq -c 'select(.session_id=="an2")|[.summary,.goal]' "$AN/canon/index.jsonl")" '["s",null]'
+anmut body helpers/config.py 's/^    return tuple(p\[1\]\.rstrip.*$/    return tuple(re.split(r"(?m)^## ", p[1])[0].rstrip("\\n") if len(p) > 1 else "" for p in (head, parts))/'
+anold an2; an close --session an2 --status done >/dev/null; unset ANSTK
+eq "mutation AN2: a heading that ends the notes loses the rest" "$(annotes "$ANS/-an/an2.md")" "- 2026-12-27 (past): before"
+# AN3: a record that only the canon has is restored before the write, for every writer
+# anlost <sid>: publishes a full record of that session, then takes it from the staging
+anlost(){ rm -rf "$AN/local/shard" "$AN/local/canon" "$AN/canon"; antr "$1" "${2:-}"; an note --session "$1" --kind past "old note" >/dev/null; an close --session "$1" --status done --summary "old summary" >/dev/null
+    an publish >/dev/null; an sync pull >/dev/null; rm "$ANS/-an/$1.md"; }
+# ankept <test> <sid>: after a publish the canon still has the note and the summary
+ankept(){ an publish >/dev/null; eq "$1" "$(grep -c 'old note' "$AN/canon/testnode/-an/$2.md")|$(grep -c '^summary: old summary$' "$AN/canon/testnode/-an/$2.md")" "1|1"; }
+anlost an4; chmod 640 "$AN/canon/testnode/-an/an4.md"; ANO=$(an close --session an4 --status dropped)
+eq "restore AN3: close finds the record, its status and its mode" "$(printf '%s\n' "$ANO" | grep '^{' | jq -c '[.created,.prev_status]')|$(fmode "$ANS/-an/an4.md")" '[false,"done"]|640'
+if has "$ANO" "an4: not in the staging, record restored from $AN/canon/testnode/-an/an4.md"; then ok "restore AN3: ... and says where it took it from"; else ko "restore AN3: message: $ANO"; fi
+ankept "restore AN3: close loses nothing" an4
+anlost an4; an note --session an4 --kind past "new note" >/dev/null; ankept "restore AN3: note loses nothing" an4; eq "restore AN3: ... and adds its own" "$(grep -c 'new note' "$AN/canon/testnode/-an/an4.md")|$(ls -A "$ANS/-an" | grep -c tmp)" "1|0"
+anlost an4; an branch --session an4 --name x --child y >/dev/null; ankept "restore AN3: branch loses nothing" an4
+anlost an5 ',"forkedFrom":{"sessionId":"an4"}'; an branch --register --session an5 >/dev/null; ankept "restore AN3: branch --register loses nothing" an5
+anlost an4; anmerge an4 >/dev/null; eq "restore AN3: merge keeps the notes and the user's status" "$(grep -c 'old note' "$ANS/-an/an4.md")|$(fmget "$ANS/-an/an4.md" status)" "1|done"
+# without a transcript the id is known from the mirror alone, and its folder may be _unindexed (the case of the issue)
+rm -rf "$AN/local/shard" "$AN/local/canon" "$AN/canon"; an note --session an6 --allow-unknown --kind past "old note" >/dev/null; an publish >/dev/null; an sync pull >/dev/null; rm "$ANS/_unindexed/an6.md"
+an close --session an6 --status dropped >/dev/null; an publish >/dev/null; eq "restore AN3: the same under _unindexed" "$(grep -c 'old note' "$AN/canon/testnode/_unindexed/an6.md")" "1"
+# a mirror older than the canon: with the canon on this host the canon is read
+anstale(){ anlost an4; echo "- newer note" >> "$AN/canon/testnode/-an/an4.md"; }
+for i in "close --status dropped" "note --kind past x"; do anstale; an ${i%% *} --session an4 ${i#* } >/dev/null; eq "restore AN3: ${i%% *} takes the canon's record, not an older mirror's" "$(grep -c 'newer note' "$ANS/-an/an4.md")" "1"; done
+for i in "close --status dropped" "note --kind past x"; do anlost an4; rm "$AN/canon/testnode/-an/an4.md"; an ${i%% *} --session an4 ${i#* } >/dev/null; eq "restore AN3: ${i%% *} does not bring back from the mirror a record removed from the canon on this host" "$(grep -c 'old note' "$ANS/-an/an4.md")" "0"; done
+# with ssh canon_path is a path of the host: a local folder of that name is not read, the mirror is
+for i in "close --status dropped" "note --kind past x"; do anstale; ANENV STK_CANON_MODE=ssh STK_CANON_HOST=hubx bash "$STK" ${i%% *} --session an4 ${i#* } >/dev/null 2>&1
+    eq "restore AN3: ${i%% *} with canon_mode=ssh takes the mirror's" "$(grep -c 'old note' "$ANS/-an/an4.md")|$(grep -c 'newer note' "$ANS/-an/an4.md")" "1|0"; done
+antr an7; ANO=$(an note --session an7 --kind past x; an close --session an7 --status done)
+if ! has "$ANO" restored && [ -f "$ANS/-an/an7.md" ]; then ok "restore AN3: control, a new session starts its own record and nothing is said"; else ko "restore AN3: control: $ANO"; fi
+anmut py helpers/config.py 's/^    if os.path.exists(md_path):$/    if True:/'; anlost an4; an close --session an4 --status dropped >/dev/null; unset ANSTK; an publish >/dev/null
+eq "mutation AN3: without the restore close puts an empty record over the full one" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
+anmut sh bin/stk 's/^    _restore_record "$md" "$node"$/    :/'; anlost an4; an note --session an4 --kind past x >/dev/null; unset ANSTK; an publish >/dev/null
+eq "mutation AN3: without the restore note does too" "$(grep -c 'old note' "$AN/canon/testnode/-an/an4.md")" "0"
+# AN4: two writers on one record. slow.py runs a helper with a pause between its read and its write (for
+# hygiene, between the listing and the removal), so that the second writer always lands inside it
+cat > "$AN/slow.py" <<'EOF'
+import os, runpy, sys, time, yaml
+ready, helper = sys.argv[1:3]
+def paused(real):
+    def f(*a, **k):
+        open(ready, "w").close(); time.sleep(3); return real(*a, **k)
+    return f
+yaml.safe_dump = paused(yaml.safe_dump)
+if helper.endswith("hygiene.py"): os.path.relpath = paused(os.path.relpath)
+sys.path.insert(0, os.path.dirname(helper)); sys.argv = sys.argv[2:]; runpy.run_path(helper, run_name="__main__")
+EOF
+# anrace <name> <helper and its arguments, @ is the record> -- <stk command>: its own staging, with the record of
+# session race; the stk command starts when the helper has read the record
+anrace(){ local d="$AN/r-$1" h="$2" a=() i; shift 2; mkdir -p "$d/shard/-an"
+    printf -- '---\nsession_id: race\nnode: testnode\nstatus: unknown\nstatus_source: auto\nname: ""\n---\n## extracted\n\n## user_notes\n%s' "${ANFIRST-- 2026-12-01 (past): first$'\n'}" > "$d/shard/-an/race.md"
+    cp "$AN/local/manifest.jsonl" "$d/"; while [ "$1" != -- ]; do a+=("${1/@/$d/shard/-an/race.md}"); shift; done; shift
+    ANENV STK_LOCAL="$d" $PY "$AN/slow.py" "$d/ready" "${ANH:-$H}/$h" "${a[@]}" > "$d/out1" 2>&1 & i=$!
+    while [ ! -e "$d/ready" ] && kill -0 "$i" 2>/dev/null; do sleep 0.02; done
+    ANENV STK_LOCAL="$d" bash "${ANSTK:-$STK}" "$@" > "$d/out2" 2>&1; wait "$i"; }
+antr race ',"forkedFrom":{"sessionId":"an4"}'; andigest race; ANID=(--session race --node testnode)
+anraces(){ rm -rf "$AN"/r-*
+    anrace close close.py @ --status done "${ANID[@]}" -- note --session race --kind past second &
+    anrace stub stub.py @ --forked-from an4 "${ANID[@]}" -- note --session race --kind past second &
+    anrace merge merge.py "$AN/dg-race.jsonl" -- note --session race --kind past second &
+    anrace merge-close merge.py "$AN/dg-race.jsonl" -- close --session race --status done &
+    anrace close-close close.py @ --status done --add-tag one "${ANID[@]}" -- close --session race --status done --add-tag two &
+    ANFIRST="" anrace hygiene hygiene.py --apply -- note --session race --kind past second &
+    wait; }
+anr(){ cat "$AN/r-$1/shard/-an/race.md" 2>/dev/null; }
+anraces
+for i in close stub merge; do eq "lock AN4: a note written while $i.py rewrites the record is kept" "$(anr $i | grep -cE '\): first$|\): second  <')|$(anr $i | grep -cE '^status: done$|^forked_from: \{node|^goal: the goal$')" "2|1"; done
+eq "lock AN4: a close while merge.py rewrites the record is kept" "$(anr merge-close | grep -cE '^status: done$|^status_source: user$|^goal: the goal$')" "3"
+eq "lock AN4: two closes at once keep both tags" "$(anr close-close | grep '^tags:')" "tags: [one, two]"
+eq "lock AN4: hygiene does not remove a stub that a note has just filled" "$(anr hygiene | grep -c '): second  <')" "1"
+# without the lock, on either side, the first writer wins over the second
+cp -R "$(cd "$H" && pwd)" "$AN/m-h"; sedi 's/^            fcntl.flock(fh, .*$/            pass/' "$AN/m-h/config.py"
+ANH="$AN/m-h"; anmut nolock bin/stk 's/^    _staging_lock || exit 1 .*$/    :/'; sedi 's/^            fcntl.flock(fh, .*$/            pass/' "$AN/m-nolock/helpers/config.py"; anraces; unset ANH ANSTK
+for i in close stub merge; do eq "mutation AN4: without the lock $i.py loses the note" "$(anr $i | grep -c '): second  <')" "0"; done
+eq "mutation AN4: ... merge.py the close, and close.py the tag of the other one" "$(anr merge-close | grep -c '^status: done$')|$(anr close-close | grep '^tags:')" "0|tags: [one]"
+# many at once, no pause
+antr an8; an note --session an8 --kind past n0 >/dev/null
+for i in 1 2 3 4 5 6 7 8; do an note --session an8 --kind past "n$i" >/dev/null & an close --session an8 --status done --add-tag "t$i" >/dev/null & done; wait
+eq "lock AN4: eight notes and eight closes at once, all there" "$(grep -c '^- .*): n[0-8]  <' "$ANS/-an/an8.md")|$(grep '^tags:' "$ANS/-an/an8.md" | tr -cd t | wc -c | tr -d ' ')" "9|9"
+# AN5: a lock that does not come free: exit 1, said, nothing written; a holder that is killed leaves nothing behind
+antr an9; an note --session an9 --kind past n0 >/dev/null   # a second record for the usage step to measure
+cp "$ANS/-an/an8.md" "$AN/an8.before"; cp "$ANS/events.jsonl" "$AN/ev.before"; andigest an8; rm -f "$AN/held"
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f,2); open(sys.argv[2],"w").close(); time.sleep(60)' "$AN/local/shard.lock" "$AN/held" & ANPID=$!
+while [ ! -e "$AN/held" ] && kill -0 "$ANPID" 2>/dev/null; do sleep 0.02; done
+anbusy(){ local rc=0 o; o=$("${@:2}" 2>&1) || rc=$?; if [ "$rc" = 1 ] && has "$o" "another stk process holds $AN/local/shard.lock" && cmp -s "$AN/an8.before" "$ANS/-an/an8.md" && cmp -s "$AN/ev.before" "$ANS/events.jsonl"; then ok "lock AN5: $1 gives up, says why and writes nothing"; else ko "lock AN5: $1: rc=$rc $o"; fi; }
+export STK_LOCK_WAIT=0.2
+anbusy note an note --session an8 --kind past late; anbusy close an close --session an8 --status dropped; anbusy branch an branch --session an8 --name x --child y; anbusy merge anmerge an8
+printf -- '---\nsession_id: an-empty\nstatus: unknown\n---\n## extracted\n\n## user_notes\n' > "$ANS/-an/an-empty.md"; anbusy hygiene an hygiene --apply; eq "lock AN5: ... and the stub is still there" "$(ls "$ANS/-an" | grep -c an-empty)" "1"; rm "$ANS/-an/an-empty.md"
+ANRC=0; ANO=$(an publish) || ANRC=$?
+if [ "$ANRC" = 0 ] && [ "$(printf '%s\n' "$ANO" | grep -c 'not measured: TimeoutError')" = 1 ] && cmp -s "$AN/an8.before" "$ANS/-an/an8.md" && has "$ANO" "index.jsonl:"; then ok "lock AN5: publish waits once, says it and goes on without the usage"; else ko "lock AN5: publish: rc=$ANRC $ANO"; fi
+unset STK_LOCK_WAIT
+{ kill -9 "$ANPID"; wait "$ANPID"; } 2>/dev/null
+STK_LOCK_WAIT=0.2 an note --session an8 --kind past late >/dev/null; eq "lock AN5: the lock of a killed process is free" "$(grep -c '): late  <' "$ANS/-an/an8.md")" "1"
+# what a writer killed before its rename leaves behind stays out of the canon
+: > "$ANS/-an/.an8.md.Ab12Cd.tmp"; an publish >/dev/null; eq "publish AN5: the temporary file of a killed writer is not published, the record is" "$(ls -A "$AN/canon/testnode/-an" | grep 'an8')" "an8.md"
+# AN6: who reads the index during a reindex sees it whole. The fake uv puts a pause in front of the script of
+# the index: at its second row it writes its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
+rm -rf "$AN/local" "$AN/canon" "$AN/repo"; mkdir -p "$AN/bin" "$AN/repo/store"; for i in 1 2 3; do an note --session "an-i$i" --allow-unknown --kind past x >/dev/null; done
+cat > "$AN/pause.py" <<EOF
+import json, os, time
+real, calls = json.dumps, []
+def dumps(*a, **k):
+    calls.append(1)
+    if len(calls) == 2:
+        with open("$AN/ready.tmp", "w") as fh: fh.write(str(os.getpid()))
+        os.replace("$AN/ready.tmp", "$AN/ready"); time.sleep(float(os.environ["STK_TEST_PAUSE"]))
+    if os.environ.get("STK_TEST_FAIL"): raise OSError("planted")
+    return real(*a, **k)
+json.dumps = dumps
+EOF
+printf '#!/usr/bin/env bash\ncat "%s" - | "%s" "$@"\n' "$AN/pause.py" "$(command -v uv)" > "$AN/bin/uv"; chmod +x "$AN/bin/uv"
+anrepo(){ ANENV STK_CANON_GIT=auto STK_CANON_PATH="$AN/repo/store" "$@"; }
+anidx(){ rm -f "$AN/ready"; anrepo env STK_TEST_PAUSE="$1" PATH="$AN/bin:$PATH" bash "${ANSTK:-$STK}" index >/dev/null 2>&1 & ANPID=$!; while [ ! -e "$AN/ready" ] && kill -0 "$ANPID" 2>/dev/null; do sleep 0.02; done; }
+ansee(){ jq -r .session_id "$AN/repo/store/index.jsonl" 2>/dev/null | sort | tr '\n' ' '; }
+antmp(){ ls -A "$AN/repo/store" | grep -c 'tmp$'; }
+git -C "$AN/repo" init -q; git -C "$AN/repo" config user.email t@t; git -C "$AN/repo" config user.name t
+anrepo bash "$STK" publish --no-push >/dev/null 2>&1; chmod 640 "$AN/repo/store/index.jsonl"
+an note --session an-i4 --allow-unknown --kind past x >/dev/null; anrepo bash "$STK" sync publish >/dev/null
+anidx 1; eq "index AN6: during a reindex the reader sees the whole previous index" "$(ansee)" "an-i1 an-i2 an-i3 "
+wait "$ANPID"; eq "index AN6: ... then the whole new one, with the same mode and no temporary file" "$(ansee)|$(fmode "$AN/repo/store/index.jsonl")|$(antmp)" "an-i1 an-i2 an-i3 an-i4 |640|0"
+anidx 60; { kill -9 "$(cat "$AN/ready")"; wait "$ANPID"; } 2>/dev/null
+eq "index AN6: a reindex killed midway leaves the index whole" "$(ansee)|$(antmp)" "an-i1 an-i2 an-i3 an-i4 |1"
+anrepo bash "$STK" publish --no-push >/dev/null 2>&1; eq "index AN6: ... and publish neither commits nor indexes the file it left" "$(git -C "$AN/repo" ls-files | grep -c tmp)|$(git -C "$AN/repo" status --short | grep -c .)|$(ansee)" "0|0|an-i1 an-i2 an-i3 an-i4 "
+anrepo bash "$STK" sync pull >/dev/null; eq "index AN6: ... nor does pull copy it into the mirror" "$(ls -A "$AN/local/canon" | grep -c 'tmp$')|$(jq -s length "$AN/local/canon/index.jsonl")" "0|4"
+ANG=$($PY -c 'import os; print(next((g for g in os.getgroups() if g != os.getegid()), ""))')
+if [ -n "$ANG" ] && chgrp "$ANG" "$AN/repo/store/index.jsonl" 2>/dev/null; then anrepo bash "$STK" index >/dev/null 2>&1; eq "index AN6: a reindex keeps the group" "$($PY -c 'import os,sys; print(os.stat(sys.argv[1]).st_gid)' "$AN/repo/store/index.jsonl")" "$ANG"; else skip "index AN6: the group (this account has one only)"; fi
+rm -f "$AN/repo/store"/index.jsonl.*.tmp; STK_TEST_FAIL=1 anidx 0; wait "$ANPID"; eq "index AN6: a reindex that fails exits non-zero, keeps the index and removes its file" "$?|$(ansee)|$(antmp)" "1|an-i1 an-i2 an-i3 an-i4 |0"
+anmut place bin/stk 's/^tmp = f"{out}.{os.getpid()}.tmp"$/tmp = out/'; anidx 1; ANO=$(ansee); wait "$ANPID"; unset ANSTK
+if [ "$ANO" != "an-i1 an-i2 an-i3 an-i4 " ]; then ok "mutation AN6: written in place, the reader sees part of it"; else ko "mutation AN6: $ANO"; fi
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

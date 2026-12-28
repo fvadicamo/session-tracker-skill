@@ -221,6 +221,9 @@
 #                   (the machine name is not the slug): set `node` in the config (`stk init --node`).
 #   STK_CANON_LOCK  lockfile to serialize concurrent index/publish from several
 #                   sessions. Default: $STK_CANON_PATH/.stk.lock (on the canon)
+#   STK_LOCK_WAIT   seconds a writer of a record (close, note, branch, merge, hygiene) waits for
+#                   another one before giving up, exit 1, without writing it. Default: 10. publish
+#                   waits as long, then goes on and leaves the token usage to the next one.
 #   STK_PRIMARY_CHECK_TTL  seconds of validity of the cache of the remote side of
 #                   `primary-check` (the local side is never cached). Default: 1800.
 #   CLAUDE_DIR      Claude Code's home (sessions, projects, settings.json, plugin records).
@@ -605,6 +608,40 @@ cmd_scan() {
     done
 }
 
+# _staging_lock: takes, on descriptor 9 of the caller's subshell, the lock that every writer of a record of
+# the staging holds from its read to its write. The subshell keeps it until it ends, however it ends.
+# Exit 1, with the reason, when another process keeps it for STK_LOCK_WAIT seconds. Same lock as
+# lock_staging() in helpers/config.py; python3 and not flock(1), which macOS does not have.
+_staging_lock() {
+    python3 -ISc '
+import fcntl, os, sys, time
+wait = float(os.environ.get("STK_LOCK_WAIT") or 10)
+end = time.monotonic() + wait
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+    except BlockingIOError:
+        if time.monotonic() >= end:
+            sys.exit("stk: another stk process holds %s for more than %g s: nothing written, run it again" % (sys.argv[1], wait))
+        time.sleep(0.01)
+    except OSError:
+        break
+' "$STK_LOCAL/shard.lock"
+}
+
+# _restore_record <md> <node>: a record that the staging lost and the canon has goes back in its place
+# before `note` writes. Same rule as restore_record() in helpers/config.py, for the writers in Python.
+_restore_record() {
+    local md="$1" root="$STK_LOCAL/canon" src tmp
+    [[ ! -f "$md" ]] || return 0
+    [[ "$STK_CANON_MODE" != local ]] || root="$STK_CANON_PATH"
+    src="$root/$2/${md#"$SHARD"/}"
+    [[ -f "$src" ]] || return 0
+    tmp="${md%/*}/.${md##*/}.$$.tmp"
+    cp "$src" "$tmp" && mv -f "$tmp" "$md" || die "cannot restore $md from $src"
+    echo "[stk] $(basename "$md" .md): not in the staging, record restored from $src" >&2
+}
+
 # ---- subcommand: note -------------------------------------------------------
 cmd_note() {
     _paths_check   # a relative path in config stops every writer before it writes
@@ -636,12 +673,15 @@ cmd_note() {
     ts=$(iso_now); day=$(date -u +%Y-%m-%d)
 
     mkdir -p "$SHARD/$encoded"
+    local md="$SHARD/$encoded/$sid.md"
+    (
+    _staging_lock || exit 1   # before the event too: a note that could not be written leaves no half
+    _restore_record "$md" "$node"
     jq -nc --arg ts "$ts" --arg id "$id" --arg node "$node" --arg sid "$sid" \
            --arg kind "$kind" --arg text "$text" \
        '{ts:$ts,id:$id,node:$node,event:"note",session_id:$sid,kind:$kind,text:$text}' \
        >> "$SHARD/events.jsonl"
 
-    local md="$SHARD/$encoded/$sid.md"
     if [[ ! -f "$md" ]]; then
         {
           echo "---"
@@ -658,7 +698,13 @@ cmd_note() {
           echo "## user_notes"
         } > "$md"
     fi
+    # one note, one line: the readers of the record take a second line for a heading or a field. The
+    # event keeps the text as typed. The line breaks are those of one_line() in helpers/config.py.
+    text=$(jq -nr --arg t "$text" '$t | gsub("\\s*[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]\\s*"; " ") | gsub("^\\s+|\\s+$"; "")')
     printf -- '- %s (%s): %s  <!-- nid:%s -->\n' "$day" "$kind" "$text" "$id" >> "$md"
+    ) 9>>"$STK_LOCAL/shard.lock"
+    # `set -e` of bash 3.2 does not stop on a failed subshell; and not `|| exit`, which would turn it off inside
+    [[ $? -eq 0 ]] || exit 1
     echo "[stk] note ($kind) recorded on $node:$sid"
 }
 
@@ -704,9 +750,11 @@ cmd_link() {
 # among concurrent sessions, and -au protects the more recent local changes
 # not yet published (close/note/branch) from the clobber of the older canon.
 # (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
-# nobody edits it locally.)
+# nobody edits it locally. Without the temporary file of a reindex: renamed during the
+# transfer, it would make rsync exit 24.)
 # <node>/events/ (the event log split per session, see publish) belongs to the canon: neither
-# direction carries it, or a stale copy in the staging would overwrite the canon's shards.
+# direction carries it, or a stale copy in the staging would overwrite the canon's shards. Nor does
+# publish carry `.*.tmp`, what a writer of a record killed before its rename leaves behind.
 # _rq <value>: quotes a value for the shell on the canon host (every piece of canon_path, the
 # lock and the commit message that goes into an ssh command string): a path with a space or
 # a `;` must reach the host as one word and never as a second command. A leading `~/` stays
@@ -733,11 +781,11 @@ cmd_sync() {
         case "$mode" in
             pull)    _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$canon" "$SHARD/"
                      mkdir -p "$STK_LOCAL/canon"
-                     _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+                     _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
                      if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
                          mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
                      fi;;
-            publish) _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
+            publish) _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
             both)    cmd_sync pull; cmd_sync publish;;
             *) die "sync: invalid mode '$mode' (pull|publish|both)";;
         esac
@@ -764,7 +812,7 @@ cmd_sync() {
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
                  esac
                  mkdir -p "$STK_LOCAL/canon"
-                 _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+                 _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
                  mkdir -p "$(dirname "$STK_NAMING_MAP")"
                  # the map is optional on the canon: a missing one is not an error, a failed transfer is
                  probe=0; _canon_probe "$STK_CANON_PATH/naming-map.yaml" || probe=$?
@@ -774,7 +822,7 @@ cmd_sync() {
                      3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
                      *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
                  esac;;
-        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
+        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
         both)    cmd_sync pull; cmd_sync publish;;
         *) die "sync: invalid mode '$mode' (pull|publish|both)";;
     esac
@@ -866,6 +914,8 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     for ln in (parts[2] if len(parts) > 2 else "").splitlines():
         if ln.startswith("## "):
             section = ln[3:].strip()
+            if section == "user_notes":   # the last section: a heading below it is text of a note
+                break
         elif section == "extracted":
             k, sep, v = ln.partition(":")
             if sep and k in ("goal", "summary") and v.strip():
@@ -874,9 +924,24 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
 rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)
-with open(out, "w", encoding="utf-8") as fh:
-    for _, r in rows:
-        fh.write(json.dumps(r, ensure_ascii=False, default=_enc) + "\n")
+# a temporary file and a rename: who reads the index meanwhile sees the old one or the new one, whole.
+# The name is one that the .gitignore of publish covers: a killed run leaves the file behind.
+tmp = f"{out}.{os.getpid()}.tmp"
+try:
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for _, r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False, default=_enc) + "\n")
+    if os.path.exists(out):   # other accounts may read a shared canon: the group and the mode stay
+        st = os.stat(out)
+        try:
+            os.chown(tmp, -1, st.st_gid)
+        except OSError:   # a group this account is not in
+            pass
+        os.chmod(tmp, st.st_mode & 0o777)
+    os.replace(tmp, out)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
 print(f"[stk] index.jsonl: {len(rows)} sessions -> {out}")
 PY
 )

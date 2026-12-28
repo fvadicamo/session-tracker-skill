@@ -44,6 +44,22 @@ All notable changes to this project are documented here. The format follows
 - `publish` with `canon_git=auto` exits 1 and says that nothing is committed when `git add` fails; before,
   it said "no changes to commit" and exited 0. The same when git cannot open the canon's repository
   (it read as "not in a git repo") or cannot answer the check on `.gitattributes` (#52).
+- A note with a line that starts with `## ` no longer makes the next `close`, `branch` or `merge` drop
+  the rest of that note and every later one (#57). `note` writes its text on one line of the record, the
+  event keeps it as typed; in the records already written, all that follows `## user_notes` is notes.
+- `close`, `note`, `branch` and `merge` on a session whose record is in the canon and no longer in this
+  node's staging restore it and say so, instead of starting an empty one that the next `publish` put
+  over the full one (#54). It comes from the canon itself with `canon_mode=local`, from the mirror of the
+  last `sync pull` with `ssh`.
+- Two commands that write the same record at the same moment no longer lose what the first one wrote
+  (#16). `close`, `note`, `branch`, `merge`, the usage step of `publish` and `hygiene --apply` hold one
+  lock, `<data_dir>/shard.lock`, from the read to the write; it needs no `flock` program, and a killed
+  process releases it. If it does not come free in 10 seconds (`STK_LOCK_WAIT`) the command says so and
+  exits 1 without writing the record; `publish` goes on and leaves the usage to the next one. `sync pull`
+  does not take the lock. `merge` writes a record whole, no longer in place,
+  and `publish` leaves out the temporary file of a killed writer.
+- `index` replaces `index.jsonl` in one step, so `where` and `dashboard` never read half of it while
+  another session reindexes, and an index that fails midway leaves the previous one (#17). Its mode and group stay.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

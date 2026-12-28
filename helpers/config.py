@@ -137,6 +137,81 @@ def split_frontmatter(raw):
     return parts[1], parts[2]
 
 
+def split_body(body):
+    """-> (extracted, user_notes): the text of the two sections of a record's body, headings and
+    trailing newlines excluded. `## user_notes` is the last section, so all that follows its heading
+    is notes, a line that starts with `## ` included: a rewrite must not drop it. Lines end at \\n
+    alone, or the notes would not come back byte for byte."""
+    import re
+    parts = re.split(r"(?m)^## [^\S\n]*user_notes[^\S\n]*$\n?", body, maxsplit=1)
+    head = re.split(r"(?m)^## [^\S\n]*extracted[^\S\n]*$\n?", parts[0], maxsplit=1)
+    return tuple(p[1].rstrip("\n") if len(p) > 1 else "" for p in (head, parts))
+
+
+def lock_staging():
+    """The lock that every writer of a record of the staging holds from its read to its write, or the
+    last of two would drop what the other wrote. Closing the returned file releases it, and so does the
+    end of the process, killed or not: nothing is left behind to clean. One lock for the whole staging,
+    because it is held for a few milliseconds. TimeoutError when another process keeps it for
+    STK_LOCK_WAIT seconds. `_staging_lock` in bin/stk is the same for `note`."""
+    import fcntl, time
+    data_dir = load()["data_dir"]
+    os.makedirs(data_dir, exist_ok=True)
+    fh = open(os.path.join(data_dir, "shard.lock"), "a")
+    wait = float(os.environ.get("STK_LOCK_WAIT") or 10)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise TimeoutError(f"another stk process holds {fh.name} for more than {wait:g} s: record not written, run it again") from None
+            time.sleep(0.01)
+        except OSError:   # a filesystem without locks: the write goes on without, as it did before there was one
+            return fh
+
+
+def write_record(md_path, text):
+    """writes a record whole: a reader sees the old one or the new one"""
+    import tempfile
+    os.makedirs(os.path.dirname(md_path), exist_ok=True)
+    # an exclusive temporary file in the record's folder (mkstemp: created, never followed, so a
+    # pre-existing symlink of a predictable name cannot redirect the write), then an atomic rename
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(md_path)}.", suffix=".tmp", dir=os.path.dirname(md_path))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    # mkstemp creates 0600: a rewritten record keeps the mode it had, a new one takes the umask's
+    # (a shared canon is read by other accounts after rsync -a)
+    try:
+        mode = os.stat(md_path).st_mode & 0o777
+    except FileNotFoundError:
+        umask = os.umask(0); os.umask(umask)
+        mode = 0o666 & ~umask
+    os.chmod(tmp, mode)
+    os.replace(tmp, md_path)
+
+
+def restore_record(md_path, node):
+    """a record that the staging lost and the canon has goes back in its place, or the caller would
+    start an empty one and the next publish would put it over the full one. From the canon itself when
+    it is on this host (what it no longer has was removed on purpose), otherwise from the mirror, as old
+    as the last `sync pull`. `_restore_record` in bin/stk is the same for `note`."""
+    import shutil, sys
+    if os.path.exists(md_path):
+        return
+    cfg = load()
+    project, name = os.path.split(md_path)
+    root = cfg["canon_path"] if cfg["canon_mode"] == "local" else os.path.join(cfg["data_dir"], "canon")
+    src = os.path.join(root, node, os.path.basename(project), name)
+    if os.path.isfile(src):
+        os.makedirs(project, exist_ok=True)
+        tmp = os.path.join(project, f".{name}.{os.getpid()}.tmp")
+        shutil.copy(src, tmp)
+        os.replace(tmp, md_path)
+        print(f"[stk] {name[:-3]}: not in the staging, record restored from {src}", file=sys.stderr)
+
+
 def one_line(text):
     """a value of `## extracted` on the one line its readers take: they stop at the end of the line,
     and a second line that starts with `## ` or `open:` would read as a heading or as a field."""
