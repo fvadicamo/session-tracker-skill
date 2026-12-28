@@ -16,8 +16,15 @@ All notable changes to this project are documented here. The format follows
 - `stk doctor` says how many open sessions of this node are about to lose their transcript, and the nearest date (#50):
   Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), and then the session can be neither
   resumed nor scanned. It counts the sessions within 7 days of the limit that are not closed, except those where a pass
-  found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. If a settings file cannot be read
+  found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. The period is read from the settings in effect, `.claude/settings.local.json` of the main checkout included. If a settings file cannot be read
   or has a value that is not valid, it says so instead of assuming 30.
+- `hook_transcript_expiry` in the config (`STK_HOOK_TRANSCRIPT_EXPIRY`), off by default: the `SessionStart` hook names the open sessions of the
+  current project that are within 7 days of losing their transcript, with the date and the ways out (#50). With nothing to say it adds nothing.
+  `stk dashboard --triage` gives the date for every session of this node that can be resumed; `stk dashboard` does not, because it runs where the canon is and
+  the date depends on the file and on the settings of the node of the session.
+- `hook_memory_index` in the config (`STK_HOOK_MEMORY_INDEX`), off by default: the hook says when the `MEMORY.md` of the project is near or over what
+  Claude Code loads of it, 200 lines or 25,000 characters (#33). Past that the end of the index does not reach a session, and only Claude is told.
+  `stk doctor` has a line `memory_index` for the project of the current folder, whatever the key is. When there is no index to look at, both say so: the hook in its log.
 - `stk edit (--current | --session <id>)` with `--name`, `--add-tag`, `--add-link` gives a session its name, tags and links and
   leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
   The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
