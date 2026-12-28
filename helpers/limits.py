@@ -15,6 +15,7 @@ import argparse, glob, json, os, re, signal, sys, time, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
 
+HOME = os.path.realpath(stkconfig.HOME)
 MANAGED_DIR = "/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code"
 # `entrypoint` of the lines that Claude Desktop and Cowork write. The cleanup keeps a transcript when the first one
 # in its first 64 KiB, or the last one in its last 64 KiB, is among these: a line that does not fit there whole does
@@ -59,7 +60,7 @@ def project_files(cwd):
     alone, settings.local.json from the main checkout too"""
     main = main_folder(cwd)
     return [os.path.join(cwd, ".claude", "settings.json"), os.path.join(cwd, ".claude", "settings.local.json"),
-            *([os.path.join(main, ".claude", "settings.local.json")] if main not in (os.path.realpath(cwd), stkconfig.HOME) else [])]
+            *([os.path.join(main, ".claude", "settings.local.json")] if main not in (os.path.realpath(cwd), HOME) else [])]
 
 
 def read_settings(path):
@@ -109,7 +110,7 @@ def field(frontmatter, key):
     """a field of a record that holds one word or one line, read without yaml"""
     m = re.search(rf"(?m)^{key}:[ \t]+(.*?)[ \t]*$", frontmatter)
     v = m[1] if m and m[1] not in ("null", "~") else ""
-    return v[1:-1].replace("''", "'") if v[:1] == "'" else v.strip('"')
+    return v[1:-1].replace("''", "'") if v[:1] == "'" else v[1:-1] if v[:1] == '"' else v
 
 
 def read_open(records):
@@ -127,7 +128,7 @@ def read_open(records):
         if not parts:
             found = found or ""
             continue
-        if field(parts[0], "status") in ("done", "dropped", "superseded"):
+        if field(parts[0], "status").partition(" ")[0] in ("done", "dropped", "superseded"):
             return None
         extracted, notes = stkconfig.split_body(parts[1])
         if "open: []" not in extracted.splitlines() or "(future):" in notes:
@@ -173,7 +174,7 @@ def expiring(home, shard, days, desktop_days, until, project=None):
     With `project`, a main_folder, only its sessions, those of its worktrees and subfolders included."""
     old = {sid: (w, p) for sid, (w, p) in transcripts(home).items() if w + days * 86400 <= until}
     records, folders, out = {}, {}, []
-    within = project + os.sep if project and project != stkconfig.HOME and os.path.exists(os.path.join(project, ".git")) else None
+    within = project + os.sep if project and project != HOME and os.path.exists(os.path.join(project, ".git")) else None
     for path in glob.iglob(os.path.join(glob.escape(shard), "*", "*.md")) if old else ():
         records.setdefault(os.path.basename(path)[:-3], []).append(path)
     for sid, (written, path) in old.items():
