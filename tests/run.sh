@@ -166,9 +166,9 @@ mkdigest(){ cat > "$T/dg.jsonl" <<EOF
 {"session_id":"$SID","lang":"it","goal":"g","summary":"$1","done":[],"open":["x"],"decisions":[],"internal_branches":[],"pilot_candidates":[],"proposed_status":"active","tags":["$2"]}
 EOF
 }
-mkmanifest "auto-name-1"; mkdigest "s1" "t-auto"
+mkmanifest "wip-auto-name-1"; mkdigest "s1" "t-auto"
 $PY "$H/merge.py" "$T/dg.jsonl" >/dev/null 2>&1
-eq "merge: auto name from custom_title" "$(fmget "$MD" name)" "auto-name-1"
+eq "merge: auto name from custom_title, without its wip-" "$(fmget "$MD" name)" "auto-name-1"
 eq "merge: name_source auto"          "$(fmget "$MD" name_source)" "auto"
 eq "merge: class default task"        "$(fmget "$MD" class)" "task"
 
@@ -250,13 +250,14 @@ if printf '%s' "$OUTHC" | grep -q $'\033'; then ok "dashboard: FORCE_COLOR propa
 echo "== I: stk branch (trunk checkpoint + child register) =="
 SIDP=44444444-0000-0000-0000-000000000004
 mkdir -p "$CLAUDE_DIR/projects/-trunk"; echo '{"type":"user","cwd":"/trunk","uuid":"u1"}' > "$CLAUDE_DIR/projects/-trunk/$SIDP.jsonl"
-bash "$STK" branch --session "$SIDP" --name "trunk-name" --child "child-name" --add-tag t-branch >/dev/null 2>&1
+bash "$STK" branch --session "$SIDP" --name "trunk-name-fix" --child "wip-trunk-child-check" --add-tag t-branch > "$T/branch.out" 2>&1
 MDP="$STK_LOCAL/shard/-trunk/$SIDP.md"
 if [ -f "$MDP" ]; then ok "branch: checkpoint creates the trunk record"; else ko "branch: trunk record not created"; fi
 eq "branch: trunk status branched"    "$(fmget "$MDP" status)" "branched"
 eq "branch: trunk status_source user" "$(fmget "$MDP" status_source)" "user"
 eq "branch: trunk name_source user"   "$(fmget "$MDP" name_source)" "user"
-eq "branch: trunk name"               "$(fmget "$MDP" name)" "trunk-name"
+eq "branch: trunk name"               "$(fmget "$MDP" name)" "trunk-name-fix"
+eq "branch: the titles it proposes both carry wip-, once" "$(grep -E '^  /(rename|branch) ' "$T/branch.out" | tr '\n' '|')" "  /rename wip-trunk-name-fix|  /branch wip-trunk-child-check|"
 if fmhas "$MDP" tags t-branch; then ok "branch: tag on the trunk"; else ko "branch: tag missing"; fi
 if jq -e --arg s "$SIDP" 'select(.session_id==$s and .event=="status_change" and .to=="branched")' "$STK_LOCAL/shard/events.jsonl" >/dev/null 2>&1; then ok "branch: status_change -> branched in events"; else ko "branch: status_change missing"; fi
 
@@ -265,13 +266,13 @@ SIDF=55555555-0000-0000-0000-000000000005
 PARENT44=44444444-0000-0000-0000-000000000004
 cat > "$CLAUDE_DIR/projects/$EPF/$SIDF.jsonl" <<EOF
 {"type":"user","timestamp":"2026-06-11T08:00:00Z","cwd":"/pf","forkedFrom":{"sessionId":"$PARENT44","messageUuid":"m1"}}
-{"type":"custom-title","customTitle":"child-name","sessionId":"$SIDF"}
+{"type":"custom-title","customTitle":"wip-child-name","sessionId":"$SIDF"}
 EOF
 bash "$STK" branch --register --session "$SIDF" >/dev/null 2>&1
 MDF="$STK_LOCAL/shard/$EPF/$SIDF.md"
 if [ -f "$MDF" ]; then ok "branch --register: creates the child stub"; else ko "branch --register: stub not created"; fi
 eq "branch --register: forked_from session_id" "$(fmget_forked "$MDF")" "$PARENT44"
-eq "branch --register: name from the custom-title"  "$(fmget "$MDF" name)" "child-name"
+eq "branch --register: name from the custom-title, without its wip-"  "$(fmget "$MDF" name)" "child-name"
 eq "branch --register: status auto (active)"   "$(fmget "$MDF" status)" "active"
 eq "branch --register: status_source auto"     "$(fmget "$MDF" status_source)" "auto"
 
@@ -1383,6 +1384,35 @@ mkw "${AB}74" /x/foo-repo >/dev/null
 if ABENV PATH="$T/uv-noisy:$PATH" STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$T/xdg-none" bash "$T/mut-err/bin/stk" close --session "${AB}74" --status done --name wip-foo-thing-fix >/dev/null 2>&1; then ok "mutation AB6-inv: with 2>&1 the noisy stderr lets wip- through (the check above measures the capture)"; else ko "mutation AB6-inv: the 2>&1 mutant still refuses wip- with the noisy uv"; fi
 mkw "${AB}75" /x/foo-repo >/dev/null
 if ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$T/xdg-none" bash "$T/mut-err/bin/stk" close --session "${AB}75" --status done --name wip-foo-thing-fix >/dev/null 2>&1; then ko "mutation AB6-inv: control, the 2>&1 mutant with a quiet uv ACCEPTED wip-"; else ok "mutation AB6-inv: control, with a quiet uv the 2>&1 mutant still refuses wip-"; fi
+# BR (issue 29): stk branch gives the names of the trunk and of the child the verdicts of close --name, under each policy.
+# brrun <policy folder> <command and flag> <name> [--force]: exit code, record written or not, message without command and flag
+mkdir -p "$T/br"; cp "$STK_LOCAL/naming-map.yaml" "$T/br/"; BRMD="$T/br/shard/$(mkw "${AB}br" /x/foo-repo)/${AB}br.md"
+brrun(){ local p="$1" how="$2" n="$3" sid="${AB}br" rc=0 e; shift 3; rm -rf "$T/br/shard"
+  case "$how" in close) set -- close --session "$sid" --name "$n" "$@";; trunk) set -- branch --session "$sid" --name "$n" "$@";; child) set -- branch --session "$sid" --child "$n" "$@";; esac
+  e=$(ABENV STK_LOCAL="$T/br" XDG_CONFIG_HOME="$T/$p" bash "${BRSTK:-$STK}" "$@" 2>&1 >"$T/br/out") || rc=$?
+  printf '%s %s %s\n' "$rc" "$(if [ -e "$BRMD" ]; then echo written; else echo nothing; fi)" "$(printf '%s' "$e" | sed -E 's/(close|branch): /X: /; s/--(name|child) /F /')"; }
+brsame(){ local c t; c=$(brrun "$1" close "${@:2}"); t=$(brrun "$1" trunk "${@:2}"); if [ "$c" = "$t" ]; then ok "branch BR1: --name '$2' has the verdict of close (${*:1:1}${3:+ $3}: ${c:0:9})"; else ko "branch BR1: --name '$2' ($1 ${3:-}): close [$c] branch [$t]"; fi
+  [[ "$2" != wip-* ]] || return 0; t=$(brrun "$1" child "${@:2}"); if [ "$c" = "$t" ]; then ok "branch BR1: and so has --child '$2'"; else ko "branch BR1: --child '$2' ($1 ${3:-}): close [$c] branch [$t]"; fi; }
+for BRP in xdg-none xdg-error; do for BRX in foo-thing-fix bar-thing-fix foo-thing-thing wip-foo-thing-fix 'Foo Thing'; do brsame "$BRP" "$BRX"; done; done
+for BRX in bar-thing-fix wip-foo-thing-fix 'Foo Thing'; do brsame xdg-error "$BRX" --force; done
+brsame xdg-off bar-thing-fix
+# the verdicts themselves, so that two equal and wrong ones do not pass
+case "$(brrun xdg-error trunk bar-thing-fix)" in "1 nothing "*"refused"*) ok "branch BR2: error refuses a trunk with the wrong subject and writes nothing";; *) ko "branch BR2: error, wrong subject accepted";; esac
+case "$(brrun xdg-none trunk wip-foo-thing-fix)" in "1 nothing "*"starts with 'wip-'"*) ok "branch BR2: warn refuses a trunk with wip- and writes nothing";; *) ko "branch BR2: warn, wip- accepted";; esac
+case "$(brrun xdg-none trunk bar-thing-fix)" in "0 written "*"NOT compliant"*) ok "branch BR2: warn reports the wrong subject and writes";; *) ko "branch BR2: warn, wrong subject";; esac
+# the child: checked without its wip-, proposed with it, a distill recognized from the name
+brline(){ grep '^  /branch ' "$T/br/out"; }
+case "$(brrun xdg-error child wip-foo-thing-fix)" in "0 written "*"name 'foo-thing-fix' compliant"*) eq "branch BR3: --child with its wip- passes, and is proposed with one" "$(brline)" "  /branch wip-foo-thing-fix";; *) ko "branch BR3: --child wip- refused";; esac
+case "$(brrun xdg-error child foo-thing-fix)" in "0 "*) eq "branch BR3: --child without wip- is proposed with it" "$(brline)" "  /branch wip-foo-thing-fix";; *) ko "branch BR3: --child refused";; esac
+case "$(brrun xdg-error child wip-wip-foo-thing-fix)" in "1 nothing "*) ok "branch BR3: one wip- only";; *) ko "branch BR3: --child with two wip- accepted";; esac
+case "$(brrun xdg-error child foo-thing-fix-bot-distill-2026-12-28)" in "0 "*) ok "branch BR3: the name of a distill passes, branch has no --class";; *) ko "branch BR3: distill refused";; esac
+case "$(brrun xdg-error child foo-thing-fix-distill)-$(brrun xdg-error child foo-thing-2026-12-28)" in "0 "*"-1 "*) ok "branch BR3: control, only the suffix of a distill gives its class";; *) ko "branch BR3: distill control";; esac
+brrun xdg-off child wip-Any >/dev/null; eq "branch BR3: off, the child is proposed as given" "$(brline)" "  /branch wip-Any"
+# mutations: a branch without each of the two calls accepts the name, one that does not strip refuses wip-
+brmut(){ mkdir -p "$T/br/mut/bin"; ln -sfn "$(cd "$H" && pwd)" "$T/br/mut/helpers"; sed "$1" "$STK" > "$T/br/mut/bin/stk"; if cmp -s "$STK" "$T/br/mut/bin/stk"; then ko "mutation BR: sed changed nothing"; fi; BRSTK="$T/br/mut/bin/stk"; }
+brmut '/_name_guard branch --name/d'; case "$(brrun xdg-error trunk bar-thing-fix)$(brrun xdg-error child bar-thing-fix)" in "0 "*"1 nothing"*) ok "mutation BR: without the call on --name the trunk passes, the child does not";; *) ko "mutation BR: call on --name";; esac
+brmut '/_name_guard branch --child/d'; case "$(brrun xdg-error child bar-thing-fix)$(brrun xdg-error trunk bar-thing-fix)" in "0 "*"1 nothing"*) ok "mutation BR: without the call on --child the child passes, the trunk does not";; *) ko "mutation BR: call on --child";; esac
+unset BRSTK
 # AB6-inv, map declared but missing: the guard "cannot run" (exit 2) and warn writes the name
 # unchecked, but the invariants need no map: wip- is still refused, a compliant name still passes
 # as "not checked". Mutant: a naming.py whose main() skips the early invariant check lets wip-
@@ -2617,7 +2647,7 @@ for pair in "$A1:aa11" "$B1:bb11" "$C1:cc11" "$D1:dd11"; do
     if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pair%%:*}"; then ok "AK: whole id ${pair#*:} as before"; else ko "AK: whole id ${pair#*:}: $AKO"; fi
 done
 if [ -f "$AKS/-x-foo-repo/$A1.md" ] && [ ! -e "$AKS/_unindexed/aa11.md" ] && [ ! -e "$AKS/-x-foo-repo/aa11.md" ]; then ok "AK: a prefix writes the record of the full id"; else ko "AK: $(find "$AKS" -name '*.md')"; fi
-akrun branch --session bb11 --name t; if [ "$AKRC" = 0 ] && has "$AKO" "trunk $B1 "; then ok "AK: branch resolves a prefix"; else ko "AK: branch prefix: $AKO"; fi
+akrun branch --session bb11 --name t-x-fix; if [ "$AKRC" = 0 ] && has "$AKO" "trunk $B1 "; then ok "AK: branch resolves a prefix"; else ko "AK: branch prefix: $AKO"; fi
 akrun link --pilot aa11 --piloted 'other:zz'
 if [ "$AKRC" = 0 ] && [ "$(jq -r 'select(.event=="link")|.pilot.session_id+" "+.piloted.session_id' "$AKS/events.jsonl")" = "$A1 zz" ]; then ok "AK: link resolves the pilot, the piloted one is taken as typed"; else ko "AK: link: $AKO"; fi
 
@@ -2704,14 +2734,14 @@ AKSTK=""; rm -f "$AKS/_unindexed/$O1.md"
 
 # branch writes on the record there is, also when the transcript is gone
 R1=56ef0000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$R1.md"
-akrun branch --session "$R1" --name t
+akrun branch --session "$R1" --name t-x-fix
 eq "AK: branch updates the existing record, no second one" "$AKRC|$(fmget "$AKS/-rec/$R1.md" status)|$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "0|branched|1"
 akmut branch '_resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
-    mkdir' 'encoded=_unindexed; cwd=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
+    local helpers' 'encoded=_unindexed; cwd=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     local md="$SHARD/$encoded/$sid.md"
-    mkdir'
-akrun branch --session "$R1" --name t
+    local helpers'
+akrun branch --session "$R1" --name t-x-fix
 eq "mutation AK: without the lookup branch writes a second record" "$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "2"
 AKSTK=""; rm -f "$AKS/_unindexed/$R1.md"
 

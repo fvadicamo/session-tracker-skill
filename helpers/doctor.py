@@ -352,7 +352,7 @@ def run(settings_path, plugins_dir="", remote=False):
     if not os.path.exists(nm_path):
         if nm_declared and cfg["naming_policy"] != "off":
             r.error("naming_map", f"declared but missing ({nm_path}): with naming_policy={cfg['naming_policy']} "
-                                  "the close guard does not run (exit 2) and the hook says so")
+                                  "the name guard of close and branch does not run (exit 2) and the hook says so")
         elif nm_declared:
             r.warn("naming_map", f"declared but missing ({nm_path}); with naming_policy=off nobody reads it")
         else:
@@ -361,7 +361,7 @@ def run(settings_path, plugins_dir="", remote=False):
     else:
         nm = load_naming_map(nm_path)
         if nm["error"]:
-            r.error("naming_map", nm["error"] + ": the close guard does not run")
+            r.error("naming_map", nm["error"] + ": the name guard of close and branch does not run")
         else:
             lay = nm.get("kb_layout") or {}
             layout = f"kb_layout {lay['root']}/{lay['orgs_dir']}, token {lay['token']}" if lay else "no kb_layout"

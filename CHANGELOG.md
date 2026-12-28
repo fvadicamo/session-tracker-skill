@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
 - `index`, `dashboard`, `sync`, `scan` and `repo-status` refuse an argument they do not know, exit 1, as the other
   subcommands do (#56): `stk index` with a typo rebuilt the index, `stk sync pull --dry-run` pulled for real. `note`
   refuses a second text: without quotes around it, only the last word was recorded.
+- `stk branch` checks the names of the trunk and of the child as `close --name` does (#29). **With `naming_policy=error` a name with
+  the wrong subject or action, accepted so far, is now refused**, and nothing is written: fix it, or pass `--force`, new here. With `warn` it is
+  reported and accepted. `--name wip-...` and characters outside the lexicon are refused with both, `--force` included;
+  `--child` may have its `wip-`. The `/rename` and the `/branch` that it prints now have `wip-` in front of both names, because neither
+  session is closed. With `off` the names are not checked and are printed as given.
 
 ### Fixed
 
@@ -73,6 +78,8 @@ All notable changes to this project are documented here. The format follows
   what they need: on the first use, or without a Python 3.12. Where it was never downloaded and there is no network,
   the hook does not retry: it gives up at once, or after 10 seconds instead of 45 on a network that loses the packets. The pyyaml in the cache stays the one it is: for a newer one run
   `uv cache clean pyyaml`.
+- A record that takes its name from the title of the session, at `branch --register` or in a pass, no longer keeps the `wip-` in front
+  of it, whatever the `naming_policy` (#29): that marker belongs to the title, and in the index one session had two spellings.
 
 ## [2.4.0] - 2026-12-28
 

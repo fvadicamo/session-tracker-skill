@@ -74,7 +74,7 @@ fm["forked_from"] = {"node": a.node, "session_id": a.forked_from}
 
 # name: only if it is not a user override and not already set
 if a.name and fm.get("name_source") != "user" and not (fm.get("name") or "").strip():
-    fm["name"] = a.name
+    fm["name"] = stkconfig.title_name(a.name)
     fm["name_source"] = "auto"
 
 if a.started_at:

@@ -285,3 +285,9 @@ def one_line(text):
     """a value of `## extracted` on the one line its readers take: they stop at the end of the line,
     and a second line that starts with `## ` or `open:` would read as a heading or as a field."""
     return " ".join(p.strip() for p in str("" if text is None else text).splitlines() if p.strip())
+
+
+def title_name(title):
+    """the name a record takes from the title of its session: without the `wip-` marker, which says in the title
+    that the session is not closed. In a record `status` says it (references/naming.md)."""
+    return title[4:] if title.startswith("wip-") else title

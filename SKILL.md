@@ -427,10 +427,10 @@ When the user wants to branch from where you are:
    name of the **trunk** and the expected one of the **child**, and identify which `open[]`
    items move to the child.
 2. `stk branch (--current|--session <id>) --name <trunk-name> --child <child-name> [--add-tag
-   X]...`: checkpoints the trunk at `status=branched` (a user override, not terminal) and prints
-   the commands to run by hand.
-3. Propose to the user, **in the trunk**: `/rename <trunk-name>` (the harness title changes here:
-   after `/branch` there is no way back) and then `/branch <child-name>` (the title becomes the
+   X]... [--force]`: checks both names (name guard of `close`), checkpoints the trunk at
+   `status=branched` (a user override, not terminal) and prints the commands to run by hand.
+3. Propose to the user, **in the trunk**: `/rename wip-<trunk-name>` (the harness title changes here:
+   after `/branch` there is no way back) and then `/branch wip-<child-name>` (the title becomes the
    child's `customTitle`, no separate `/rename` for it).
 
 The trunk checkpoint is best effort: if the user just runs `/branch`, the trunk stays `active`

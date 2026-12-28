@@ -28,8 +28,9 @@ CLI:
                     [--require-map] [--window-auto=<0|1> --window-name=<name>]
                     (with --text: clause on the tmux window; --policy decides whether the text says
                     that close rejects or only reports)
-  naming.py check   --cwd <p> --name <n> --naming-map <f> [--class task|distill] [--naming-md <f>]
+  naming.py check   --cwd <p> --name <n> --naming-map <f> [--class task|distill|auto] [--naming-md <f>]
                     [--require-map]
+      --class auto (stk branch): distill if the name ends like one, otherwise task
       exit 0 conforming, 1 rejected, 2 guard cannot run (no --naming-map, so the subject was not
       checked; naming.md unreadable or map malformed, window_prefix excluded). --require-map: the map is declared in the config (key naming_map),
       so if the file is missing it is an error (exit 2, reason "naming_map declared but missing") and not
@@ -405,7 +406,7 @@ def check_name(name, ctx, actions, sclass="task"):
         return inv
 
 
-    if sclass == "distill":
+    if sclass == "distill" or (sclass == "auto" and DISTILL_RE.search(name)):
         if not DISTILL_RE.search(name):
             return reject("distill class without the suffix -<skilltag>-distill-<YYYY-MM-DD>",
                           "naming.md § distill: <parent-canonical-name>-<skilltag>-distill-<YYYY-MM-DD>")

@@ -102,9 +102,11 @@
 #                 repo when the map marks it real-target). The refusal line
 #                 names the rule; --force passes the subject and action rules, never
 #                 wip- or the lexicon (and also forces the live tab).
-#   branch (--current|--session <id>) --name <trunk> --child <child> [--add-tag <t>]...
+#   branch (--current|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]
 #                 TRUNK side (before /branch): checkpoint at status=branched +
-#                 name, then prints /rename and /branch <child> to run by hand.
+#                 name, then prints /rename and /branch to run by hand, both with wip-
+#                 (as given with naming_policy=off). Both names pass the guard of close --name,
+#                 --child without its wip-, if it has one; refused: nothing is written.
 #   branch --register (--current|--session <id>)
 #                 CHILD side (1st turn after /branch): reads the parent from the transcript
 #                 FIELDS (jq) and writes the light stub (forked_from +
@@ -196,14 +198,14 @@
 #   doctor_remotes  STK_DOCTOR_REMOTES   (empty) the hosts where `doctor --remote` looks for stk
 #                                        (empty = remote_aliases and known_nodes): with it, an
 #                                        alias that is only a pilot target gives no warning
-#   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names and `close
-#                                        --name` does not check; warn: the hook proposes the name
-#                                        and `close` reports an out-of-rule name but accepts
+#   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names, `close --name`
+#                                        and `branch` do not check; warn: the hook proposes the name
+#                                        and they report an out-of-rule name but accept
 #                                        it, except wip- and characters outside the lexicon,
-#                                        refused anyway, --force included; error: `close`
-#                                        refuses it, --force passes except those two)
+#                                        refused anyway, --force included; error: they
+#                                        refuse it, --force passes except those two)
 #   naming_map      STK_NAMING_MAP       <data_dir>/naming-map.yaml (where `sync pull` copies
-#                                        the canon's map; hook, close, where read it)
+#                                        the canon's map; hook, close, branch, where read it)
 #   hook_ask_intent STK_HOOK_ASK_INTENT  off     clauses of the SessionStart hook, on|off:
 #   hook_placement  STK_HOOK_PLACEMENT   off       ask for the intent; `stk where --current`;
 #   hook_primary_check STK_HOOK_PRIMARY_CHECK off  `stk primary-check`; name of the tmux
@@ -219,7 +221,7 @@
 # writer, close, note, link, branch, hygiene, and primary-check refuse it; the hook says so
 # in the context and logs it, and neither reads nor writes a relative path). A declared naming_map
 # (file or env) must exist: if it is missing,
-# the close guard does not run (exit 2) and the hook says so; the missing default means "no map".
+# the name guard of close and branch does not run (exit 2) and the hook says so; the missing default means "no map".
 #
 # Other env (override only):
 #   STK_NODE        see `node` above. WARNING: deriving it from the hostname is unreliable
@@ -1446,6 +1448,57 @@ _helpers_dir() {
 # because `env`, `flock` and the canon host run it too; no single quotes in it, the ssh commands put it between them.
 RUN_PY='if [ -z "${UV_OFFLINE:-}" ] && uv run --offline --no-project --with pyyaml --python 3.12 -q true </dev/null >/dev/null 2>&1; then export UV_OFFLINE=1; fi; exec uv run --no-project --with pyyaml --python 3.12 -q python "$@"'
 _py() { sh -c "$RUN_PY" stk "$@"; }
+# _name_guard <close|branch> <flag> <name> <task|distill|auto>: does not return if the name is refused. It reads
+# $cwd, $force and $helpers of the caller (dynamic scoping, as _close_one), and comes before any write.
+_name_guard() {
+    local cmd="$1" flag="$2" name="$3" class="$4"
+    # naming-guard-begin
+    # Guard on the name (helpers/naming.py check): subject from the cwd via naming-map,
+    # action from the closed set of references/naming.md, wip- reserved. Exit 1 =
+    # refusal (the line says which rule), 2 = guard not runnable. What follows is
+    # decided by naming_policy: error = no write in either case; warn = says it on
+    # stderr and writes, EXCEPT for a rejection the verdict marks `invariant` (wip-,
+    # characters outside the lexicon, empty name): those guard the record itself (a closed
+    # record named wip-... contradicts its status, a name with spaces breaks the single
+    # spelling of the index) and are refused with warn too, even when the map is declared
+    # but missing (the helper checks them before the map); off = does not call the guard.
+    # --force passes the conventions (subject, action), a guard that cannot run and an invalid
+    # naming_policy, never the invariants. tests/run.sh also proves it by MUTATION (copy of stk
+    # without this block, and one that ignores `invariant`): do not move the markers.
+    local pol="$STK_NAMING_POLICY"
+    if [[ -n "$force" && ! "$pol" =~ ^(off|warn|error)$ ]]; then
+        echo "[stk] $cmd: invalid naming_policy '$pol' counts as warn (--force)" >&2; pol=warn
+    fi
+    [[ "$pol" != "$STK_NAMING_POLICY" ]] || _naming_policy_check
+    if [[ "$pol" == off ]]; then
+        echo "[stk] $cmd: name '$name' not checked (naming_policy=off)" >&2
+    else
+        local verdict grc=0 errf
+        # The verdict is the JSON on stdout; stderr goes aside (a warning from python or uv
+        # there must not break the parse: with 2>&1 a ResourceWarning made jq fail, `invariant`
+        # read as false, and warn wrote a wip- name). stderr is shown only when the JSON is unusable.
+        # NB: not `if ! verdict=$(...); then grc=$?`: after `!` $? is the status of the `!`, always 0.
+        errf=$(mktemp); verdict=$(_py "$helpers/naming.py" check \
+                --cwd="${cwd:-}" --name="$name" --class="$class" \
+                --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} 2>"$errf") && grc=0 || grc=$?
+        local vreason vrule vinvariant
+        vreason=$(jq -er '.reason' <<<"$verdict" 2>/dev/null) || vreason="$verdict $(tr '\n' ' ' <"$errf")"
+        rm -f "$errf"
+        vrule=$(jq -er '.rule' <<<"$verdict" 2>/dev/null) || vrule="?"
+        vinvariant=$(jq -r '.invariant // false' <<<"$verdict" 2>/dev/null) || vinvariant=false
+        case "$grc:$pol:$vinvariant:${force:-0}" in
+            0:*)         echo "[stk] $cmd: name '$name' compliant ($vrule)" >&2;;
+            1:*:true:*)  die "$cmd: $flag '$name' refused: $vreason [rule: $vrule]. A record invariant, refused with naming_policy=warn and with --force too. Fix the name.";;
+            1:error:*:1) echo "[stk] $cmd: $flag '$name' NOT compliant: $vreason [rule: $vrule] (--force: accepted)" >&2;;
+            1:error:*:*) die "$cmd: $flag '$name' refused: $vreason [rule: $vrule]. Fix the name, or --force to pass.";;
+            1:*)         echo "[stk] $cmd: $flag '$name' NOT compliant: $vreason [rule: $vrule] (naming_policy=warn: accepted)" >&2;;
+            *:error:*:1) echo "[stk] $cmd: naming guard not runnable (exit $grc): $vreason (--force: name not checked)" >&2;;
+            *:error:*:*) die "$cmd: naming guard not runnable (exit $grc): $vreason";;
+            *)           echo "[stk] $cmd: naming guard not runnable (exit $grc): $vreason (naming_policy=warn: name not checked)" >&2;;
+        esac
+    fi
+    # naming-guard-end
+}
 # Closes ONE sid using the shared parameters (locals of cmd_close via dynamic
 # scoping): status/tags/links/summary/name/sclass/dtarget/force/rationale/node/
 # helpers/batch. In batch (>1 sid) the open-tab guard SKIPS the sid (warn) instead
@@ -1467,54 +1520,7 @@ _close_one() {
     _resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
 
-    # naming-guard-begin
-    # Guard on the name (helpers/naming.py check): subject from the cwd via naming-map,
-    # action from the closed set of references/naming.md, wip- reserved. Exit 1 =
-    # refusal (the line says which rule), 2 = guard not runnable. What follows is
-    # decided by naming_policy: error = no write in either case; warn = says it on
-    # stderr and writes, EXCEPT for a rejection the verdict marks `invariant` (wip-,
-    # characters outside the lexicon, empty name): those guard the record itself (a closed
-    # record named wip-... contradicts its status, a name with spaces breaks the single
-    # spelling of the index) and are refused with warn too, even when the map is declared
-    # but missing (the helper checks them before the map); off = does not call the guard.
-    # --force passes the conventions (subject, action), a guard that cannot run and an invalid
-    # naming_policy, never the invariants. tests/run.sh also proves it by MUTATION (copy of stk
-    # without this block, and one that ignores `invariant`): do not move the markers.
-    if [[ -n "$name" ]]; then
-        local pol="$STK_NAMING_POLICY"
-        if [[ -n "$force" && ! "$pol" =~ ^(off|warn|error)$ ]]; then
-            echo "[stk] close: invalid naming_policy '$pol' counts as warn (--force)" >&2; pol=warn
-        fi
-        [[ "$pol" != "$STK_NAMING_POLICY" ]] || _naming_policy_check
-        if [[ "$pol" == off ]]; then
-            echo "[stk] close: name '$name' not checked (naming_policy=off)" >&2
-        else
-            local verdict grc=0 errf
-            # The verdict is the JSON on stdout; stderr goes aside (a warning from python or uv
-            # there must not break the parse: with 2>&1 a ResourceWarning made jq fail, `invariant`
-            # read as false, and warn wrote a wip- name). stderr is shown only when the JSON is unusable.
-            # NB: not `if ! verdict=$(...); then grc=$?`: after `!` $? is the status of the `!`, always 0.
-            errf=$(mktemp); verdict=$(_py "$helpers/naming.py" check \
-                    --cwd="${cwd:-}" --name="$name" --class="${sclass:-task}" \
-                    --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} 2>"$errf") && grc=0 || grc=$?
-            local vreason vrule vinvariant
-            vreason=$(jq -er '.reason' <<<"$verdict" 2>/dev/null) || vreason="$verdict $(tr '\n' ' ' <"$errf")"
-            rm -f "$errf"
-            vrule=$(jq -er '.rule' <<<"$verdict" 2>/dev/null) || vrule="?"
-            vinvariant=$(jq -r '.invariant // false' <<<"$verdict" 2>/dev/null) || vinvariant=false
-            case "$grc:$pol:$vinvariant:${force:-0}" in
-                0:*)         echo "[stk] close: name '$name' compliant ($vrule)" >&2;;
-                1:*:true:*)  die "close: --name '$name' refused: $vreason [rule: $vrule]. A record invariant, refused with naming_policy=warn and with --force too. Fix the name.";;
-                1:error:*:1) echo "[stk] close: --name '$name' NOT compliant: $vreason [rule: $vrule] (--force: accepted)" >&2;;
-                1:error:*:*) die "close: --name '$name' refused: $vreason [rule: $vrule]. Fix the name, or --force to pass.";;
-                1:*)         echo "[stk] close: --name '$name' NOT compliant: $vreason [rule: $vrule] (naming_policy=warn: accepted)" >&2;;
-                *:error:*:1) echo "[stk] close: naming guard not runnable (exit $grc): $vreason (--force: name not checked)" >&2;;
-                *:error:*:*) die "close: naming guard not runnable (exit $grc): $vreason";;
-                *)           echo "[stk] close: naming guard not runnable (exit $grc): $vreason (naming_policy=warn: name not checked)" >&2;;
-            esac
-        fi
-    fi
-    # naming-guard-end
+    [[ -z "$name" ]] || _name_guard close --name "$name" "${sclass:-task}"
     mkdir -p "$SHARD/$encoded"
 
     # `--flag=value`, for a value that comes from outside: argparse takes a word of its own that starts with a
@@ -1609,7 +1615,7 @@ cmd_close() {
 #     children and the global index materialize at the next publish.
 cmd_branch() {
     _paths_check   # no write with a relative path in config
-    local register=0 sid="" name="" child="" current=""
+    local register=0 sid="" name="" child="" current="" force=""
     local tags=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -1619,6 +1625,7 @@ cmd_branch() {
             --name)      require_arg "${2:-}" --name; name="$2"; shift 2;;
             --child)     require_arg "${2:-}" --child; child="$2"; shift 2;;
             --add-tag)   require_arg "${2:-}" --add-tag; tags+=("$2"); shift 2;;
+            --force)     force=1; shift;;
             *) die "branch: unknown flag '$1'";;
         esac
     done
@@ -1633,8 +1640,15 @@ cmd_branch() {
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
     _resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
-    mkdir -p "$SHARD/$encoded"
     local helpers; helpers=$(_helpers_dir)
+
+    # TRUNK side: both names go through the guard of close --name, before any write. The child is checked without
+    # its wip-, which is right in a title and never in a record. branch has no --class: with `auto` the name says it.
+    if [[ "$register" -eq 0 ]]; then
+        [[ -z "$name" ]] || _name_guard branch --name "$name" auto
+        [[ -z "$child" ]] || _name_guard branch --child "${child#wip-}" auto
+    fi
+    mkdir -p "$SHARD/$encoded"
 
     if [[ "$register" -eq 1 ]]; then
         # CHILD side: the parent comes from the fields of the transcript (no grep)
@@ -1670,8 +1684,11 @@ cmd_branch() {
     echo "$result"
     echo
     echo "Now, IN THE TRUNK, run by hand:"
-    [[ -n "$name" ]] && echo "  /rename $name"
-    echo "  /branch ${child:-<child-name>}"
+    # neither session is closed: with the naming convention on, both titles carry wip- (references/naming.md)
+    local wip="wip-"; [[ "$STK_NAMING_POLICY" != off ]] || wip=""
+    [[ -z "$name" ]] || echo "  /rename $wip$name"
+    if [[ -n "$wip" ]]; then child="${child#wip-}"; fi
+    echo "  /branch $wip${child:-<child-name>}"
     echo "Once in the child, register the link with: stk branch --register --current"
 }
 
