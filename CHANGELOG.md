@@ -50,6 +50,9 @@ All notable changes to this project are documented here. The format follows
   `excluded`, or `included` when the parent has no transcript any more and its calls cannot be told apart. The cost
   that Claude Code carries over from the parent after `--fork-session` has `coverage: includes-parent`, no longer
   `complete`. The next `stk publish` corrects the records already written, if their transcript is still there.
+- `close`, `branch`, the merge of a pass and `sync` no longer break up a `tags` or `links` edited by hand that is not
+  a list (#72): `tags: ops` is the tag `ops`, where `close --add-tag x` wrote `[o, p, s, x]` and lost it; `tags: 5`
+  stopped `close` with a traceback.
 
 ## [2.4.0] - 2026-12-28
 

@@ -161,10 +161,15 @@ def stringify_datetimes(o):
     return o
 
 
+LIST_FIELDS = ("tags", "links", "children", "pilots", "piloted_by")   # as `lists` in the index script of bin/stk
+
+
 def read_record(md_path):
     """-> (frontmatter dict, extracted, user_notes) of a record that exists. ValueError, with its path,
     when the frontmatter cannot be read: a writer must stop there, because the record it would start
-    instead replaces everything the damaged one still holds."""
+    instead replaces everything the damaged one still holds. A field of lists edited by hand may hold one
+    value: it is a list with that value, as it is in the file (`tags: ops`, which a writer would take for
+    three tags of one letter; 007 is not 7)."""
     import yaml
     try:
         with open(md_path, encoding="utf-8") as fh:
@@ -176,6 +181,10 @@ def read_record(md_path):
         why = " ".join(str(e).split())
     if why:
         raise ValueError(f"{md_path}: unreadable record, left as it is ({why}): repair it by hand, then run this again")
+    single = [k for k in LIST_FIELDS if not isinstance(fm.get(k), (list, type(None)))]
+    if single:
+        typed = yaml.load(parts[0], Loader=yaml.BaseLoader)
+        fm.update((k, [fm[k]] if isinstance(fm[k], dict) else [typed[k]] if typed.get(k) else []) for k in single)
     return (stringify_datetimes(fm), *split_body(parts[1]))
 
 

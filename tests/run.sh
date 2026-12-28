@@ -3662,6 +3662,22 @@ axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: 
 axmut ' or ("parent_calls" not in usage and is_fork(path))' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
 axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
 axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
+echo "== AY: a value that is not a list, for who writes the record (issue 72) =="
+# ay <frontmatter line>: a record of the staging with that line, for the command that follows
+ay(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon" "$AP/local/base" "$AP/claude/projects"; aprec "$APS" -p ayodd active auto "$1"; }
+ayf(){ ahf "$APS/-p/ayodd.md" "$1"; }
+ay 'tags: ops'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: close adds a tag to the one there is, not to its letters" "$(ayf status)|$(ayf tags)" '"done"|["ops","x"]'
+ay 'tags: 5'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: ... a number does not stop it" "$(ayf status)|$(ayf tags)" '"done"|["5","x"]'
+ay 'tags: 007'; ap close --session ayodd --status done >/dev/null; eq "odd list AY1: ... and stays as it is written, with no tag to add" "$(ayf tags)" '["007"]'
+ay 'tags: ""'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: ... an empty text is no tag" "$(ayf tags)" '["x"]'
+ay 'links: https://x/1'; ap close --session ayodd --status done --add-link https://x/2 >/dev/null; eq "odd list AY1: the same for the links" "$(ayf links)" '["https://x/1","https://x/2"]'
+ay 'tags: [2026, a]'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: control, a list stays as it is" "$(ayf tags)" '[2026,"a","x"]'
+ay 'pilots: {node: n, session_id: null}'; ap close --session ayodd --status done >/dev/null; eq "odd list AY1: ... and one pilot is a list of one, whose missing id stays missing" "$(ayf pilots)" '[{"node":"n","session_id":null}]'
+ay 'tags: ops'; ap branch --session ayodd --add-tag x >/dev/null; eq "odd list AY2: branch" "$(ayf status)|$(ayf tags)" '"branched"|["ops","x"]'
+ay $'tags: ops\nlinks: https://x/1'; apmerge ayodd -p >/dev/null; eq "odd list AY3: the merge of a pass" "$(ayf last_indexed_uuid)|$(ayf tags)|$(ayf links)" '"u2"|["ops"]|["https://x/1"]'
+ay 'tags: ops'; aprec "$APC" -p ayodd active auto 'tags: [a]'; ap sync pull >/dev/null; eq "odd list AY4: the merge with the canon" "$(ayf tags | jq -c sort)" '["a","ops"]'
+apmut ayread helpers/config.py 's/^    single = \[k for k in LIST_FIELDS .*$/    single = []/'; ay 'tags: ops'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "mutation AY1: without it close writes the letters" "$(ayf tags)" '["o","p","s","x"]'
+ay 'tags: 5'; ap close --session ayodd --status done >/dev/null; unset APSTK; eq "mutation AY1: ... and a number stops it" "$(ayf status)" '"active"'
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
