@@ -4269,7 +4269,7 @@ eq "expiry BI3: off by default" "$(bih "$BI/repo" STK_HOOK_TRANSCRIPT_EXPIRY=)" 
 rm -f "$BI/local/hook.log"; echo '{broken' > "$BIH/settings.json"; eq "expiry BI4: settings that cannot be read, nothing in the text" "$(bih "$BI/repo")" ""
 eq "expiry BI4: ... and the log says that it did not look, and why" "$(cut -f4 "$BI/local/hook.log" | head -1)" "unchecked:hook_transcript_expiry $BIH/settings.json cannot be read (JSONDecodeError)"
 mkdir -p "$BI/nouv"; for x in bash env python3 jq git sed grep awk cat date mkdir dirname tr; do ln -sf "$(command -v $x)" "$BI/nouv/$x"; done; rm "$BIH/settings.json"
-eq "expiry BI5: without uv it works all the same" "$(PATH="$BI/nouv" command -v uv)|$(bih "$BI/repo" PATH="$BI/nouv")" "|$BIO"
+eq "expiry BI5: without uv it works all the same" "$(env PATH="$BI/nouv" bash -c 'command -v uv')|$(bih "$BI/repo" PATH="$BI/nouv")" "|$BIO"
 # bimut <sed>: the hook with another limits.py
 bimut(){ rm -rf "$BI/m"; mkdir -p "$BI/m/bin"; cp "$STK" "$BI/m/bin/"; cp -R "$H" "$BI/m/helpers"; ln -s "$H/../references" "$BI/m/references"; sedi "$1" "$BI/m/helpers/limits.py"; if cmp -s "$H/limits.py" "$BI/m/helpers/limits.py"; then ko "mutation BI: '$1' changed nothing"; fi; BISTK="$BI/m/bin/stk"; }
 bimut 's/^    signal.alarm(5) .*/    raise SystemExit(3)/'; rm "$BI/local/hook.log"
