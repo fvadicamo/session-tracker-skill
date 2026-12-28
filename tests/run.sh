@@ -3555,6 +3555,33 @@ au $'links:\n  2026-12-20: x'; eq "odd list AU2: ... and for a map with a date a
 au $'tags: [2026, a]\nlinks: []\nchildren:\npilots: null'; eq "odd list AU2: control, a list stays as it is, and so does no value" "$AUR" '0|[[2026,"a"],[],null,null,null]'
 apix; aprec "$APC" -a auodd done user 'tags: 5'; aprec "$APC" -b auodd active auto 'tags: [t]'; ap index >/dev/null; eq "odd list AU3: of two records of a session, the row has the tags of both" "$(aprow auodd .tags)" '["5","t"]'
 apmut aulist bin/stk 's/^        single = \[k for k in lists .*$/        single = []/'; au 'tags: 5'; unset APSTK; eq "mutation AU1: without it one record stops where for every folder" "$AUR|$(printf '%s' "$AUO" | grep -c "TypeError: 'int' object is not iterable")" "1|[5,null,null,null,null]|1"
+echo "== AV: a line cut short in the event log hides no other event (issue 69) =="
+# avlog <printf format of the damage>: a log with one event, then that; then a new intent. In AVH what the hook asks for
+# (an intent, or only the link), in AVW the folder that where finds by the words of the intent
+avlog(){ rm -rf "$APS" "$AP/claude/projects"; mkdir -p "$APS"; printf '{"ts":"2026-12-20T09:00:00Z","event":"note","session_id":"other","kind":"intent","text":"x"}\n'"$1" > "$APS/events.jsonl"
+    ap note --session avsid --allow-unknown --kind intent "about the checkout" >/dev/null; avread; }
+avread(){ local o; o=$(ashook avsid resume); AVH=asks; if ! has "$o" "stk note" && has "$o" "--register"; then AVH=has; fi; AVW=$(ap where --session avsid --cwd / --node testnode | jq -r '.candidates[0].project_path' 2>/dev/null); }
+apix; aprec "$APC" -s avshop active user 'name: shop-checkout-fix'; ap index >/dev/null
+avlog ''; eq "cut event AV1: control, a whole log" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","eve\n'; eq "cut event AV1: hook and where see the event after a line cut short" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","session_id":"avsid","te\n'; eq "cut event AV1: ... also when that line is of the same session" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","text":"caff\303\n42\n[1]\n"avsid"\n\000\000\n'; eq "cut event AV1: ... inside a character, and after lines that are not events" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","eve'; eq "cut event AV2: without an end of line, as a crash leaves it, the next event starts a line of its own" "$AVH $AVW|$(wc -l < "$APS/events.jsonl" | tr -d ' ')" "has /x|3"
+avlog '{"ts":"2026-12-20T10:00:00Z","te\000\000'; eq "cut event AV2: ... and with the zeros of a power cut" "$AVH $AVW" "has /x"
+if has "$(ashook avsid-2 startup)" "stk note --session avsid-2"; then ok "cut event AV1: control, a session without an intent is asked for it"; else ko "cut event AV1: control, nothing asked"; fi
+if has "$(ashook avsi startup)" "stk note --session avsi "; then ok "cut event AV1: control, an id that begins another one has not its intent"; else ko "cut event AV1: control, the intent of another session counts"; fi
+# every writer of the log, after a line without its end
+avlast(){ printf '{"ts":"20' >> "$APS/events.jsonl"; "$@" >/dev/null; tail -1 "$APS/events.jsonl" | jq -c '[.event,.to // .rel]' 2>&1; }
+eq "cut event AV3: close" "$(avlast ap close --session avsid --status done)" '["status_change","done"]'
+eq "cut event AV3: branch" "$(avlast ap branch --session avsid --name t --child c)" '["status_change","branched"]'
+eq "cut event AV3: link" "$(avlast ap link --pilot avsid --piloted other:avpil)" '["link","pilots"]'
+avmerge(){ printf '{"session_id":"avsid","encoded_project":"-m","project":"w","project_path":"/x/w","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u2","n_events":1}\n' > "$AP/local/manifest.jsonl"
+    printf '{"session_id":"avsid","goal":"g","summary":"s","open":[],"proposed_status":"active","pilot_candidates":["avnode"]}\n' > "$AP/dg.jsonl"; STK_REMOTE_ALIASES=avnode APENV $PY "$H/merge.py" "$AP/dg.jsonl" 2>&1; }
+printf '{"te":"\303\n42\n' >> "$APS/events.jsonl"; ap link --pilot avsid --piloted other:avpil2 >/dev/null
+eq "cut event AV3: merge" "$(avlast avmerge)" '["link","pilots"]'
+eq "cut event AV4: merge has the links on both sides of a damaged line" "$(ahf "$(find "$APS" -name avsid.md)" pilots '[.[].session_id]')" '[null,"avpil","avpil2"]'
+apmut avread bin/stk "s/jq -Rc --arg s \"\$1\" 'fromjson? | objects | /jq -c --arg s \"\$1\" '/"; avlog '{"ts":"2026-12-20T10:00:00Z","session_id":"avsid","te\n'; eq "mutation AV1: read as one stream, the line hides the event" "$AVH $AVW" "asks "
+apmut avend bin/stk 's/^_end_log() {.*$/_end_log() { :; }/'; avlog '{"ts":"2026-12-20T10:00:00Z","eve'; unset APSTK; eq "mutation AV2: without the end of line the next event is lost" "$AVH $AVW" "asks "
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

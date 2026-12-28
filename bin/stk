@@ -681,6 +681,18 @@ _restore_record() {
     echo "[stk] $(basename "$md" .md): not in the staging, record restored from $src" >&2
 }
 
+# _end_log: a crash in the middle of a write leaves the last line of the log without its end, and the next
+# event would be lost with it. Every writer of the log calls it before it appends.
+_end_log() { local log="$SHARD/events.jsonl"; [[ ! -s "$log" || $(tail -c 1 "$log" | wc -l) -eq 1 ]] || echo >> "$log"; }
+
+# _intents <sid>: the intent notes of a session in the log of this node, one event per line. Line by line,
+# because jq ends at the first one that is cut short; and grep first, because the hook runs at every start: on
+# a log of 17,000 lines the two take 4 ms, jq alone 40.
+_intents() {
+    { LC_ALL=C grep -aF -- "$1" "$SHARD/events.jsonl" 2>/dev/null || true; } \
+        | jq -Rc --arg s "$1" 'fromjson? | objects | select(.session_id==$s and .event=="note" and .kind=="intent")'
+}
+
 # ---- subcommand: note -------------------------------------------------------
 cmd_note() {
     _paths_check   # a relative path in config stops every writer before it writes
@@ -716,6 +728,7 @@ cmd_note() {
     (
     _staging_lock || exit 1   # before the event too: a note that could not be written leaves no half
     _restore_record "$md" "$node"
+    _end_log
     jq -nc --arg ts "$ts" --arg id "$id" --arg node "$node" --arg sid "$sid" \
            --arg kind "$kind" --arg text "$text" \
        '{ts:$ts,id:$id,node:$node,event:"note",session_id:$sid,kind:$kind,text:$text}' \
@@ -771,6 +784,7 @@ cmd_link() {
     [[ "$psid" == "?" ]] && psid=""
     node=$(resolve_node); ts=$(iso_now)
     mkdir -p "$SHARD"
+    _end_log
     jq -nc --arg ts "$ts" --arg node "$node" --arg pid "$pilot" \
            --arg pnode "$pnode" --arg psid "$psid" --arg label "$label" --arg conf "$conf" '
         {ts:$ts, node:$node, event:"link", rel:"pilots",
@@ -1149,7 +1163,7 @@ uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[s
 # its date, or takes the one of its last event if it was missing: up to 2.3.0 `sync pull` was
 # `rsync -u`, and a log dated now would replace the staging log of a node still on one of those, with
 # the events it has not published yet. Only events go
-# back: a shard can hold the markers of a git conflict, and the readers of the log stop at them.
+# back: a shard can hold the markers of a git conflict, and up to 2.4.0 the readers of the log stop at them.
 import datetime, glob, json, os, re, sys
 root = glob.escape(sys.argv[1])
 
@@ -1464,6 +1478,7 @@ _close_one() {
 
     local prev_status; prev_status=$(jq -r '.prev_status // "unknown"' <<<"$result")
     local ts; ts=$(iso_now)
+    _end_log
     jq -nc --arg ts "$ts" --arg node "$node" --arg sid "$sid" \
            --arg from "$prev_status" --arg to "$status" --arg rat "$rationale" '
         {ts:$ts, node:$node, event:"status_change", session_id:$sid, from:$from, to:$to, by:"user"}
@@ -1593,6 +1608,7 @@ cmd_branch() {
     result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/close.py" "${cargs[@]}") || die "branch: trunk checkpoint failed"
     local prev_status; prev_status=$(jq -r '.prev_status // "unknown"' <<<"$result")
     local ts; ts=$(iso_now)
+    _end_log
     jq -nc --arg ts "$ts" --arg node "$node" --arg sid "$sid" --arg from "$prev_status" '
         {ts:$ts, node:$node, event:"status_change", session_id:$sid, from:$from, to:"branched", by:"user"}
     ' >> "$SHARD/events.jsonl"
@@ -1642,7 +1658,7 @@ cmd_where() {
             cwd="${cwd:-$RESOLVED_CWD}"; forked="${forked:-$RESOLVED_PARENT}"
         fi
         if [[ -z "$intent" && -f "$SHARD/events.jsonl" ]]; then
-            intent=$(jq -r --arg s "$sid" 'select(.session_id==$s and .event=="note" and .kind=="intent") | .text' "$SHARD/events.jsonl" 2>/dev/null | tail -1) || intent=""
+            intent=$(_intents "$sid" | jq -r .text | tail -1) || intent=""
         fi
     fi
     [[ -n "$cwd" ]] || die "where: cwd not determined (pass --cwd, or --current/--session with a valid transcript)"
@@ -1872,9 +1888,7 @@ cmd_hook() {
         exit 0
     fi
     # the shard is read only if data_dir is absolute: a relative path would be a file of the cwd
-    if [[ "$STK_LOCAL" == /* && -f "$SHARD/events.jsonl" ]] && \
-       jq -e --arg s "$sid" 'select(.session_id==$s and .event=="note" and .kind=="intent")' \
-            "$SHARD/events.jsonl" >/dev/null 2>&1; then
+    if [[ "$STK_LOCAL" == /* && -f "$SHARD/events.jsonl" && -n "$(_intents "$sid")" ]]; then
         # the intent is there, but a session born from /branch, /fork or /rewind may still
         # have its trunk to register: that clause alone goes out, the others are done with
         if [[ "$source" =~ ^(resume|clear|fork)$ ]]; then

@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format follows
 - A record whose `tags`, `links`, `children`, `pilots` or `piloted_by` is not a list no longer stops `where` for
   every folder (#70): `index` writes a list with that value, as it is in the file. `tags: ops` is the tag `ops`;
   before, `where` read it as three tags of one letter. Run `stk index` once if `where` stops today.
+- A line cut short in `events.jsonl`, by a crash in the middle of a write, no longer hides the events after it from
+  the hook and from `where` (#69): at every start the hook asked again for the intent of a session that has one.
+  The next event is no longer written on the end of that line, where it was lost. The merge of a pass goes on too when
+  the cut is inside a character. On a log of 17,000 lines the hook takes 20 ms instead of 55.
 
 ## [2.4.0] - 2026-12-28
 

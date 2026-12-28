@@ -62,7 +62,7 @@ def load_link_events(path):
     out = []
     if not os.path.exists(path):
         return out
-    for line in open(path, encoding="utf-8"):
+    for line in open(path, encoding="utf-8", errors="replace"):   # a line can be cut short inside a character
         line = line.strip()
         if not line:
             continue
@@ -70,7 +70,7 @@ def load_link_events(path):
             ev = json.loads(line)
         except Exception:
             continue
-        if ev.get("event") == "link" and ev.get("rel") == "pilots":
+        if isinstance(ev, dict) and ev.get("event") == "link" and ev.get("rel") == "pilots":
             out.append(ev)
     return out
 link_events_in = load_link_events(f"{SHARD}/events.jsonl")
@@ -264,9 +264,11 @@ for sid, dg in digests.items():
 
 # append link events to the local shard
 if link_events:
-    with open(f"{SHARD}/events.jsonl", "a", encoding="utf-8") as fh:
+    with open(f"{SHARD}/events.jsonl", "ab+") as fh:
+        if fh.tell() and os.pread(fh.fileno(), 1, fh.tell() - 1) != b"\n":   # as _end_log in bin/stk
+            fh.write(b"\n")
         for e in link_events:
-            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+            fh.write((json.dumps(e, ensure_ascii=False) + "\n").encode())
 
 for sid, st, rk, no, pl in written:
     print(f"{sid[:8]}  status={st:<9} risk={rk:<6} open={no}  pilots={pl}")

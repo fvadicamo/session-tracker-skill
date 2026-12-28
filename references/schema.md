@@ -81,7 +81,7 @@ To sum the cost, say how many sessions it covers: `jq -s 'map(select(.usage.cost
 
 ## Events `<node>/events.jsonl`
 
-Every event carries `node` (= owner of the shard).
+Every event carries `node` (= owner of the shard). A line that is not a whole event (a crash in the middle of a write) is passed over by every reader; the next event starts on a line of its own.
 
 - `{ts, node, event:"index", session_id, mtime, last_indexed_uuid}`: processing snapshot. The status is NOT here (it lives in the record + `status_change`).
 - `{ts, id, node, event:"note", session_id, kind:"past|present|future|intent", text}`
@@ -92,7 +92,7 @@ Every event carries `node` (= owner of the shard).
 
 ### `<node>/events/<xx>/<session-id>.jsonl`
 
-Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. To remove a line on purpose (a redaction), edit both the shard and the log in the canon, and the log in the staging of the node: a line left in one of them comes back. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -s 'sort_by(.ts)'`.
+Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. To remove a line on purpose (a redaction), edit both the shard and the log in the canon, and the log in the staging of the node: a line left in one of them comes back. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -R 'fromjson?' | jq -s 'sort_by(.ts)'`.
 
 ## `index.jsonl` (derived)
 
