@@ -42,6 +42,14 @@ with the transcript flush, no grep-versus-jq hazard): it only injects, the write
 Claude on the first turn with the complete transcript. Not interactive: the question is asked by
 Claude. Diagnostic log in `$STK_LOCAL/hook.log`.
 
+## How long the text is
+
+Every fresh session pays for this text, on the model of its main loop. With every clause on it is about 820 tokens at
+`startup` and 880 at `resume`, `clear` and `fork`; with the defaults about 375 and 435. Up to 2.4.0 it was half as long again. The path and the comment of the map row, and `hook_extra_context_file`, come on top. So a clause says once what to do and
+when, points to `references/` for the rest, and leaves the name of the skill to the first clause that needs it; a check
+of the suite fails if the text grows past a limit. A shorter wording can also be followed less: before changing one,
+try it in real sessions, old text against new, and look at the commands that they run.
+
 ## What the log says
 
 One tab-separated line per call: time, the session id (its first eight characters once the

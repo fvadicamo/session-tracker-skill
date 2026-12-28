@@ -456,71 +456,68 @@ def check_name(name, ctx, actions, sclass="task"):
 
 
 # ---- text for the hook ----------------------------------------------------------
+# The hook puts it after its clause on /rename wip-<name>, which says what <name> is for and of which skill
+# references/naming.md is: here neither is repeated, because every fresh session pays for this text.
 def context_text(ctx, actions, map_path, errors=(), policy="warn", map_present=True):
     acts = " | ".join(actions) if actions else "set NOT read"
     if errors:
         return ("Naming context NOT resolvable: " + "; ".join(errors)
                 + ". Fix the file before proposing a name; meanwhile the rules of references/naming.md apply.")
-    k, s, cwd = ctx["kind"], ctx["subject"], ctx["cwd"]
+    k, s = ctx["kind"], ctx["subject"]
     # naming_policy of the config: with error close rejects, with warn it reports and accepts
-    guard = ("and stk close rejects it if it does not respect subject or action (--force to pass)" if policy == "error"
-             else "and stk close reports a name that does not respect subject or action, but accepts it (naming_policy=warn)")
+    guard = ("stk close rejects a wrong subject or action (--force to pass)" if policy == "error"
+             else "stk close reports a wrong subject or action, but accepts it (naming_policy=warn)")
     # with no map (default path missing, not declared) there is nothing to read but the
     # generic rules: the clause must not send the model to a file that does not exist
     if map_present:
-        check = (f"Before proposing a name read references/naming.md of the session-tracker:stk skill and {map_path}, "
-                 "and cite in the proposal the map row applied: "
-                 "a name already in the title or in the record does not count as conforming until it is compared with that row.")
+        check = (f"Before proposing a name, or taking the one in the title or in the record as conforming, read "
+                 f"references/naming.md and {map_path}, and cite in the proposal the map row applied.")
     else:
-        check = ("Before proposing a name read references/naming.md of the session-tracker:stk skill: "
-                 "a name already in the title or in the record does not count as conforming until it is compared with its rules.")
-    tail = (f" The name ends with an action of the closed set of references/naming.md ({acts}). "
-            "After the subject comes the issue number without #, if the session works on an issue, then the theme. "
-            f"stk close --name takes the same value without wip-, {guard}. " + check)
+        check = ("Before proposing a name, or taking the one in the title or in the record as conforming, read "
+                 "references/naming.md.")
+    tail = (" <name> is <subject>-<issue number without #, if there is an issue>-<theme>-<action>, "
+            f"with an action of the closed set {acts}; {guard}. " + check)
     if k == "none":
         return (f"Naming context: no cwd or naming-map.yaml missing in {map_path}; apply ONLY the generic rules "
-                f"of references/naming.md of the session-tracker:stk skill and derive the subject from the content (actions: {acts}).")
+                f"of references/naming.md and derive the subject from the content (actions: {acts}).")
     if not map_present:
-        return (f"Naming context for the cwd {cwd}: no naming map ({map_path} missing). Apply ONLY the generic rules "
-                "of references/naming.md of the session-tracker:stk skill and derive the subject from the content of the work "
-                f"(by default the basename `{ctx['basename']}`, otherwise the real target). Every proposed name "
-                "(/rename wip-<name> and stk close --name) starts with the subject." + tail)
+        return (f"Naming context: no naming map ({map_path} missing). Apply ONLY the generic rules of references/naming.md "
+                f"and derive the subject from the content of the work (by default the basename `{ctx['basename']}`, otherwise the real target)." + tail)
     alls = ctx.get("subjects") or [s]
     several = (f"Allowed subjects: `{s}` (default) and " + ", ".join(f"`{x}`" for x in alls[1:])
                + ": the subject is decided by the repo the session actually works on; without one the "
-               "default applies. Every proposed name "
-               "(/rename wip-<name> and stk close --name) starts with " + " or ".join(f"`{x}-`" for x in alls) + ".")
+               "default applies. <name> starts with " + " or ".join(f"`{x}-`" for x in alls) + ".")
     if k in ("map", "prefix"):
         shown = f"[{', '.join(alls)}]" if len(alls) > 1 else s
-        head = (f"Naming context resolved from the cwd {cwd}: row `{ctx['key']}: {shown}` of {ctx['section']} in {map_path}"
+        head = (f"Naming context of the cwd: row `{ctx['key']}: {shown}` of {ctx['section']} in the naming map"
                 + (f" (the basename {ctx['basename']} has the prefix of the entry; candidate theme: {ctx['theme_hint']})" if k == "prefix" else ""))
         if len(alls) > 1:
             head += ". " + several
         else:
-            head += f". The subject is `{s}`: every proposed name (/rename wip-<name> and stk close --name) starts with `{s}-`."
+            head += f". The subject is `{s}`: <name> starts with `{s}-`."
         com = entry_comment(ctx["entry_lines"])
         if com:
-            head += " Comment of the entry in the map: " + " ".join(com)
+            head += " Comment of the entry in the map: " + " ".join(com).rstrip(".") + "."
         return head + tail
     if k == "kb-tier":
         area = ctx["subject"][len(ctx["guard_prefix"]) + 1:]
         here = (f"taken from the folder right under the tier (here `{area}`; deeper levels go in the theme)" if area
                 else "taken from the content of the work (this folder is the root of the tier)")
-        return (f"Naming context resolved from the cwd {cwd}: {ctx['rule']}. Every proposed name starts with "
+        return (f"Naming context of the cwd: {ctx['rule']}. <name> starts with "
                 f"`{ctx['guard_prefix']}-<area>`, with the area {here}, "
                 "abbreviated with the tokens of the map if it has one (e.g. net for network)." + tail)
     if k == "kb-org":
-        return (f"Naming context resolved from the cwd {cwd}: {ctx['rule']}. "
-                + (several if len(alls) > 1 else f"The subject is `{s}`: every proposed name starts with `{s}-`.") + tail)
+        return (f"Naming context of the cwd: {ctx['rule']}. "
+                + (several if len(alls) > 1 else f"The subject is `{s}`: <name> starts with `{s}-`.") + tail)
     if k == REAL_TARGET:
-        return (f"Naming context resolved from the cwd {cwd}: row `{ctx['key']}: real-target` of contexts in {map_path}. "
+        return (f"Naming context of the cwd: row `{ctx['key']}: real-target` of contexts in the naming map. "
                 f"The subject is NOT `{ctx['basename']}`: it is the real target of the work (node, instance, tool, domain), "
                 "to be derived from the content with the concise tokens of the tokens section of the map." + tail)
     if ctx.get("undeclared"):
-        return (f"Naming context for the cwd {cwd}: {ctx['rule']} ({map_path}). The subject must be declared "
+        return (f"Naming context of the cwd: {ctx['rule']}. The subject must be declared "
                 f"in kb_orgs.{ctx['key']}.repos; do not use the basename `{ctx['basename']}` (generic, collides) "
                 "nor the umbrella's subject: propose to the user the entry to add." + tail)
-    return (f"Naming context for the cwd {cwd}: {ctx['rule']} ({map_path}). "
+    return (f"Naming context of the cwd: {ctx['rule']}. "
             f"Subject not derivable from the map: by default the basename `{ctx['basename']}`, otherwise the real target from the content." + tail)
 
 
@@ -551,11 +548,10 @@ def window_text(ctx, nm, name, auto):
         form += " (the subject is the one of the session name)"
     numbered = any(re.fullmatch(_subject_re(p) + r"-[0-9]+", name) for p in prefs)
     if auto == "1" or numbered:
-        head = (f"As soon as the issue or the theme is clear rename your own window with tmux rename-window -t \"$TMUX_PANE\" {form}, "
-                "if the window does not already have that name.")
-    else:
-        head = (f"The tmux window is called `{name}` and the name stays. Do not rename it.")
-    return f"{head} A new window that you open for this project is called {form}; the prefix alone is left to the user."
+        return (f"As soon as the issue or the theme is clear run tmux rename-window -t \"$TMUX_PANE\" {form}, if the window does not already have that name. "
+                "A new window that you open for this project takes the same form; the prefix alone is left to the user.")
+    return (f"The tmux window is called `{name}` and the name stays. Do not rename it. "
+            f"A new window that you open for this project is called {form}; the prefix alone is left to the user.")
 
 
 # ---- CLI -----------------------------------------------------------------------

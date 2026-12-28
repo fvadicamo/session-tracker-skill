@@ -36,6 +36,16 @@ unset STK_NAMING_MAP STK_HOOK_EXTRA_CONTEXT_FILE
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PLUGIN_CACHE_DIR STK_PLUGIN_ROOT
 mkdir -p "$STK_LOCAL" "$STK_CANON_PATH" "$CLAUDE_DIR/projects" "$XDG_CONFIG_HOME"
 
+# uv asks the package index again when its answer is older than ten minutes, and fails if the network does:
+# whichever command runs then is the one that fails, a different check each time (issue 78). One call here fills the cache (or finds
+# it full, without network), the others stay off the network. Some checks change HOME: the folders of uv stay these.
+unset UV_NO_CACHE UV_EXCLUDE_NEWER   # with them the cache is not enough
+UV_CACHE_DIR=$(uv cache dir) && UV_PYTHON_INSTALL_DIR=$(uv python dir) || { echo "uv not found, or it does not run"; exit 2; }
+export UV_CACHE_DIR UV_PYTHON_INSTALL_DIR
+uvyaml(){ env ${1+"$@"} uv run --no-project --with pyyaml --python 3.12 -q python -c 'import yaml'; }
+uvyaml || uvyaml UV_OFFLINE=1 || { echo "uv cannot prepare python 3.12 with pyyaml: see above"; exit 2; }
+export UV_OFFLINE=1
+
 P=0; F=0; K=0
 ok(){ printf '  PASS  %s\n' "$1"; P=$((P+1)); }
 ko(){ printf '  FAIL  %s\n' "$1"; F=$((F+1)); }
@@ -47,6 +57,36 @@ PY='uv run --with pyyaml --python 3.12 -q python'
 fmget(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);print(d.get(sys.argv[2],''))" "$1" "$2"; }
 fmhas(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);sys.exit(0 if sys.argv[3] in (d.get(sys.argv[2]) or []) else 1)" "$1" "$2" "$3"; }
 fmget_forked(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);f=d.get('forked_from') or {};print(f.get('session_id',''))" "$1"; }
+
+echo "== UV: the suite does not depend on the network once it has started (issue 78) =="
+# an index of ours, whose answers expire at once: it serves one package until the cache has it, then it is gone
+UV="$T/uv"; mkdir -p "$UV"; cat > "$UV/index.py" <<'PYX'
+import http.server, io, signal, socketserver, sys, zipfile
+signal.alarm(120)   # it does not outlive a suite that is interrupted
+b = io.BytesIO(); d = "stkprobe-1.0.dist-info/"
+with zipfile.ZipFile(b, "w") as z:
+    z.writestr("stkprobe.py", ""); z.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: stkprobe\nVersion: 1.0\n")
+    z.writestr(d + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"); z.writestr(d + "RECORD", "")
+page = b'<a href="/stkprobe-1.0-py3-none-any.whl">stkprobe-1.0-py3-none-any.whl</a>'
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        whl = self.path.endswith(".whl"); body = b.getvalue() if whl else page
+        self.send_response(200); self.send_header("Content-Type", "application/octet-stream" if whl else "text/html")
+        self.send_header("Cache-Control", "max-age=0"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_HEAD = do_GET
+    def log_message(self, *a): pass
+# not HTTPServer: before it listens it looks up the name of the host, and where that is slow the port comes too late
+s = socketserver.TCPServer(("127.0.0.1", 0), H); open(sys.argv[1], "w").write(str(s.server_address[1])); s.serve_forever()
+PYX
+python3 "$UV/index.py" "$UV/port" & UVPID=$!
+for _ in {1..300}; do [ -s "$UV/port" ] && break; sleep 0.1; done
+[ -s "$UV/port" ] || ko "uv UV1: the index of the test did not start in 30 seconds"
+uvprobe(){ env ${1+"$@"} UV_CACHE_DIR="$UV/cache" UV_HTTP_RETRIES=0 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 uv run --no-project --with stkprobe \
+  --default-index "http://127.0.0.1:$(cat "$UV/port")/simple" --python 3.12 -q python -c 'import stkprobe' 2>"$UV/err"; }
+if uvprobe -u UV_OFFLINE; then ok "uv UV1: control, with the index up the package arrives"; else ko "uv UV1: control: $(cat "$UV/err")"; fi
+kill "$UVPID"; wait "$UVPID" 2>/dev/null; sleep 1.5   # max-age counts whole seconds
+if uvprobe; then ok "uv UV1: an expired answer and an index that is down do not stop a command"; else ko "uv UV1: $(cat "$UV/err")"; fi
+if uvprobe -u UV_OFFLINE; then ko "mutation UV1: uv did not ask the index, UV1 measures nothing"; else ok "mutation UV1: without UV_OFFLINE the same command fails"; fi
 
 echo "== A: scan captures custom_title (custom-title > ai-title > null) =="
 EPA="-pa"; mkdir -p "$CLAUDE_DIR/projects/$EPA"
@@ -546,10 +586,11 @@ OUTW=$(hookctx 99999999-0000-0000-0000-000000000011 /x/foo-repo)
 if has "$OUTW" 'row `foo-repo: foo`'; then ok "hook W1: cites the applied map row"; else ko "hook W1: map row missing"; fi
 if has "$OUTW" 'starts with `foo-`'; then ok "hook W1: subject foo from the context"; else ko "hook W1: subject missing"; fi
 if has "$OUTW" 'a story session -> foo-<slug>-<action>'; then ok "hook W1: entry comment injected"; else ko "hook W1: entry comment missing"; fi
+if has "$OUTW" 'foo-<slug>-<action>. <name> is'; then ok "hook W1: a full stop between the comment and the form of the name"; else ko "hook W1: the comment runs into the form of the name"; fi
 if has "$OUTW" 'test subject'; then ok "hook W1: also the comment on the key's line"; else ko "hook W1: comment on the key's line lost"; fi
 if has "$OUTW" 'setup | fix | update | migration'; then ok "hook W1: set of actions read from naming.md"; else ko "hook W1: set of actions missing"; fi
-if has "$OUTW" 'read references/naming.md of the session-tracker:stk skill and'; then ok "hook W1: asks to read naming.md and the map"; else ko "hook W1: read command missing"; fi
-if has "$OUTW" 'After the subject comes the issue number without #'; then ok "hook W1: the issue number after the subject"; else ko "hook W1: issue number not named"; fi
+if has "$OUTW" 'read references/naming.md and'; then ok "hook W1: asks to read naming.md and the map"; else ko "hook W1: read command missing"; fi
+if has "$OUTW" '<subject>-<issue number without #, if there is an issue>-<theme>-<action>'; then ok "hook W1: the issue number after the subject"; else ko "hook W1: issue number not named"; fi
 # W2: real-target -> the subject is NOT the repo
 OUTW=$(hookctx 99999999-0000-0000-0000-000000000012 /x/infra)
 if has "$OUTW" 'infra: real-target' && has "$OUTW" 'is NOT `infra`'; then ok "hook W2: real-target, the subject is not the repo"; else ko "hook W2: real-target clause missing"; fi
@@ -834,7 +875,7 @@ eq "edge AM7: the guard accepts each of them and no other" "$(amc /h/wiki/orgs/d
 if has "$(amt /h/wiki/orgs/duo "$AM/ctxorg.yaml")" 'Allowed subjects: `d-i` (default) and `d-c`'; then ok "edge AM7: the text lists the allowed subjects"; else ko "edge AM7: text: $(amt /h/wiki/orgs/duo "$AM/ctxorg.yaml")"; fi
 printf 'contexts: {}\nkb_layout: {root: wiki, orgs_dir: orgs, token: wiki}\nkb_orgs: {hub: {umbrella: [h-a, h-b]}}\n' > "$AM/umb.yaml"
 eq "edge AM7: a list in kb_orgs too, for a repo and for the umbrella" "$(amk /h/wiki/orgs/globex/docs) / $(amk /h/wiki/orgs/hub "$AM/umb.yaml")" "kb-org gx-d,gx-e / kb-org h-a,h-b"
-if has "$(amt /h/wiki/orgs/globex)" 'The subject is `gx`: every proposed name starts with `gx-`.'; then ok "edge AM7: control, one subject: the text does not list alternatives"; else ko "edge AM7: text of a single subject: $(amt /h/wiki/orgs/globex)"; fi
+if has "$(amt /h/wiki/orgs/globex)" 'The subject is `gx`: <name> starts with `gx-`.'; then ok "edge AM7: control, one subject: the text does not list alternatives"; else ko "edge AM7: text of a single subject: $(amt /h/wiki/orgs/globex)"; fi
 # AM8: a worktree whose slug begins with the rest of another entry: its .git file says the repo
 printf 'contexts: {acme: acme-c, acme-internal: acme-i, acme-bad: [a, [b]], acme-nil: , shop-web: shop}\n' > "$AM/wt.yaml"
 amwt(){ mkdir -p "$AM/$1"; printf 'gitdir: %s\n' "$2" > "$AM/$1/.git"; }
@@ -1158,7 +1199,7 @@ if has "$OUTB" 'stk where'; then ko "hook AB1: zero-config has the placement cla
 if has "$OUTB" 'primary-check'; then ko "hook AB1: zero-config has the primary-check clause"; else ok "hook AB1: zero-config without primary-check"; fi
 if has "$OUTB" '/rename wip-' && has "$OUTB" 'row `foo-repo: foo`'; then ok "hook AB1: zero-config proposes the name with the context (naming_policy=warn)"; else ko "hook AB1: name proposal missing by default: $OUTB"; fi
 if has "$OUTB" 'but accepts it (naming_policy=warn)'; then ok "hook AB1: the text says that close reports and accepts"; else ko "hook AB1: the text does not state the warn policy: $OUTB"; fi
-if has "$OUTB" 'rejects it if it does not respect'; then ko "hook AB1: the text says that close rejects (it is warn)"; else ok "hook AB1: the text does not promise a rejection"; fi
+if has "$OUTB" 'rejects a wrong subject or action'; then ko "hook AB1: the text says that close rejects (it is warn)"; else ok "hook AB1: the text does not promise a rejection"; fi
 case "$OUTB" in "If the session title"*) ok "hook AB1: the context starts from the first clause that is on (no space or 'Finally')";; *) ko "hook AB1: the context starts badly: ${OUTB:0:40}";; esac
 # AB1b: inside tmux by default the window is left alone (hook_tmux_tab=off), even if the fake says "never named"
 OUTB=$(printf '{"session_id":"%s","source":"startup","cwd":"/x/foo-repo"}' "${AB}02" | ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$T/xdg-none" PATH="$T/ftmux:$PATH" FAKE_WIN="1 claude" TMUX_PANE="%1" bash "$STK" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext')
@@ -1176,7 +1217,7 @@ mkdir -p "$T/xdg-on/session-tracker"; printf 'hook_ask_intent = on\nhook_placeme
 OUTB=$(abhook "$T/xdg-on" "${AB}05" startup)
 if has "$OUTB" "stk note --session ${AB}05 --allow-unknown --kind intent"; then ok "hook AB3: hook_ask_intent=on from the file"; else ko "hook AB3: intent missing: $OUTB"; fi
 if has "$OUTB" 'stk where --current' && ! has "$OUTB" 'primary-check'; then ok "hook AB3: placement on, primary-check off"; else ko "hook AB3: wrong clauses: $OUTB"; fi
-if has "$OUTB" 'rejects it if it does not respect'; then ok "hook AB3: with error the text says that close rejects"; else ko "hook AB3: text for error missing"; fi
+if has "$OUTB" 'rejects a wrong subject or action'; then ok "hook AB3: with error the text says that close rejects"; else ko "hook AB3: text for error missing"; fi
 case "$OUTB" in "No intent recorded"*) ok "hook AB3: the intent opens the context";; *) ko "hook AB3: starts with: ${OUTB:0:30}";; esac
 # AB3b: primary-check on by itself: the clause stands without the placement one
 mkdir -p "$T/xdg-pc/session-tracker"; printf 'hook_primary_check = on\nnaming_policy = off\n' > "$T/xdg-pc/session-tracker/config"
@@ -1187,6 +1228,21 @@ mkdir -p "$T/xdg-pl/session-tracker"; printf 'hook_placement = on\nnaming_policy
 OUTB=$(abhook "$T/xdg-pl" "${AB}14" startup)
 case "$OUTB" in "Assess the placement: run stk where --current"*) ok "hook AB3c: placement without intent starts by itself, without 'after recording the intent'";; *) ko "hook AB3c: placement without intent: ${OUTB:0:80}";; esac
 if has "$OUTB" "recording the intent"; then ko "hook AB3c: refers to the intent that is not asked for"; else ok "hook AB3c: no reference to the intent"; fi
+# AB3d: the text is paid at every fresh session (issue 28): a limit on its length, without the path of the map, and
+# the skill of the references named once, by the first clause that needs it
+printf 'hook_ask_intent = on\nhook_placement = on\nhook_primary_check = on\nhook_tmux_tab = on\nnaming_policy = error\n' > "$T/xdg-on/session-tracker/config"
+abfull(){ printf '{"session_id":"%s","source":"fork","cwd":"/x/foo-repo"}' "${AB}15" | ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$1" PATH="$T/ftmux:$PATH" FAKE_WIN="1 claude" TMUX_PANE="%1" bash "${2:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext' | sed "s|$T/ab/||g"; }
+abskill(){ printf '%s' "$1" | grep -o 'session-tracker:stk' | grep -c .; }
+OUTB=$(abfull "$T/xdg-on"); for r in 'stk note' '/rename wip-' 'rename-window' 'stk where --current' 'primary-check --current --human' 'branch --register --current' \
+  'Ask only once' 'pass the same <name> to stk close --name' 'or taking the one in the title or in the record as conforming' 'cite in the proposal the map row applied' \
+  'Only if it reports verdict=elsewhere with confidence medium or high' 'names a node other than this one in' ', once (ssh to the primary)'; do
+  if has "$OUTB" "$r"; then ok "hook AB3d: the text keeps '$r'"; else ko "hook AB3d: every clause is on, but '$r' is missing"; fi; done
+if [ "${#OUTB}" -le 2800 ]; then ok "hook AB3d: every clause on, ${#OUTB} characters (at most 2800)"; else ko "hook AB3d: every clause on, ${#OUTB} characters, more than 2800"; fi
+eq "hook AB3d: the skill is named once" "$(abskill "$OUTB")" "1"
+OUTB=$(abfull "$T/xdg-none"); if [ "${#OUTB}" -le 1350 ]; then ok "hook AB3d: default config, ${#OUTB} characters (at most 1350)"; else ko "hook AB3d: default config, ${#OUTB} characters, more than 1350"; fi
+eq "hook AB3d: placement or primary check alone: the clause names the skill itself" "$(abskill "$(abfull "$T/xdg-pl")")$(abskill "$(abfull "$T/xdg-pc")")" "11"
+mkdir -p "$T/mut-of/bin"; ln -s "$H" "$T/mut-of/helpers"; ln -s "$H/../references" "$T/mut-of/references"; sed 's/^\( *\)of=""$/\1:/; s/ of=""$//' "$STK" > "$T/mut-of/bin/stk"
+eq "mutation AB3d: without emptying it every clause names the skill" "$(abskill "$(abfull "$T/xdg-on" "$T/mut-of/bin/stk")")" "3"
 # AB4: value outside on|off -> counts as off, and the log says so; env wins over the file
 mkdir -p "$T/xdg-typo/session-tracker"; printf 'hook_ask_intent = yes\nnaming_policy = off\n' > "$T/xdg-typo/session-tracker/config"
 OUTB=$(abhook "$T/xdg-typo" "${AB}07" startup)
@@ -1589,10 +1645,10 @@ if jq -e '.name=="session-tracker-skill" and (.plugins|length)==1 and .plugins[0
 HCMD=$(jq -r '.hooks.SessionStart[0].hooks[0].command // empty' "$ADROOT/hooks/hooks.json" 2>/dev/null)
 if has "$HCMD" '"${CLAUDE_PLUGIN_ROOT}"/bin/stk hook' && [ "$(jq '.hooks.SessionStart|length' "$ADROOT/hooks/hooks.json")" = "1" ] && [ -z "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$ADROOT/hooks/hooks.json")" ]; then ok "plugin AD1: hooks.json: a single SessionStart without matcher that calls \"\${CLAUDE_PLUGIN_ROOT}\"/bin/stk hook (stk decides by source)"; else ko "plugin AD1: hooks.json: [$HCMD]"; fi
 eq "plugin AD1: the SKILL.md at the root names the skill stk (without a name the install would name it like the cache folder)" "$(fmget "$ADROOT/SKILL.md" name)" "stk"
-# AD1: every place the SessionStart text names the skill uses the qualified name (a personal skill called stk wins the bare one)
+# AD1: the SessionStart text uses the qualified name of the skill (a personal skill called stk wins the bare one); one place writes it, $of in cmd_hook
 ADOLD=$(cat "$ADROOT/bin/stk" "$ADROOT/helpers/naming.py" | grep -c -e 'the session-tracker skill' -e 'of the stk skill' -e 'md of the stk' || true)
 ADNEW=$(cat "$ADROOT/bin/stk" "$ADROOT/helpers/naming.py" | grep -c 'the session-tracker:stk skill' || true)
-eq "plugin AD1: the hook text names the skill session-tracker:stk in all 8 places, no old or bare form" "$ADOLD/$ADNEW" "0/8"
+eq "plugin AD1: the hook text names the skill session-tracker:stk, no old or bare form" "$ADOLD/$ADNEW" "0/1"
 if [ ! -e "$ADROOT/skills" ]; then ok "plugin AD1: no skills/ folder at the root (with one, the SKILL.md at the root would not load)"; else ko "plugin AD1: skills/ exists"; fi
 if [ -x "$ADROOT/bin/stk" ] && [ -x "$ADROOT/shim/stk" ] && [ "$(sed -n 2p "$ADROOT/shim/stk")" = "# session-tracker shim v1" ]; then ok "plugin AD1: bin/stk and shim/stk executable, shim marker on line 2"; else ko "plugin AD1: executables or marker"; fi
 if command -v claude >/dev/null 2>&1; then
@@ -1692,12 +1748,19 @@ if env -i HOME="$HOME" PATH="$ADPATH" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME=
 
 # AD3: doctor: installed plugin, origin of the hook (double injection), what `stk` finds in PATH, --remote
 addoc(){ # <PATH> [VAR=val...]: doctor with CLAUDE_DIR=$T/ad-claude (records in $ADP, settings in $T/ad-claude/settings.json)
-  ADOUT=$(ABENV -u STK_LOCAL PATH="$1" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" "${@:2}" bash "$ADROOT/bin/stk" doctor 2>&1); ADRC=$?; }
+  ADOUT=$(ABENV -u STK_LOCAL PATH="$1" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" "${@:2}" bash "$ADROOT/bin/stk" doctor 2>&1); ADRC=$?
+  case "$ADOUT" in *"ok     "*) ;; *) printf '        doctor did not run, rc=%s: %s\n' "$ADRC" "$ADOUT";; esac; }   # the checks print only the line they look for
 # PATH for doctor: only the tools it needs, as symlinks in a test folder. The
 # folder of uv or jq on the host (~/.local/bin) may contain a real stk, and the measure
 # "stk is not in PATH" would find it. /usr/bin and /bin stay for sed, grep and the rest.
 ADTOOLS="$T/ad-tools"; mkdir -p "$ADTOOLS"
 for t in uv jq python3 rsync git; do ln -sfn "$(command -v "$t")" "$ADTOOLS/$t"; done
+# ... and the Python of the helpers: where uv finds it only in the full PATH it would have to download one, and it is offline
+ln -sfn "$(uv python find --no-project 3.12)" "$ADTOOLS/python3.12"
+adpy(){ env PATH="$1" UV_PYTHON_INSTALL_DIR="$T/ad-nopythons" "$ADTOOLS/uv" run --no-project --with pyyaml --python 3.12 -q python -c 'import yaml' 2>&1; }
+if ADOUT=$(adpy "$ADTOOLS"); then ok "doctor AD3: precondition: the helpers run with the tools of the test PATH alone"; else ko "doctor AD3: precondition: $ADOUT"; fi
+mkdir -p "$T/ad-nopy312"; ln -sfn "$ADTOOLS/uv" "$T/ad-nopy312/uv"
+if adpy "$T/ad-nopy312" >/dev/null; then ko "mutation AD3: a Python 3.12 comes from elsewhere, the precondition measures nothing"; else ok "mutation AD3: without the link to Python 3.12 uv finds none"; fi
 ADPATH2="$ADTOOLS:/usr/bin:/bin"
 if PATH="$ADPATH2" command -v stk >/dev/null 2>&1; then ko "doctor AD3: precondition: there is an stk in $ADPATH2 ($(PATH="$ADPATH2" command -v stk)), the PATH measures do not hold"; else ok "doctor AD3: precondition: no stk in the test PATH"; fi
 rm -f "$T/ad-claude/settings.json"; adrec github
@@ -2010,10 +2073,10 @@ if grep -q '"$@" || true; }$' "$T/mut-rsync/bin/stk" && af env STK_CANON_MODE=lo
 chmod 644 "$T/af-canon/testnode/-x-foo-repo/b.md"
 # AF4: a --- inside a value is data: the frontmatter ends at a delimiter LINE (close, note, merge)
 EPAF4=$(mkw "${AF}04" /x/foo-repo)
-af env STK_NAMING_POLICY=off bash "$STK" close --session "${AF}04" --status done --name 'foo---bar' >/dev/null 2>&1
-af bash "$STK" note --session "${AF}04" --kind future "n4" >/dev/null 2>&1
-af bash "$STK" scan --all > "$T/af-local/manifest.jsonl" 2>/dev/null; afdg "${AF}04" > "$T/af-d4.jsonl"; af $PY "$H/merge.py" "$T/af-d4.jsonl" >/dev/null 2>&1; AFMRC=$?
-if [ "$AFMRC" -eq 0 ] && [ "$(afget "$T/af-local/shard/$EPAF4/${AF}04.md" name)" = "foo---bar" ] && [ "$(afget "$T/af-local/shard/$EPAF4/${AF}04.md" status_source)" = "user" ] && grep -q 'n4' "$T/af-local/shard/$EPAF4/${AF}04.md"; then ok "fm AF4: a --- inside a value survives note and merge (delimiter lines only)"; else ko "fm AF4: $(grep -E '^name|^status' "$T/af-local/shard/$EPAF4/${AF}04.md" | tr '\n' ' ')"; fi
+af env STK_NAMING_POLICY=off bash "$STK" close --session "${AF}04" --status done --name 'foo---bar' >/dev/null 2>"$T/af4.err"
+af bash "$STK" note --session "${AF}04" --kind future "n4" >/dev/null 2>>"$T/af4.err"
+af bash "$STK" scan --all > "$T/af-local/manifest.jsonl" 2>>"$T/af4.err"; afdg "${AF}04" > "$T/af-d4.jsonl"; af $PY "$H/merge.py" "$T/af-d4.jsonl" >/dev/null 2>>"$T/af4.err"; AFMRC=$?
+if [ "$AFMRC" -eq 0 ] && [ "$(afget "$T/af-local/shard/$EPAF4/${AF}04.md" name)" = "foo---bar" ] && [ "$(afget "$T/af-local/shard/$EPAF4/${AF}04.md" status_source)" = "user" ] && grep -q 'n4' "$T/af-local/shard/$EPAF4/${AF}04.md"; then ok "fm AF4: a --- inside a value survives note and merge (delimiter lines only)"; else ko "fm AF4: merge rc=$AFMRC $(grep -E '^name|^status' "$T/af-local/shard/$EPAF4/${AF}04.md" | tr '\n' ' ')$(cat "$T/af4.err")"; fi
 mkmut fm config.py 'parts = re.split(FRONTMATTER_RE, raw, maxsplit=2)' 'parts = raw.split("---", 2)'
 EPAF4b=$(mkw "${AF}05" /x/foo-repo); af env STK_NAMING_POLICY=off bash "$STK" close --session "${AF}05" --status done --name 'foo---bar' >/dev/null 2>&1
 af bash "$STK" scan --all > "$T/af-local/manifest.jsonl" 2>/dev/null; afdg "${AF}05" > "$T/af-d5.jsonl"; af $PY "$T/mut-fm/helpers/merge.py" "$T/af-d5.jsonl" >/dev/null 2>&1
@@ -2442,7 +2505,7 @@ head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon
 eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
 # AI6: records without a date sort last: the notice says they were cut
 AIS="$AI/canon6/testnode/-p"; mkdir -p "$AIS"
-ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>&1; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
+ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>"$AI/x.err" || ko "index AI6: $(cat "$AI/x.err")"; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
 aiold(){ printf -- '---\nsession_id: r%s\nnode: testnode\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword\n' "$1" "$1" > "$AIS/r$1.md"; }
 for i in {10..29}; do aiold "$i"; done
 # today's session, as an earlier version of close wrote it, with no event in this canon: no date at all
