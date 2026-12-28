@@ -4128,6 +4128,21 @@ apmut bf1 helpers/where.py 's/^    others = .*/    others = []/'; bfr f1 bravo /
 eq "mutation BF1: with the first subject alone it is not found" "$(bfw /g/skills-repo)" "here stay-standalone alpha /g/skills-repo|"; unset APSTK
 apmut bf3 helpers/where.py 's/^            tops = containers(.*/            tops = [r.get("project_path")]/'; bfr f3 charlie /h/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
 eq "mutation BF3: without the look at the container it sends to the other repo" "$(bfw /g/skills-repo)" "elsewhere relocate-node charlie /h/beta-repo|f3"; unset APSTK
+echo "== BG: note, branch and link refuse a second session, and write nothing (issue 87) =="
+aptr bg1 -p /x/foo-repo; aptr bg2 -p /x/foo-repo
+# bgr <args>: exit, message, files written. The current session is bg2
+bgr(){ rm -rf "$APS"; local o r; o=$(APENV CLAUDE_CODE_SESSION_ID=bg2 bash "${APSTK:-$STK}" "$@" 2>&1); r=$?
+    echo "$r|$(head -1 <<<"$o")|$(find "$APS" -type f 2>/dev/null | wc -l | tr -d ' ')"; }
+for v in "--session bg1 --session bg2" "--session bg1 --current" "--current --session bg1" "--current --current"; do
+  eq "note BG1: $v" "$(bgr note $v --kind past x)" "1|stk: note: one session at a time|0"
+  eq "branch BG1: $v" "$(bgr branch $v --name a-b-fix --child c)" "1|stk: branch: one session at a time|0"
+done
+eq "link BG2: two --pilot" "$(bgr link --pilot bg1 --pilot bg2 --piloted other:x)" "1|stk: link: one --pilot at a time|0"
+eq "link BG2: two --piloted" "$(bgr link --pilot bg1 --piloted other:x --piloted other:y)" "1|stk: link: one --piloted at a time|0"
+eq "BG3: control, one session is written" "$(bgr note --session bg1 --kind past x) $(bgr note --current --kind past x)" "0|[stk] note (past) recorded on testnode:bg1|2 0|[stk] note (past) recorded on testnode:bg2|2"
+eq "BG3: control, branch and link" "$(bgr branch --session bg1 --name a-b-fix --child c | cut -d'|' -f1,3) $(bgr link --pilot bg1 --piloted other:x)" "0|2 0|[stk] link testnode:bg1 -> other:x (confidence=low)|1"
+eq "BG3: control, close still takes two" "$(bgr close --session bg1 --session bg2 --status done --force >/dev/null; find "$APS" -name 'bg?.md' | wc -l | tr -d ' ')" "2"
+apmut bg1 bin/stk 's/|| die "[a-z]*: one [^;]*;/|| true;/'; eq "mutation BG1: without the refusal the last one is written and the first one is lost" "$(bgr note --session bg1 --session bg2 --kind past x) $(bgr link --pilot bg1 --pilot bg2 --piloted other:x)" "0|[stk] note (past) recorded on testnode:bg2|2 0|[stk] link testnode:bg2 -> other:x (confidence=low)|1"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

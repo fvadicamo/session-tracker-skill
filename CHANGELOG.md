@@ -112,6 +112,8 @@ All notable changes to this project are documented here. The format follows
   also for a home found from the words of the intent, in a `real-target` repository: on this node it is no longer proposed. When a folder cannot be checked
   (it is not on this disk, git does not answer) the confidence is low. A `Primary` path written with `~`, or through a symbolic link, is now read as that folder:
   at the primary itself `where` could say `elsewhere`, to the same folder.
+- `note` and `branch` refuse a second session, and `link` a second `--pilot` or `--piloted`, before they write anything (#87). They acted on the last
+  one, said nothing about the first, and exited 0. `--current` next to `--session` counts as two. `close` still takes several.
 
 ## [2.4.0] - 2026-12-28
 
