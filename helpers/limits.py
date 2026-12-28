@@ -10,7 +10,7 @@ alone: at the start of a session there may be no uv and no network. How Claude C
 CLI (the hook): limits.py --cwd=<p> --settings=<f> [--shard=<dir> --session=<id>] [--memory]
   one line per thing to say, `say<TAB>text` for the context or `log<TAB>text` for hook.log: what was not checked, and why
 """
-import argparse, glob, json, os, re, signal, subprocess, sys, time, unicodedata
+import argparse, glob, json, os, re, signal, sys, time, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
@@ -28,16 +28,24 @@ INDEX_NOTICE = 0.8
 
 def main_folder(path):
     """the folder that stands for a project: the main checkout of its repository, from any folder or worktree of it,
-    or the path itself outside git. Claude Code goes by it for the memory and for settings.local.json."""
-    try:
-        res = subprocess.run(["git", "-C", path, "rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)
-        own, common, top = ([os.path.realpath(os.path.join(path, ln)) for ln in res.stdout.splitlines()] + ["", "", ""])[:3]
-    except (OSError, subprocess.SubprocessError, ValueError):
-        own = common = top = ""
-    if common and own != common:   # a worktree: its main checkout, or the repository itself if that is bare
-        return os.path.dirname(common) if os.path.basename(common) == ".git" else common
-    return top or os.path.realpath(path)
+    or the path itself outside git. Claude Code goes by it for the memory and for settings.local.json. Read from
+    the files of git and not asked of git, which refuses the clone of another user and may be slow or missing."""
+    top = path = os.path.realpath(path)
+    while not os.path.exists(os.path.join(top, ".git")):
+        if top == os.path.dirname(top):
+            return path
+        top = os.path.dirname(top)
+    own = os.path.join(top, ".git")
+    if os.path.isdir(own):
+        return top
+    try:   # a file: the one of a worktree leads to a folder with `commondir`, the one of a submodule does not
+        with open(own, encoding="utf-8") as fh:
+            own = os.path.join(top, fh.read().partition("gitdir:")[2].strip())
+        with open(os.path.join(own, "commondir"), encoding="utf-8") as fh:
+            common = os.path.realpath(os.path.join(own, fh.read().strip()))
+    except (OSError, ValueError):
+        return top
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else common   # the repository itself, if bare
 
 
 # ---- settings of Claude Code ----------------------------------------------------
@@ -100,7 +108,8 @@ def retention(user_settings, cwd=None):
 def field(frontmatter, key):
     """a field of a record that holds one word or one line, read without yaml"""
     m = re.search(rf"(?m)^{key}:[ \t]+(.*?)[ \t]*$", frontmatter)
-    return m[1].strip("'\"") if m and m[1] not in ("null", "~") else ""
+    v = m[1] if m and m[1] not in ("null", "~") else ""
+    return v[1:-1].replace("''", "'") if v[:1] == "'" else v.strip('"')
 
 
 def read_open(records):
@@ -164,7 +173,7 @@ def expiring(home, shard, days, desktop_days, until, project=None):
     With `project`, a main_folder, only its sessions, those of its worktrees and subfolders included."""
     old = {sid: (w, p) for sid, (w, p) in transcripts(home).items() if w + days * 86400 <= until}
     records, folders, out = {}, {}, []
-    within = project + os.sep if project and os.path.exists(os.path.join(project, ".git")) else None
+    within = project + os.sep if project and project != stkconfig.HOME and os.path.exists(os.path.join(project, ".git")) else None
     for path in glob.iglob(os.path.join(glob.escape(shard), "*", "*.md")) if old else ():
         records.setdefault(os.path.basename(path)[:-3], []).append(path)
     for sid, (written, path) in old.items():
@@ -188,6 +197,8 @@ def expiring(home, shard, days, desktop_days, until, project=None):
 
 
 def on_day(when, now):
+    if when >= 253402300800:   # a period that means never
+        return "after the year 9999"
     return "at its next cleanup" if when <= now else "on " + time.strftime("%Y-%m-%d", time.gmtime(when))
 
 
@@ -213,7 +224,7 @@ def memory_index(cwd, user_settings):
         folder = os.path.expanduser(folder)
     else:
         name = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
-        name = name or re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", main_folder(cwd)))
+        name = name or re.sub(r"[^A-Za-z0-9]", lambda m: "-" * utf16(m[0]), unicodedata.normalize("NFC", main_folder(cwd)))
         if len(name) > 200:   # Claude Code cuts it there and adds a hash of its own
             return "", "the path of the project is too long to know its memory folder"
         folder = os.path.join(os.path.dirname(user_settings), "projects", name, "memory")
@@ -221,13 +232,19 @@ def memory_index(cwd, user_settings):
     return (path, "") if os.path.isfile(path) else ("", f"no {path}")
 
 
+def utf16(text):
+    """its length as JavaScript has it: an emoji is two"""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
 def index_size(path):
-    """-> (lines, characters) that count for the limit: without frontmatter and comments, which are not loaded"""
-    with open(path, encoding="utf-8", errors="replace") as fh:
+    """-> (lines, characters) that count for the limit: without the frontmatter and the comments, which are not loaded.
+    A comment that does not start its line may be inside an entry, where it is loaded: it counts."""
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
         text = fh.read()
-    text = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(\n|\Z)", "", text, flags=re.S)
-    text = re.sub(r"^ {0,3}<!--.*?-->", "", text, flags=re.S | re.M).strip()
-    return text.count("\n") + 1 if text else 0, len(text.encode("utf-16-le")) // 2
+    text = re.sub(r"\A---[ \t]*\n(.*?\n)?---[ \t]*(\n|\Z)", "", text, flags=re.S)
+    text = re.sub(r"^<!--.*?-->", "", text, flags=re.S | re.M).strip()
+    return text.count("\n") + 1 if text else 0, utf16(text)
 
 
 def index_report(path):

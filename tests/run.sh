@@ -4257,6 +4257,8 @@ BIO=$(bih "$BI/repo"); eq "expiry BI2: the open sessions of the project near the
 if has "$BIO" "the first on $(biday 5): " && has "$BIO" "(cleanupPeriodDays: 30)" && has "$BIO" "Do none of them unless asked"; then ok "expiry BI2: with the date, the rule and what not to do"; else ko "expiry BI2: $BIO"; fi
 if [ "${#BIO}" -le 480 ]; then ok "expiry BI2: ${#BIO} characters (at most 480)"; else ko "expiry BI2: ${#BIO} characters, more than 480"; fi
 eq "expiry BI2: the same from a worktree and from a subfolder" "$(bih "$BI/wt")|$(bih "$BI/repo/sub")" "$BIO|$BIO"
+mkdir -p "$BI/nogit"; printf '#!/bin/sh\nexit 128\n' > "$BI/nogit/git"; chmod +x "$BI/nogit/git"
+eq "expiry BI2: ... and where git refuses the repository" "$(bih "$BI/wt" PATH="$BI/nogit:$PATH")" "$BIO"
 eq "expiry BI2: another project has its own" "$(biwho "$(bih "$BI/repo-other")")" "1: biothers"
 eq "expiry BI2: a folder outside git stands for itself alone" "$(bih "$BI/plain")$(bih "$BI")" ""
 eq "expiry BI3: not the session that is starting" "$(BISID=biothers bih "$BI/repo-other")" ""
@@ -4272,7 +4274,7 @@ if has "$(bih "$BI/repo" STK_NAMING_POLICY=warn)" "/rename wip-" && grep -q '	un
 bimut 's/^    signal.alarm(5) .*/    signal.alarm(1); time.sleep(20)/'; rm "$BI/local/hook.log"; SECONDS=0
 eq "expiry BI6: ... and if it takes too long" "$(bih "$BI/repo")$([ "$SECONDS" -lt 12 ] && cut -f4 "$BI/local/hook.log" | head -1)" "unchecked:limits helper-rc=142"
 bimut 's/^        if project:$/        if False:/'; eq "mutation BI2: without the look at the project every session gets the others' too" "$(biwho "$(bih "$BI/repo")" | cut -d: -f1)" "5"
-bimut 's/if common and own != common: .*/if False:/'; eq "mutation BI2: without the main checkout a worktree sees its own alone" "$(biwho "$(bih "$BI/wt")")" "1: biworktr"; unset BISTK
+bimut 's/^            common = .*/            return top/'; eq "mutation BI2: without the main checkout a worktree sees its own alone" "$(biwho "$(bih "$BI/wt")")" "1: biworktr"; unset BISTK
 # BI7: triage, for the sessions of this node; of another node only that node knows
 bis bidesk01 active 40 "$BI/repo" desk claude-desktop; bis bilatese active 40 "$BI/repo" late; mkdir -p "$BI/canon"
 for x in "bifarses testnode far" "binearse testnode near" "bidesk01 testnode desk" "bilatese testnode late" "bielsewh hubx else"; do set -- $x; printf '{"session_id":"%s","node":"%s","project_path":"/p","name":"%s","status":"active","last_activity_at":"2026-06-20T10:00:00Z"}\n' "$1" "$2" "$3"; done > "$BI/canon/index.jsonl"
@@ -4283,6 +4285,7 @@ late  (transcript goes at its next cleanup)
 near  (transcript goes on $(biday 5))"
 eq "expiry BI7: ... and nothing for a session of another node" "$(grep -A1 'hubx/active' <<<"$BIO" | grep -c 'else$')|$(grep 'hubx' <<<"$BIO" | grep -c 'transcript goes')" "1|0"
 eq "expiry BI7: near the limit in red, the others not" "$(bit FORCE_COLOR=1 | grep -c $'\033\[1;31m(transcript goes')" "2"
+echo '{"cleanupPeriodDays":9007199254740991}' > "$BIH/settings.json"; BIO=$(bit); if has "$BIO" "far  (transcript goes after the year 9999)" && has "$BIO" "claude -r binearse"; then ok "expiry BI7: a period that means never does not stop the triage"; else ko "expiry BI7: $BIO"; fi
 echo '{broken' > "$BIH/settings.json"; BIO=$(bit); if has "$BIO" "when Claude Code deletes these transcripts is not known: $BIH/settings.json cannot be read" && ! has "$BIO" "(transcript" && has "$BIO" "claude -r binearse"; then ok "expiry BI7: settings that cannot be read, said once, and no date"; else ko "expiry BI7: $BIO"; fi
 rm "$BIH/settings.json"
 
@@ -4306,9 +4309,12 @@ bjx 100 25001 "$BJM"; eq "memory BJ2: one character over" "$(bjs "$BJR")" "over 
 bjx 201 900 "$BJM"; BJO=$(bjh "$BJR"); if has "$BJO" "over its limit: $BJM has 201 lines and 900 characters, and Claude Code loads the first 200 lines or 25000 characters: its end does not reach a session"; then ok "memory BJ2: one line over, and what it means"; else ko "memory BJ2: $BJO"; fi
 BJO="${BJO//$BJM/}"; if [ "${#BJO}" -le 300 ]; then ok "memory BJ2: ${#BJO} characters without the path (at most 300)"; else ko "memory BJ2: ${#BJO} characters, more than 300"; fi
 bjx 100 19000 "$BJM" é; eq "memory BJ3: characters, not bytes" "$(bjh "$BJR")" ""
-bjx 100 19000 "$BJM"; { printf -- '---\nname: x\n---\n<!--\n'; head -c 9000 /dev/zero | tr '\0' z; printf '\n-->\n'; cat "$BJM"; } > "$BJ/x"; cat "$BJ/x" > "$BJM"; eq "memory BJ3: frontmatter and comments are not loaded, and do not count" "$(bjh "$BJR")" ""
+bjx 100 19000 "$BJM"; { printf -- '---\nname: x\n---\n<!--\n'; head -c 9000 /dev/zero | tr '\0' z; printf '\n-->\n'; cat "$BJM"; } > "$BJ/x"; cat "$BJ/x" > "$BJM"; eq "memory BJ3: a comment is not loaded, and does not count" "$(bjh "$BJR")" ""
+bjx 159 900 "$BJM"; { printf '\357\273\277---\na: 1\nb: 2\n---\n'; cat "$BJM"; } > "$BJ/x"; cat "$BJ/x" > "$BJM"; eq "memory BJ3: ... nor the frontmatter, also after a byte order mark" "$(bjh "$BJR")" ""
+{ printf -- '- x\n  <!-- '; head -c 21000 /dev/zero | tr '\0' z; printf ' -->\n- y\n'; } > "$BJM"; eq "memory BJ3: a comment inside an entry is loaded, and counts" "$(bjs "$BJR")" "near 3 lines and 21019 characters"
 bjx 100 26000 "$BJM"; eq "memory BJ4: from a subfolder and from a worktree it is the index of the main checkout" "$(bjs "$BJR/sub")|$(bjs "$BJ/wt")" "over 100 lines and 26000 characters|over 100 lines and 26000 characters"
 bjx 100 26001 "$(bjdir "$BJ/bare.git")/MEMORY.md"; eq "memory BJ4: a worktree of a bare repository, the one of the repository" "$(bjs "$BJ/bwt")" "over 100 lines and 26001 characters"
+mkdir -p "$BJ/sm😀ile"; bjx 100 26005 "$BJH/projects/$(printf '%s' "$BJ" | sed 's/[^A-Za-z0-9]/-/g')-sm--ile/memory/MEMORY.md"; eq "memory BJ4: an emoji in the path is two characters" "$(bjs "$BJ/sm😀ile")" "over 100 lines and 26005 characters"
 bjx 100 26002 "$(bjdir "$BJ/plain/sub")/MEMORY.md"; eq "memory BJ4: outside git each folder has its own" "$(bjs "$BJ/plain/sub")|$(bjs "$BJ/plain")" "over 100 lines and 26002 characters|"
 eq "memory BJ5: ... and with no index the log says that there was none to look at" "$(bjlog)" "unchecked:hook_memory_index no $(bjdir "$BJ/plain")/MEMORY.md"
 bjx 100 26003 "$BJ/own/MEMORY.md"; echo "{\"autoMemoryDirectory\":\"$BJ/own\"}" > "$BJH/settings.json"; eq "memory BJ6: autoMemoryDirectory" "$(bjs "$BJR")" "over 100 lines and 26003 characters"
@@ -4321,7 +4327,7 @@ eq "memory BJ7: off by default" "$(bjh "$BJR" STK_HOOK_MEMORY_INDEX=)" ""
 bjd(){ (cd "$1" && ABENV PATH="$ADPATH2" CLAUDE_DIR="$BJH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BJ/local" STK_NODE=testnode bash "$STK" doctor 2>&1) | grep '^[a-z]*  *memory_index:'; }
 if has "$(bjd "$BJ/wt")" "warn   memory_index: over the limit: $BJM has 100 lines and 26000 characters"; then ok "memory BJ8: doctor warns"; else ko "memory BJ8: $(bjd "$BJ/wt")"; fi
 eq "memory BJ8: ... and says when it did not look" "$(bjd "$BJ/plain")" "ok     memory_index: not checked for this folder: no $(bjdir "$BJ/plain")/MEMORY.md"
-bimut 's/if common and own != common: .*/if False:/'; eq "mutation BJ4: without the main checkout a worktree looks at an index that is not there" "$(bjh "$BJ/wt")" ""
+bimut 's/^            common = .*/            return top/'; eq "mutation BJ4: without the main checkout a worktree looks at an index that is not there" "$(bjh "$BJ/wt")" ""
 bimut 's/ or chars > INDEX_CHARS$//'; bjx 100 25001 "$BJM"; eq "mutation BJ2: without the count of the characters it is not over" "$(bjs "$BJR")" "near 100 lines and 25001 characters"; unset BISTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

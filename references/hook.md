@@ -46,15 +46,15 @@ Claude. Diagnostic log in `$STK_LOCAL/hook.log`.
 
 `hook_transcript_expiry=on`: Claude Code deletes a transcript `cleanupPeriodDays` days after its last write, without a message. The
 hook counts the open sessions **of the current project** within 7 days of that, with the date and up to three names, and asks Claude to
-tell the user in one line and to do nothing about them. The project is the repository, with its subfolders and worktrees; outside git,
+tell the user in one line and to do nothing about them. The project is the repository, with its subfolders and worktrees (once removed, those that were inside it); outside git,
 the folder. The sessions of the other projects are not named, or every session would open with a warning about somewhere else:
-`stk doctor` counts them all, and `stk dashboard --triage` has the date of each. Which sessions count is the same as in `doctor`; the one
-that is starting is left out.
+`stk doctor` counts them all, and `stk dashboard --triage` has the date of each. Which sessions count is the same as in `doctor`, except the one
+that is starting and those whose record has no folder.
 
 `hook_memory_index=on`: of the `MEMORY.md` of a project Claude Code loads the first 200 lines or 25,000 characters, whichever comes first,
 and the rest does not reach a session. Claude is told (when it writes the file, since 2.1.210, and in its context when the file is loaded), the user is not. The hook asks Claude
 to tell the user from 80% of either limit, 160 lines or 20,000 characters, while there is room to shorten it calmly. It counts as Claude Code does:
-characters and not bytes, without the frontmatter and the HTML comments, which are not loaded. The index is the one of the main checkout, also from a
+characters and not bytes, without the frontmatter and the HTML comments, which are not loaded (a comment in the middle of an entry is, and counts). The index is the one of the main checkout, also from a
 subfolder or a worktree, unless `autoMemoryDirectory` or `CLAUDE_CODE_PROJECT_DIR_NAME` say otherwise. `stk doctor` says the same for the current folder.
 
 These checks add nothing to the text when there is nothing to say. They run in `helpers/limits.py` with plain `python3`, so
