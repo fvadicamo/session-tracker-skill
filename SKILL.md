@@ -25,7 +25,7 @@ description: |-
   snapshots, not live state.
 
   Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|dashboard|close|edit|branch|where|
-  primary-check|repo-status|hygiene|hook|init|doctor|shim);
+  primary-check|repo-status|rehome|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
   NOT for driving a remote tmux or Claude session, and NOT for usage
@@ -179,13 +179,13 @@ the canon. The other subcommands (index, where, branch, sync, ...) stay local.
 
 ### Re-homing to another project (rehome)
 A session started in the wrong folder shows up in the wrong resume picker and stays classified
-under the wrong project. **It is not a `mv`**: the association lives in six places (transcript,
-title sidecar dir, the `cwd` field of every entry that has one, the record in both copies, shard
-and canon, `history.jsonl`, scratchpad/`session-env`), and **three are silent** if you skip them.
-Only the transcript decides which folder the session appears in; an unrewritten `cwd` leaves the
-record in the right place **with the `project` / `project_path` of the old project**, so the
-session belongs to another project in every query. Procedure, two-way checks and measured traps:
-**`references/rehome.md`**.
+under the wrong project. If it is **open**, the user types `/cd <folder>` in it (Claude cannot):
+Claude Code moves it. If it is **closed**, `stk rehome --session <sid> --to <folder>` says what it
+would move and changes nothing; show that to the user, and only on their yes run it again with
+`--apply`, then `stk publish`. It moves the transcript and the folder beside it and corrects
+`project` / `project_path` in the record. It refuses a session with a live tab. If it stops
+halfway, run it again. What it leaves where it was (prompt history, scratchpad, memories) and the
+checks: **`references/rehome.md`**.
 
 ## Queries
 

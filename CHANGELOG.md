@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
   leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
   The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
   through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
+- `stk rehome --session <id> --to <folder>` moves a closed session that was started in the wrong folder to the project of the right one (#14),
+  where the resume picker shows it from then on. It says what it would do, and does it with `--apply`: the transcript, the folder beside it (title,
+  subagents, large outputs) and the project in the record. For an open session there is `/cd` of Claude Code, and `rehome` leaves on disk what that
+  does. The transcript is renamed and gets one line more; no line of it is rewritten, and its date stays. Stopped halfway, the same command ends the work.
+  `references/rehome.md` had this as a procedure of six places to do by hand, two of which are not needed.
 - `stk transcript <file>` prints what the user and the assistant said in a transcript, for whoever extracts its digest (#20): without tool
   calls, their output, subagents and thinking. It stays under 30000 bytes, where the Bash tool of Claude Code cuts an output: of a long
   conversation it shortens the long turns, then leaves out the middle. The extraction prompts now read with it, and take `pilot_candidates` from the manifest. The lines of `scan` have two more fields, `n_turns` and `last_turn_at`.
@@ -66,6 +71,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `scan`, `note`, `close`, `edit`, `branch` and `where` see that a session was moved with `/cd` also before its next message (#14): until then they
+  had it in the project of the old folder.
 - A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an
   id, a name or a project made only of digits, as they are in the file; takes the node and the id from the path
   of a record that lacks them; and leaves out, naming it on stderr, a record whose frontmatter is missing, has

@@ -127,6 +127,15 @@
 #                 CHILD side (1st turn after /branch): reads the parent from the transcript
 #                 FIELDS (jq) and writes the light stub (forked_from +
 #                 name, status auto) via stub.py. No-op if it is not a branch.
+#   rehome --session <id> --to <folder> [--apply]
+#                 moves a closed session of this node to the project of another folder, as /cd does with
+#                 an open one: the transcript and the folder beside it go where Claude Code looks for the
+#                 sessions of that folder, one more line in the transcript says where the session is now,
+#                 and the record gets the new project. Without --apply it says what it would do and changes
+#                 nothing. Refused, with nothing changed: a session open in a tab (type /cd there), one
+#                 without a transcript here, two transcripts of one session, a folder that is not there.
+#                 If something stops it halfway, the same command again does the rest. See
+#                 references/rehome.md.
 #   hygiene [--apply]
 #                 lists (dry-run) the empty stubs in the local shard (orphan
 #                 records without information); --apply removes them. Local shard
@@ -478,6 +487,10 @@ _find_record() {
 JQ_FROM_FORK='def from_fork($sid): if .type == "derived-from" then
     ([.sessions[]? | objects | select((.via == "fork" or .via == "branch") and .id != $sid) | .id] | last) else null end;'
 
+# folder: where an entry of a transcript says that the session is, null if it says nothing: its `cwd`, or the new folder in
+# the line that /cd and `rehome` leave. The last one counts. last_folder() in helpers/rehome.py is the same.
+JQ_FOLDER='def folder: if .type == "relocated" then .relocatedCwd else .cwd end;'
+
 # `turn`: what an entry of a transcript says, as {at, who, text}; nothing for the entries where nobody speaks:
 # tools, thinking, subagents, what the harness adds (isMeta, the summary of a compaction, an API error,
 # an origin other than human, the tags of its own commands). Of a slash command, the words given to it.
@@ -509,8 +522,8 @@ _resolve_encoded() {
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
         if _find_record "$sid" "$RESOLVED_ENCODED"; then RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")"); fi
         # line by line: the last line of a live session may be half written, and it must not lose the rest
-        span=$(jq -Rrn --arg sid "$sid" "$JQ_FROM_FORK"'reduce (inputs | fromjson? | objects) as $e ({};
-                  (if $e.cwd != null then .cwd = $e.cwd else . end)
+        span=$(jq -Rrn --arg sid "$sid" "$JQ_FROM_FORK$JQ_FOLDER"'reduce (inputs | fromjson? | objects) as $e ({};
+                  (($e | folder) as $f | if $f != null then .cwd = $f else . end)
                   | (if ($e.timestamp | type) == "string" then (.first //= $e.timestamp | .last = $e.timestamp) else . end)
                   | (if $e.forkedFrom != null then .copied //= ($e.forkedFrom.sessionId? // null) else . end)
                   | .parent //= ($e | from_fork($sid))
@@ -674,12 +687,12 @@ cmd_scan() {
 
     # What a transcript says of its session. The file is read whole, and again line by line (jq -R, a third
     # slower) only when that fails: a line cut short, by a live session or by a crash, is one line less.
-    local timeline="$JQ_FROM_FORK$JQ_TURN"'
+    local timeline="$JQ_FROM_FORK$JQ_FOLDER$JQ_TURN"'
             reduce (inputs | if type == "string" then fromjson? else . end | objects) as $e (
               {first:null,last:null,cwd:null,branch:null,forked:null,parent:null,uuid:null,n:0,ctitle:null,atitle:null,turns:0,turn:null};
               .n += 1
               | (if ($e.timestamp != null) then (.first = (.first // $e.timestamp) | .last = $e.timestamp) else . end)
-              | (if ($e.cwd != null) then .cwd = $e.cwd else . end)
+              | (($e | folder) as $f | if $f != null then .cwd = $f else . end)
               | (if ($e.gitBranch != null) then .branch = $e.gitBranch else . end)
               | (if ($e.forkedFrom != null) then .forked = ($e.forkedFrom.sessionId? // null) else . end)
               | .parent //= ($e | from_fork($sid))
@@ -1731,6 +1744,29 @@ cmd_edit() {
     echo "$result"
 }
 
+# ---- subcommand: rehome -----------------------------------------------------
+# The only command that writes in the home of Claude Code. The steps, their order and why are in helpers/rehome.py.
+cmd_rehome() {
+    _paths_check   # no write with a relative path in config
+    local sid="" to="" apply="" pid
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --session) require_arg "${2:-}" --session; [[ -z "$sid" ]] || die "rehome: one session at a time"; sid="$2"; shift 2;;
+            --to)      require_arg "${2:-}" --to; [[ -z "$to" ]] || die "rehome: one --to at a time"; to="$2"; shift 2;;
+            --apply)   apply=--apply; shift;;
+            *) die "rehome: unknown argument '$1'";;
+        esac
+    done
+    [[ -n "$sid" && -n "$to" ]] || die "rehome: --session <id> and --to <folder> required"
+    _resolve_sid "$sid" || die "rehome: $SID_ERR"
+    sid="$RESOLVED_SID"
+    _sid_transcript "$sid" || die "rehome: $sid has a record and no transcript on this node: there is nothing to move"
+    pid=$(_sid_open_pid "$sid") || pid=""
+    [[ "$sid" != "$(_resolve_current_sid 2>/dev/null)" ]] || pid="${pid:-this one}"
+    [[ -z "$pid" ]] || die "rehome: $sid is OPEN now (pid $pid): type /cd <folder> in it, which moves it, or close it first. Nothing changed"
+    _py "$(_helpers_dir)/rehome.py" --session="$sid" --node="$(resolve_node)" --to="$to" --projects="$CLAUDE_DIR/projects" --shard="$SHARD" $apply
+}
+
 # ---- subcommand: branch -----------------------------------------------------
 # Branching of a session (/branch, /fork, /rewind). Two sides:
 #   - default (TRUNK, before /branch): checkpoint of the trunk at status=branched
@@ -2425,6 +2461,7 @@ case "$cmd" in
     primary-check) cmd_primary_check "$@";;
     close) cmd_close "$@";;
     edit)  cmd_edit "$@";;
+    rehome) cmd_rehome "$@";;
     branch) cmd_branch "$@";;
     hygiene) cmd_hygiene "$@";;
     hook)  cmd_hook "$@";;
