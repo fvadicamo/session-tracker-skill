@@ -10,6 +10,14 @@ All notable changes to this project are documented here. The format follows
 
 - `stk <subcommand> --help` (or `-h`) prints the lines of `stk -h` about that subcommand and runs nothing (#56).
   It answers before the config is read, so also when the config is broken, and with `-u` without the network.
+- `doctor_remotes` in the config (`STK_DOCTOR_REMOTES`) names the hosts where `stk doctor --remote` looks for `stk` (#36).
+  An alias that you only pilot, or that no longer exists, stays in `remote_aliases` and gives no warning on every run.
+  Without the key nothing changes: the hosts are `remote_aliases` and `known_nodes`.
+- `stk doctor` says how many open sessions of this node are about to lose their transcript, and the nearest date (#50):
+  Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), and then the session can be neither
+  resumed nor scanned. It counts the sessions within 7 days of the limit that are not closed, except those where a pass
+  found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. If a settings file cannot be read
+  or has a value that is not valid, it says so instead of assuming 30.
 
 ### Changed
 
@@ -50,6 +58,12 @@ All notable changes to this project are documented here. The format follows
   `excluded`, or `included` when the parent has no transcript any more and its calls cannot be told apart. The cost
   that Claude Code carries over from the parent after `--fork-session` has `coverage: includes-parent`, no longer
   `complete`. The next `stk publish` corrects the records already written, if their transcript is still there.
+- `close`, `branch`, the merge of a pass and `sync` no longer break up a `tags` or `links` edited by hand that is not
+  a list (#72): `tags: ops` is the tag `ops`, where `close --add-tag x` wrote `[o, p, s, x]` and lost it; `tags: 5`
+  stopped `close` with a traceback.
+- A value of one word that starts with a dash is no longer taken for an option of a helper (#74): `close --summary "-fix"`
+  left the session open, and `branch --register` lost the link with the parent when the title given with `/rename` was
+  such a word. The guard on `close --name` and `where --intent` take one too.
 
 ## [2.4.0] - 2026-12-28
 

@@ -22,7 +22,7 @@ export STK_LOCAL="$T/local" STK_NODE=testnode STK_CANON_PATH="$T/canon" CLAUDE_D
 # node config: the suite does not read the host's (XDG in the empty temporary dir) and
 # starts without inherited STK_* beyond the ones above. Section AA proves it with its own file.
 export XDG_CONFIG_HOME="$T/xdg"
-unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES
+unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES STK_DOCTOR_REMOTES
 # sections E, F and V measure the commit and push of publish: it is the behaviour with canon_git=auto
 # (a node whose canon lives in a git repository); the product default is off, proved in AA.
 export STK_CANON_GIT=auto
@@ -1773,6 +1773,21 @@ addoc "$ADPATH2" STK_REMOTE_ALIASES="hubx" STK_KNOWN_NODES="testnode, k2" STK_NO
 if has "$ADOUT" "ok     remotes: 2 hosts (hubx, k2): stk doctor --remote" && ! has "$ADOUT" "hubx: stk"; then ok "doctor AD3: without --remote no ssh, only the list of the hosts (aliases and known nodes minus this one)"; else ko "doctor AD3: without --remote: $(echo "$ADOUT" | grep remotes)"; fi
 ADOUT=$(ABENV -u STK_LOCAL PATH="$T/ad-fakebin:$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" bash "$ADROOT/bin/stk" doctor --remote 2>&1)
 if has "$ADOUT" "ok     remotes: no alias"; then ok "doctor AD3: --remote without hosts says so"; else ko "doctor AD3: empty --remote: $(echo "$ADOUT" | grep remotes)"; fi
+# doctor_remotes (issue 36): the hosts to probe; an alias that is only a pilot target gives no warning, and the output names it.
+# adrem [--remote] [VAR=val...]: the lines about the remotes; nope and down would each give a warning
+adrem(){ local r=""; if [ "${1:-}" = --remote ]; then r=--remote; shift; fi
+    ABENV -u STK_LOCAL PATH="$T/ad-fakebin:$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" STK_NODE=testnode STK_REMOTE_ALIASES="nope, down, hubx" STK_KNOWN_NODES="testnode, hubx" "$@" bash "${ADSTK:-$ADROOT/bin/stk}" doctor $r 2>&1 | grep '^[a-z]*  *remotes:'; }
+eq "doctor AD6: without doctor_remotes every alias is probed, as before" "$(adrem --remote | cut -c1-20 | paste -sd'|' -)" "warn   remotes: nope|warn   remotes: down|ok     remotes: hubx"
+ADREM=$(adrem --remote STK_DOCTOR_REMOTES="hubx, testnode")
+eq "doctor AD6: with it only its hosts, minus this node, and the others are named" "$ADREM" "ok     remotes: not checked, because doctor_remotes does not name them: nope, down
+ok     remotes: hubx: stk in $T/ad-remote/hubx/bin/stk"
+eq "doctor AD6: ... a host of that list which lost stk still gives a warning" "$(adrem --remote STK_DOCTOR_REMOTES="hubx foreign" | grep -c '^warn   remotes: foreign:')" "1"
+eq "doctor AD6: ... also without --remote" "$(adrem STK_DOCTOR_REMOTES=hubx | cut -c1-41 | paste -sd'|' -)" "ok     remotes: not checked, because doct|ok     remotes: 1 hosts (hubx): stk docto"
+eq "doctor AD6: ... and when it names this node alone" "$(adrem --remote STK_DOCTOR_REMOTES=testnode | tail -1)" "ok     remotes: no host in doctor_remotes besides this node: nothing to check"
+mkdir -p "$T/ad-xdg/session-tracker"; printf 'doctor_remotes = hubx\n' > "$T/ad-xdg/session-tracker/config"; ADREM=$(ABENV -u STK_LOCAL PATH="$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/ad-xdg" STK_LOCAL="$T/ad-local" STK_REMOTE_ALIASES=nope bash "$ADROOT/bin/stk" doctor 2>&1)
+if has "$ADREM" "ok     remotes: 1 hosts (hubx)" && ! has "$ADREM" "unknown key"; then ok "doctor AD6: the key is read from the config file"; else ko "doctor AD6: file: $(echo "$ADREM" | grep -E 'remotes|unknown')"; fi
+mkdir -p "$T/ad-mut/bin"; cp "$STK" "$T/ad-mut/bin/"; cp -R "$H" "$T/ad-mut/helpers"; sedi 's/ if cfg\["doctor_remotes"\] else named$/ if False else named/' "$T/ad-mut/helpers/doctor.py"; ADSTK="$T/ad-mut/bin/stk"
+eq "mutation AD6: without the key the two aliases warn again" "$(adrem --remote STK_DOCTOR_REMOTES=hubx | grep -c '^warn')" "2"; unset ADSTK
 if ABENV PATH="$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" bash "$ADROOT/bin/stk" doctor --bogus >/dev/null 2>&1; then ko "doctor AD3: --bogus accepted"; else ok "doctor AD3: unknown argument rejected"; fi
 
 # AD5: CLAUDE_CONFIG_DIR applies to the whole of stk: scan reads the transcripts of that home, the open-tab guard its sessions/, and
@@ -3662,6 +3677,94 @@ axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: 
 axmut ' or ("parent_calls" not in usage and is_fork(path))' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
 axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
 axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
+echo "== AY: a value that is not a list, for who writes the record (issue 72) =="
+# ay <frontmatter line>: a record of the staging with that line, for the command that follows
+ay(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon" "$AP/local/base" "$AP/claude/projects"; aprec "$APS" -p ayodd active auto "$1"; }
+ayf(){ ahf "$APS/-p/ayodd.md" "$1"; }
+ay 'tags: ops'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: close adds a tag to the one there is, not to its letters" "$(ayf status)|$(ayf tags)" '"done"|["ops","x"]'
+ay 'tags: 5'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: ... a number does not stop it" "$(ayf status)|$(ayf tags)" '"done"|["5","x"]'
+ay 'tags: 007'; ap close --session ayodd --status done >/dev/null; eq "odd list AY1: ... and stays as it is written, with no tag to add" "$(ayf tags)" '["007"]'
+ay 'tags: ""'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: ... an empty text is no tag" "$(ayf tags)" '["x"]'
+ay 'links: https://x/1'; ap close --session ayodd --status done --add-link https://x/2 >/dev/null; eq "odd list AY1: the same for the links" "$(ayf links)" '["https://x/1","https://x/2"]'
+ay 'tags: [2026, a]'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "odd list AY1: control, a list stays as it is" "$(ayf tags)" '[2026,"a","x"]'
+ay 'pilots: {node: n, session_id: null}'; ap close --session ayodd --status done >/dev/null; eq "odd list AY1: ... and one pilot is a list of one, whose missing id stays missing" "$(ayf pilots)" '[{"node":"n","session_id":null}]'
+ay 'tags: ops'; ap branch --session ayodd --add-tag x >/dev/null; eq "odd list AY2: branch" "$(ayf status)|$(ayf tags)" '"branched"|["ops","x"]'
+ay $'tags: ops\nlinks: https://x/1'; apmerge ayodd -p >/dev/null; eq "odd list AY3: the merge of a pass" "$(ayf last_indexed_uuid)|$(ayf tags)|$(ayf links)" '"u2"|["ops"]|["https://x/1"]'
+ay 'tags: ops'; aprec "$APC" -p ayodd active auto 'tags: [a]'; ap sync pull >/dev/null; eq "odd list AY4: the merge with the canon" "$(ayf tags | jq -c sort)" '["a","ops"]'
+apmut ayread helpers/config.py 's/^    single = \[k for k in LIST_FIELDS .*$/    single = []/'; ay 'tags: ops'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "mutation AY1: without it close writes the letters" "$(ayf tags)" '["o","p","s","x"]'
+ay 'tags: 5'; ap close --session ayodd --status done >/dev/null; unset APSTK; eq "mutation AY1: ... and a number stops it" "$(ayf status)" '"active"'
+echo "== AZ: a value that is one word starting with a dash reaches the helper as a value (issue 74) =="
+# az: a session with a transcript and no record, for the command that follows; azf <field>
+az(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon"; aptr azsid -p /x; }
+azf(){ ahf "$APS/-p/azsid.md" "$1"; }
+az; ap close --session azsid --status done --summary "-fix" --add-tag --force --add-tag -t --add-link -l --distill-target -d --class distill >/dev/null
+eq "dash AZ1: close" "$(azf status)|$(azf tags)|$(azf links)|$(azf distill_target)|$(grep '^summary:' "$APS/-p/azsid.md")" '"done"|["--force","-t"]|["-l"]|"-d"|summary: -fix'
+az; ap close --session azsid --status done --name "-fix" >/dev/null; eq "dash AZ1: ... and its --name, with naming_policy=off" "$(azf status)|$(azf name)" '"done"|"-fix"'
+az; AZO=$(APENV env STK_NAMING_POLICY=warn bash "$STK" close --session azsid --status done --name "-fix" 2>&1); AZR=$?
+if [ "$AZR" -ne 0 ] && has "$AZO" "refused:" && has "$AZO" "A record invariant" && [ ! -e "$APS/-p/azsid.md" ]; then ok "dash AZ1: the guard on the name reads it, and refuses it for its characters"; else ko "dash AZ1: guard: rc=$AZR $AZO"; fi
+az; ap branch --session azsid --name "-fix" --add-tag -t >/dev/null; eq "dash AZ2: branch" "$(azf status)|$(azf name)|$(azf tags)" '"branched"|"-fix"|["-t"]'
+# aztitle <title>: a child of azpar with that title, registered
+aztitle(){ az; printf '{"type":"user","cwd":"/x","timestamp":"2026-12-01T08:00:00Z","uuid":"u1","forkedFrom":{"sessionId":"azpar"}}\n{"type":"custom-title","customTitle":"%s","sessionId":"azsid"}\n' "$1" > "$AP/claude/projects/-p/azsid.jsonl"; ap branch --register --session azsid >/dev/null; }
+azreg(){ if [ -e "$APS/-p/azsid.md" ]; then echo "$(azf name)|$(azf forked_from | jq -r .session_id)"; else echo "no record"; fi; }
+aztitle "-fix"; eq "dash AZ3: branch --register, with a title that is such a word" "$(azreg)" '"-fix"|azpar'
+aztitle "--node"; eq "dash AZ3: ... or the name of an option" "$(azreg)" '"--node"|azpar'
+az; mkdir -p "$APC"; ap index >/dev/null; eq "dash AZ4: where takes such an intent" "$(ap where --cwd /x --intent "-fix" | jq -r .verdict)" "$(ap where --cwd /x --intent "fix" | jq -r .verdict)"
+apmut azold bin/stk 's/="\$title"/ "$title"/;s/="\$summary"/ "$summary"/'; aztitle "-fix"; eq "mutation AZ3: as a word of its own the title loses the link with the parent" "$(azreg)" "no record"
+az; AZO=$(ap close --session azsid --status done --summary "-fix"); unset APSTK; if has "$AZO" "argument --summary: expected one argument" && [ ! -e "$APS/-p/azsid.md" ]; then ok "mutation AZ1: ... and a summary leaves the session open"; else ko "mutation AZ1: $AZO"; fi
+echo "== BA: doctor says which open sessions are about to lose their transcript (issue 50) =="
+BA="$T/b[a]"; BAH="$BA/home"; BAS="$BA/local/shard/-b"; mkdir -p "$BAH" "$BA/work/.claude"
+# bas <sid> <status> <days since the last write> <entrypoints, comma separated> <open: line, or - for a record that no pass has read> [note]
+bas(){ mkdir -p "$BAS" "$BAH/projects/-b"; printf -- '---\nsession_id: %s\nnode: testnode\nstatus: %s\n---\n## extracted\n%s\n\n## user_notes\n%s\n' "$1" "$2" "$([ "$5" = - ] || printf 'goal: g\nopen:%s\ndecisions: []' "$5")" "${6:-}" > "$BAS/$1.md"
+    python3 -c 'import json,os,sys,time
+p, days, points = sys.argv[1], float(sys.argv[2]), sys.argv[3].split(",")
+with open(p, "w") as fh:
+    fh.write("{\"type\":\"summary\"}\n" + "".join(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z", "entrypoint": e, "x": "\"entrypoint\""}) + "\n" for e in points) + "{\"entrypoint\":\"cut")
+t = time.time() - days * 86400; os.utime(p, (t, t))' "$BAH/projects/-b/$1.jsonl" "$3" "$4"; }
+# bacopy <folder>: stk with the managed settings in a folder of the test, not the ones of this machine
+bacopy(){ rm -rf "$BA/$1"; mkdir -p "$BA/$1/bin"; cp "$STK" "$BA/$1/bin/"; cp -R "$H" "$BA/$1/helpers"; printf '\nMANAGED_DIR = os.path.join(os.path.dirname(OWN_ROOT), "managed")\n' > "$BA/line"
+    awk -v f="$BA/line" '/^NOTICE_DAYS = /{while ((getline l < f) > 0) print l} {print}' "$H/doctor.py" > "$BA/$1/helpers/doctor.py"; BASTK="$BA/$1/bin/stk"; }
+bacopy r
+# ba [user settings] [project settings]: the line about the transcripts; bal: how many it warns about, and which
+ba(){ rm -f "$BAH/settings.json" "$BA/work/.claude/settings.json"; [ -z "${1:-}" ] || printf '%s' "$1" > "$BAH/settings.json"; [ -z "${2:-}" ] || printf '%s' "$2" > "$BA/work/.claude/settings.json"
+    (cd "$BA/work" && ABENV PATH="$ADPATH2" CLAUDE_DIR="$BAH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BA/local" STK_NODE=testnode bash "$BASTK" doctor 2>&1) | grep '^[a-z]*  *transcripts:'; }
+bal(){ ba "$@" | sed -n 's/^warn   transcripts: \([0-9]*\) open.*(\([a-z, .]*\)): Claude.*/\1: \2/p'; }
+bas openlist active 10 cli $'\n  - finish it'
+BAO=$(ba); if has "$BAO" "ok     transcripts: no open session loses its transcript within 7 days: Claude Code deletes a transcript 30 days after its last write (cleanupPeriodDays, the default)"; then ok "transcripts BA1: far from the limit, by the date of the file and not by the ones in it"; else ko "transcripts BA1: $BAO"; fi
+bas openlist active 25 cli $'\n  - finish it'
+eq "transcripts BA1: an open session near the limit, with the date" "$(ba | cut -d'(' -f1)" "warn   transcripts: 1 open session about to lose the transcript within 7 days, the first on $(python3 -c 'import time; print(time.strftime("%Y-%m-%d", time.gmtime(time.time()+5*86400)))') "
+bas closeddd done 25 cli $'\n  - finish it'; bas nothingg active 25 cli ' []'; bas futurenn active 24.5 cli ' []' '- 2026-12-01 (future): later'; bas unreaddd unknown 26 cli -; bas norecord active 25 cli -; rm "$BAS/norecord.md"
+eq "transcripts BA2: not a closed one, nor one where a pass found nothing open; yes with a future note, or if no pass has read it" "$(bal)" "3: unreaddd, openlist, futurenn"
+bas deskonly active 40 claude-desktop,claude-desktop -; bas deskcont active 40 cli,local-agent -; bas deskfrom active 40 claude-desktop,cli -
+eq "transcripts BA3: not the ones started or last continued in Desktop or Cowork, which are kept" "$(bal)" "3: unreaddd, openlist, futurenn"
+eq "transcripts BA3: ... unless desktopSessionCleanupPeriodDays gives them a limit" "$(bal '{"desktopSessionCleanupPeriodDays":45}')" "6: unreaddd, openlist, deskonly, deskcont, deskfrom, ..."
+rm "$BAS"/desk*.md; bas deskonce active 40 cli,claude-desktop,cli -; if has "$(ba)" "4 open sessions about to lose the transcript within 7 days, the first at its next cleanup (deskonce,"; then ok "transcripts BA3: ... one in the middle does not keep it; past the limit it goes at the next cleanup"; else ko "transcripts BA3: $(ba)"; fi; rm "$BAS/deskonce.md"
+# babig <first, last>: a session continued elsewhere, with a line longer than the 64 KiB that the cleanup reads on the outer side
+babig(){ bas desklong active 40 "$1" -; python3 -c 'import json,os,sys,time
+p, side = sys.argv[1:]; big = json.dumps({"type": "user", "x": "y" * 66000}) + "\n"; s = open(p).read()
+open(p, "w").write(big + s if side == "head" else s + "\n" + big); t = time.time() - 40 * 86400; os.utime(p, (t, t))' "$BAH/projects/-b/desklong.jsonl" "$2"; }
+babig claude-desktop,cli head; eq "transcripts BA3: ... an entrypoint past the first 64 KiB is not seen by the cleanup, nor here" "$(bal)" "4: desklong, unreaddd, openlist, futurenn"
+babig cli,claude-desktop tail; eq "transcripts BA3: ... nor one before the last 64 KiB" "$(bal)" "4: desklong, unreaddd, openlist, futurenn"; rm "$BAS/desklong.md"
+eq "transcripts BA4: the period of the settings" "$(ba '{"cleanupPeriodDays":365}' | sed 's/^\(ok\) .* transcript \([0-9]* days\) .*(/\1 \2 /')" "ok 365 days cleanupPeriodDays, $BAH/settings.json)"
+eq "transcripts BA4: ... and the ones of the project before the user's" "$(bal '{"cleanupPeriodDays":365}' '{"cleanupPeriodDays":32}')" "2: unreaddd, openlist"
+bawarn(){ local o; o=$(ba "$@"); if has "$o" "warn   transcripts: $BA" && has "$o" "I do not know when Claude Code deletes a transcript"; then echo said; else echo "$o"; fi; }
+eq "transcripts BA5: a settings file that cannot be read is said, the default is not taken for good" "$(bawarn '{broken')" "said"
+eq "transcripts BA5: ... the project's too" "$(bawarn '{}' '[]')" "said"
+eq "transcripts BA5: ... and a value that Claude Code refuses" "$(bawarn '{"cleanupPeriodDays":0}')|$(bawarn '{"cleanupPeriodDays":"60"}')|$(bawarn '{"cleanupPeriodDays":20,"desktopSessionCleanupPeriodDays":-1}')" "said|said|said"
+eq "transcripts BA5: ... but a blank file sets nothing, and 60.0 is 60" "$(bal '
+')|$(ba '{"cleanupPeriodDays":60.0}' | grep -c '^ok .* 60 days after')" "3: unreaddd, openlist, futurenn|1"
+# bam: retention() with the managed settings in a folder of the test
+bam(){ (cd "$BA/work" && $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import doctor; doctor.MANAGED_DIR = sys.argv[2]; print(*doctor.retention(sys.argv[3])[:2])" "$H" "$BA/managed" "$BAH/settings.json"); }
+mkdir -p "$BA/managed/managed-settings.d"; echo '{"cleanupPeriodDays":90}' > "$BA/managed/managed-settings.json"; echo '{broken' > "$BAH/settings.json"; eq "transcripts BA6: a managed period holds, for Desktop too, whatever the other files are" "$(bam)" "90 90"
+echo '{"cleanupPeriodDays":12}' > "$BA/managed/managed-settings.d/10-x.json"; eq "transcripts BA6: ... and a file of managed-settings.d comes after" "$(bam)" "12 12"
+rm "$BA/managed/managed-settings.json" "$BA/managed/managed-settings.d/10-x.json"; echo '{}' > "$BAH/settings.json"; rm -f "$BA/work/.claude/settings.json"; eq "transcripts BA6: control, without them" "$(bam)" "30 None"
+echo '{"desktopSessionCleanupPeriodDays":45}' > "$BAH/settings.json"; echo '{"desktopSessionCleanupPeriodDays":0}' > "$BA/managed/managed-settings.json"; eq "transcripts BA6: ... a managed 0 for Desktop is no limit, whatever the user's is" "$(bam)" "30 None"; rm "$BA/managed/managed-settings.json"
+printf 'not a record\n' > "$BAS/openlist.md"; eq "transcripts BA7: a damaged record counts as open, and does not stop doctor" "$(bal)" "3: unreaddd, openlist, futurenn"
+# bamut <sed>: doctor without that check
+bamut(){ bacopy m; sedi "$1" "$BA/m/helpers/doctor.py"; if cmp -s "$BA/r/helpers/doctor.py" "$BA/m/helpers/doctor.py"; then ko "mutation BA: '$1' changed nothing"; fi; }
+bamut 's/ or not is_open(records\[sid\])//'; eq "mutation BA2: without the look at the record a closed one counts" "$(bal | cut -d: -f1)" "5"
+bas deskonly active 40 claude-desktop,cli -; bamut 's/^    return entrypoint(head.split(b"\\n")) in DESKTOP or /    return /'; eq "mutation BA3: without the first entrypoint a session started in Desktop counts" "$(bal | cut -d: -f1)" "4"
+rm "$BAS/deskonly.md"; babig claude-desktop,cli head; bamut 's/^DESKTOP_WINDOW = .*/DESKTOP_WINDOW = 10**9/'; eq "mutation BA3: with the whole file read, a session that goes is not counted" "$(bal | cut -d: -f1)" "3"; rm "$BAS/desklong.md"
+bamut 's/^        except (OSError, ValueError) as e:$/        except ZeroDivisionError as e:/'; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

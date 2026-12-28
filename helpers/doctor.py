@@ -25,12 +25,19 @@ Checks:
   hook            where `stk hook` comes from at session start: the active plugin (hooks/hooks.json)
                   or the SessionStart entries of settings.json (--settings); both = double injection,
                   neither (plugin disabled, nothing in settings) = no hook
+  transcripts     the open sessions of this node whose transcript Claude Code deletes within 7 days, with
+                  the nearest date: after that a session can be neither resumed nor scanned. The period is
+                  cleanupPeriodDays of the settings in effect in this folder; one that cannot be read is a
+                  warn. Not seen: managed settings that do not come from a file, --settings, the settings
+                  of another project (the cleanup of a session started there uses them), an error in
+                  another key (with cleanupPeriodDays set, it pauses the cleanup)
   shim            what `command -v stk` finds: the shim of stk shim install (and what it
                   resolves), a symlink (does not follow updates), only the plugin's bin/ (which is
                   in PATH inside Claude and nowhere else: ssh and the terminal do not find it),
                   another program with the same name
-  remotes         the hosts that -u and the primary-check reach: remote_aliases and known_nodes
-                  (minus this node). Without --remote it lists them; with --remote it tries
+  remotes         the hosts that -u and the primary-check reach: doctor_remotes or, when it is empty,
+                  remote_aliases and known_nodes (minus this node). An alias that is only a pilot target
+                  has no stk to find: doctor_remotes leaves it out, and a line names it. Without --remote it lists them; with --remote it tries
                   `command -v stk` over ssh and reads line 2 of the file found: a session-tracker
                   bin/stk (exit 0), the shim (0 if it resolves an installation, 126 if not), another
                   program with the same name (125), nothing (127). ssh in BatchMode, 5 s to connect,
@@ -39,7 +46,7 @@ Checks:
 
 CLI: doctor.py [--settings <settings.json>] [--plugins-dir <dir>] [--remote]
 """
-import argparse, difflib, json, os, shutil, socket, subprocess, sys
+import argparse, difflib, glob, json, os, shutil, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 
@@ -56,6 +63,15 @@ NODE_RE = r"[a-z0-9][a-z0-9_.-]*"
 PLUGIN_NAME = "session-tracker"
 SHIM_MARKER = "# session-tracker shim"
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+MANAGED_DIR = "/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code"
+# `entrypoint` of the lines that Claude Desktop and Cowork write. The cleanup keeps a transcript when the first one
+# in its first 64 KiB, or the last one in its last 64 KiB, is among these: a line that does not fit there whole does
+# not count (measured on Claude Code 2.1.355, like the date it goes by, which is the one of the file)
+DESKTOP = ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent")
+DESKTOP_WINDOW = 65536
+NOTICE_DAYS = 7
 
 
 def load_json(path):
@@ -116,6 +132,99 @@ def plugin_list_via_claude(plugins_dir):
             continue
         out.append((pid, bool(e.get("enabled")), e.get("readFromFolder") or e.get("installPath") or ""))
     return out
+
+
+def retention(user_settings):
+    """-> (days a transcript is kept, days for one of Desktop or Cowork or None for ever, where the first comes
+    from). ValueError when a settings file cannot be read or has a value that is not valid: Claude Code
+    then pauses its cleanup, and the default would be a guess. A managed value holds whatever the others are."""
+    def read(path):
+        try:
+            with open(path, encoding="utf-8-sig") as fh:
+                data = json.loads(fh.read().strip() or "{}")   # a blank file sets nothing
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
+        except (OSError, ValueError) as e:
+            raise ValueError(f"{path} cannot be read ({e.__class__.__name__})") from None
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} is not a JSON object")
+        for key, least in (("cleanupPeriodDays", 1), ("desktopSessionCleanupPeriodDays", 0)):
+            v = data.get(key, least)
+            if type(v) not in (int, float) or v != v // 1 or v < least:   # 60.0 is a whole number there too
+                raise ValueError(f"{path}: {key} is not a whole number from {least} up")
+        return data
+    managed, desktop = {}, None
+    for path in (os.path.join(MANAGED_DIR, "managed-settings.json"), *sorted(glob.glob(os.path.join(glob.escape(MANAGED_DIR), "managed-settings.d", "*.json")))):
+        data = read(path)
+        desktop = data.get("desktopSessionCleanupPeriodDays", desktop)
+        if "cleanupPeriodDays" in data:
+            managed = {"days": int(data["cleanupPeriodDays"]), "source": path}
+    if managed:
+        return managed["days"], managed["days"], managed["source"]
+    user = read(user_settings)
+    days, source = 30, "the default"
+    for path, data in ((user_settings, user), *((p, read(p)) for p in (os.path.join(os.getcwd(), ".claude", n) for n in ("settings.json", "settings.local.json")))):
+        if "cleanupPeriodDays" in data:   # the last one wins
+            days, source = int(data["cleanupPeriodDays"]), path
+    if desktop is None:
+        desktop = user.get("desktopSessionCleanupPeriodDays", 0)
+    return days, max(days, desktop) if desktop else None, source
+
+
+def is_open(records):
+    """a session that is not closed, unless a pass found nothing open in it and no `future` note says otherwise.
+    One that no pass has read counts: its transcript is all there is to read. So does a damaged record."""
+    pending = False
+    for path in records:
+        try:
+            fm, extracted, notes = stkconfig.read_record(path)
+        except (OSError, ValueError):
+            pending = True
+            continue
+        if fm.get("status") in ("done", "dropped", "superseded"):
+            return False
+        pending = pending or "open: []" not in extracted.splitlines() or "(future):" in notes
+    return pending
+
+
+def from_desktop(path):
+    def entrypoint(lines):
+        for ln in lines:
+            if b'"entrypoint"' in ln:
+                try:
+                    return json.loads(ln)["entrypoint"]
+                except (ValueError, KeyError, TypeError):   # cut short, or the word is in a text
+                    pass
+    with open(path, "rb") as fh:
+        head = fh.read(DESKTOP_WINDOW)
+        fh.seek(max(0, os.fstat(fh.fileno()).st_size - DESKTOP_WINDOW))
+        tail = fh.read()
+    return entrypoint(head.split(b"\n")) in DESKTOP or entrypoint(reversed(tail.split(b"\n"))) in DESKTOP
+
+
+def expiring(home, shard, days, desktop_days, until):
+    """[(when, session)] of the open sessions whose transcript goes before `until`, the first to go first"""
+    records, last = {}, {}
+    for path in glob.glob(os.path.join(glob.escape(shard), "*", "*.md")):
+        records.setdefault(os.path.basename(path)[:-3], []).append(path)
+    for path in glob.glob(os.path.join(glob.escape(home), "projects", "*", "*.jsonl")):
+        sid = os.path.basename(path)[:-6]
+        if sid in records:
+            try:
+                last[sid] = max(last.get(sid, (0, "")), (os.path.getmtime(path), path))
+            except OSError:   # gone meanwhile
+                pass
+    out = []
+    for sid, (written, path) in last.items():
+        if written + days * 86400 > until or not is_open(records[sid]):
+            continue
+        try:
+            keep = desktop_days if desktop_days != days and from_desktop(path) else days
+        except OSError:
+            continue
+        if keep and written + keep * 86400 <= until:
+            out.append((written + keep * 86400, sid))
+    return sorted(out)
 
 
 def second_line(path):
@@ -343,6 +452,26 @@ def run(settings_path, plugins_dir="", remote=False):
         except (OSError, ValueError) as e:
             r.error("hook", f"{settings_path} unreadable: {e.__class__.__name__}")
 
+    # -- transcripts: the open sessions that the cleanup of Claude Code is about to take ------------------------
+    if settings_path and os.path.isabs(cfg["data_dir"]):
+        try:
+            days, desktop_days, source = retention(settings_path)
+        except ValueError as e:
+            r.warn("transcripts", f"{e}: I do not know when Claude Code deletes a transcript (cleanupPeriodDays), so I did not look for "
+                                  "open sessions about to lose theirs. Claude Code pauses its cleanup until that file is right")
+        else:
+            now = time.time()
+            soon = expiring(os.path.dirname(settings_path), os.path.join(cfg["data_dir"], "shard"), days, desktop_days, now + NOTICE_DAYS * 86400)
+            rule = f"Claude Code deletes a transcript {days} days after its last write (cleanupPeriodDays, {source})"
+            if soon:
+                first = "at its next cleanup" if soon[0][0] <= now else "on " + time.strftime("%Y-%m-%d", time.gmtime(soon[0][0]))
+                ids = ", ".join(sid[:8] for _, sid in soon[:5]) + (", ..." if len(soon) > 5 else "")
+                r.warn("transcripts", f"{len(soon)} open session{'s' * (len(soon) > 1)} about to lose the transcript within {NOTICE_DAYS} days, the first "
+                                      f"{first} ({ids}): {rule}, and then the session can be neither resumed nor scanned. "
+                                      "Close it with its open points written down, or raise cleanupPeriodDays")
+            else:
+                r.ok("transcripts", f"no open session loses its transcript within {NOTICE_DAYS} days: {rule}")
+
     # -- shim: what `stk` finds in PATH --------------------------------------------------------
     own_bin = os.path.join(OWN_ROOT, "bin", "stk")
     found = shutil.which("stk")
@@ -377,12 +506,13 @@ def run(settings_path, plugins_dir="", remote=False):
                        "terminal run that one; rename it or put the shim earlier in PATH")
 
     # -- remotes: the targets of -u (remote_aliases) and of the primary-check (-u <slug> with the slugs of
-    # known_nodes); canon_host is not there: on the canon's host run rsync, flock, uv and git, not stk --------------
+    # known_nodes), or the ones that doctor_remotes names; canon_host is not there: on the canon's host run rsync, flock, uv and git, not stk --------------
     own_node = cfg["node"] or (open(node_file).read().strip() if os.path.isfile(node_file) else "")
-    hosts = []
-    for h in list(cfg["remote_aliases"]) + list(cfg["known_nodes"]):
-        if h and h != own_node and h not in hosts:
-            hosts.append(h)
+    named = [h for h in dict.fromkeys(cfg["remote_aliases"] + cfg["known_nodes"]) if h != own_node]
+    hosts = [h for h in dict.fromkeys(cfg["doctor_remotes"]) if h != own_node] if cfg["doctor_remotes"] else named
+    left = [h for h in named if h not in hosts]
+    if left:
+        r.ok("remotes", f"not checked, because doctor_remotes does not name them: {', '.join(left)}")
     # `command -v` also finds a shim that resolves nothing or another program with the same name:
     # line 2 of the file found says what it is (sed follows a symlink), and a shim is queried
     # with --stk-shim-resolve. Exit: 0 bin/stk or a shim that resolves, 126 a shim that does not resolve,
@@ -414,7 +544,8 @@ def run(settings_path, plugins_dir="", remote=False):
                                  "towards this node fail; stk shim install there, and its folder in the PATH of the "
                                  "NON-interactive ssh shell (on macOS ~/.local/bin is often missing)")
     elif remote:
-        r.ok("remotes", "no alias in remote_aliases nor slug in known_nodes besides this node: nothing to check")
+        where = "host in doctor_remotes" if cfg["doctor_remotes"] else "alias in remote_aliases nor slug in known_nodes"
+        r.ok("remotes", f"no {where} besides this node: nothing to check")
     elif hosts:
         r.ok("remotes", f"{len(hosts)} hosts ({', '.join(hosts)}): stk doctor --remote checks that stk is there and starts in their ssh PATH")
 
