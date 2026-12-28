@@ -3224,6 +3224,28 @@ rm "$AOS/-ao/ao2.md" "$AOR"; ao close --session ao1 --status done >/dev/null; eq
 aomut read helpers/config.py 's/^        raise ValueError(f"{md_path}: unreadable.*$/        return {}, "", ""/'; aobad ao1 open; ao close --session ao1 --status done >/dev/null; unset AOSTK
 if cmp -s "$AO/bad" "$AOR"; then ko "mutation AO1: without the check the record is still whole"; else eq "mutation AO1: without the check close puts an empty record over the damaged one" "$(grep -c 'keep me' "$AOR")" "0"; fi
 
+# AO1: a handwritten relation with the wrong shape is left whole, like damaged frontmatter (issue 76).
+aorels(){ local field="$1" value="$2" root="$AO/relations"
+    rm -rf "$root"; mkdir -p "$root/local/shard/-ao"
+    printf '%s\n' '{"session_id":"relbad","encoded_project":"-ao","project":"ao","project_path":"/ao"}' '{"session_id":"relchild","encoded_project":"-ao","project":"ao","project_path":"/ao","forked_from":"relbad"}' '{"session_id":"relgood","encoded_project":"-ao","project":"ao","project_path":"/ao"}' > "$root/local/manifest.jsonl"
+    printf '%s\n' '{"session_id":"relbad","goal":"the goal","pilot_candidates":["alpha"]}' '{"session_id":"relchild","goal":"the goal"}' '{"session_id":"relgood","goal":"the goal"}' > "$root/dg.jsonl"
+    printf '%s\n' '{"event":"link","rel":"pilots","pilot":{"node":"bravo","session_id":"relpilot"},"piloted":{"node":"testnode","session_id":"relbad"}}' > "$root/local/shard/events.jsonl"
+    printf -- '---\nsession_id: relbad\n%s: %s\n---\n## user_notes\n- keep me\n' "$field" "$value" > "$root/local/shard/-ao/relbad.md"
+    cp "$root/local/shard/-ao/relbad.md" "$root/bad"
+    STK_REMOTE_ALIASES=alpha AOL="$root/local" AOENV $PY "$(dirname "${AOSTK:-$STK}")/../helpers/merge.py" "$root/dg.jsonl" 2>&1; }
+AR="$AO/relations"; ARR="$AR/local/shard/-ao/relbad.md"
+for i in children pilots piloted_by; do
+    for v in alpha '[alpha]'; do
+        AORC=0; AOO=$(aorels "$i" "$v") || AORC=$?
+        if [ "$AORC" = 1 ] && has "$AOO" "$ARR: unreadable record" && has "$AOO" "$i is not a list of references" && ! has "$AOO" Traceback && cmp -s "$AR/bad" "$ARR" && has "$AOO" 'merge.py: 1 records left out, unreadable' && grep -q '^goal: the goal$' "$AR/local/shard/-ao/relchild.md" && grep -q '^goal: the goal$' "$AR/local/shard/-ao/relgood.md"; then ok "damaged AO1: malformed $i ($v) is said and left out, the others arrive"; else ko "damaged AO1: malformed $i ($v): rc=$AORC $AOO"; fi
+    done
+done
+AORC=0; AOO=$(aorels children '[{node: testnode, session_id: relchild}]') || AORC=$?
+eq "damaged AO1: valid relation maps and notes stay, and link events merge" "$AORC|$(fmget "$ARR" children)|$(fmget "$ARR" pilots)|$(fmget "$ARR" piloted_by)|$(grep -c 'keep me' "$ARR")" "0|[{'node': 'testnode', 'session_id': 'relchild'}]|[{'node': 'alpha', 'session_id': None, 'confidence': 'low'}]|[{'node': 'bravo', 'session_id': 'relpilot', 'confidence': 'low'}]|1"
+aomut refs helpers/merge.py 's/^                if refs is not None and (/                if False and (/'
+AORC=0; AOO=$(aorels pilots '[alpha]') || AORC=$?; unset AOSTK
+if [ "$AORC" = 1 ] && has "$AOO" Traceback && ! [ -f "$AR/local/shard/-ao/relgood.md" ]; then ok "mutation AO1: without the check the bad relation stops the pass"; else ko "mutation AO1: rc=$AORC $AOO"; fi
+
 # AO2: pull merges the canon's slice into the staging. aonew: empty copies, with one published record that the
 # staging, the canon and the base share; aob: the same command from a second data dir, with the same node slug
 aob(){ AOL="$AO/localb" ao "$@"; }
