@@ -30,7 +30,9 @@ export STK_CANON_GIT=auto
 # behaviour with hook_*=on and naming_policy=error (a node with every clause on); the product defaults
 # (clauses off, naming warn) are proved in AB.
 export STK_HOOK_ASK_INTENT=on STK_HOOK_PLACEMENT=on STK_HOOK_PRIMARY_CHECK=on STK_HOOK_TMUX_TAB=on STK_NAMING_POLICY=error
-unset STK_NAMING_MAP STK_HOOK_EXTRA_CONTEXT_FILE STK_HOOK_TRANSCRIPT_EXPIRY
+unset STK_NAMING_MAP STK_HOOK_EXTRA_CONTEXT_FILE STK_HOOK_TRANSCRIPT_EXPIRY STK_HOOK_MEMORY_INDEX
+# where the memory of a project is (section BJ), and whether there is one
+unset CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_PROJECT_DIR_NAME CLAUDE_COWORK_MEMORY_PATH_OVERRIDE CLAUDE_CODE_REMOTE_MEMORY_DIR
 # section AD reads the plugin records from $CLAUDE_DIR/plugins: the Claude Code variables that
 # would move that folder, and the shim's pin, must not come from the host's environment
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PLUGIN_CACHE_DIR STK_PLUGIN_ROOT
@@ -1245,7 +1247,7 @@ if printf '%s' "$OUTT" | grep -q 'run first: stk sync pull'; then ok "config AA8
 
 echo "== AB: hook clauses and naming policy from the config (defaults off, warn, overlay, naming_map, kb_tiers) =="
 # environment of the cases: no STK_HOOK_*/STK_NAMING_* inherited from the suite, own XDG per case
-ABENV(){ env -u STK_HOOK_TRANSCRIPT_EXPIRY -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY -u STK_NAMING_MAP -u STK_HOOK_EXTRA_CONTEXT_FILE -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u TMUX_PANE "$@"; }
+ABENV(){ env -u STK_HOOK_TRANSCRIPT_EXPIRY -u STK_HOOK_MEMORY_INDEX -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY -u STK_NAMING_MAP -u STK_HOOK_EXTRA_CONTEXT_FILE -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u TMUX_PANE "$@"; }
 abhook(){ # <xdg> <sid> <source> [cwd]: additionalContext (empty if the hook emits nothing)
   printf '{"session_id":"%s","source":"%s","cwd":"%s"}' "$2" "$3" "${4:-/x/foo-repo}" | ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$1" bash "$STK" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty'; }
 mkdir -p "$T/ab" "$T/xdg-none"; cp "$STK_LOCAL/naming-map.yaml" "$T/ab/naming-map.yaml"
@@ -4283,6 +4285,44 @@ eq "expiry BI7: ... and nothing for a session of another node" "$(grep -A1 'hubx
 eq "expiry BI7: near the limit in red, the others not" "$(bit FORCE_COLOR=1 | grep -c $'\033\[1;31m(transcript goes')" "2"
 echo '{broken' > "$BIH/settings.json"; BIO=$(bit); if has "$BIO" "when Claude Code deletes these transcripts is not known: $BIH/settings.json cannot be read" && ! has "$BIO" "(transcript" && has "$BIO" "claude -r binearse"; then ok "expiry BI7: settings that cannot be read, said once, and no date"; else ko "expiry BI7: $BIO"; fi
 rm "$BIH/settings.json"
+
+echo "== BJ: the hook and doctor say when the memory index of a project is not loaded whole (issue 33) =="
+BJ="$T/bj"; BJH="$BJ/home"; mkdir -p "$BJH" "$BJ/plain/sub" "$BJ/repo_é.x/sub"; BJR="$BJ/repo_é.x"
+bigit "$BJR" init -q; bigit "$BJR" commit -q --allow-empty -m x; bigit "$BJR" worktree add -q "$BJ/wt" -b w; git clone -q --bare "$BJR" "$BJ/bare.git" 2>/dev/null; bigit "$BJ/bare.git" worktree add -q "$BJ/bwt" -b b
+# bjdir <folder>: its memory folder, as Claude Code names it (measured on 2.1.355); bjx <lines> <characters> <file> [character]: an index of that size
+bjdir(){ printf '%s/projects/%s/memory' "$BJH" "$(printf '%s' "$1" | $PY -c 'import re,sys; print(re.sub("[^A-Za-z0-9]", "-", sys.stdin.buffer.read().decode()), end="")')"; }
+bjx(){ mkdir -p "$(dirname "$3")"; $PY -c 'import sys
+n, size, path, c = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+rows = ["- x"] * (n - 1); rows.append(c * (size - sum(len(r) + 1 for r in rows))); open(path, "w", encoding="utf-8").write("\n".join(rows) + "\n")' "$1" "$2" "$3" "${4:-y}"; }
+bjh(){ local d="$1"; shift; printf '{"session_id":"bjnewses","source":"startup","cwd":"%s"}' "$d" | ABENV -u CLAUDE_CONFIG_DIR STK_NAMING_POLICY=off STK_HOOK_MEMORY_INDEX=on CLAUDE_DIR="$BJH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BJ/local" STK_NODE=testnode "$@" bash "${BISTK:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext'; }
+bjs(){ bjh "$@" | sed -n 's/^The memory index of this project is \([a-z]*\) its limit: .* has \([0-9]* lines and [0-9]* characters\).*/\1 \2/p'; }
+bjlog(){ cut -f4 "$BJ/local/hook.log" | grep -v '^skip:' | tail -1; }
+BJM="$(bjdir "$BJR")/MEMORY.md"
+bjx 160 20000 "$BJM"; eq "memory BJ1: at 80% of both limits, nothing in the text" "$(bjh "$BJR")" ""
+bjx 100 20001 "$BJM"; eq "memory BJ1: just past it, in characters" "$(bjs "$BJR")" "near 100 lines and 20001 characters"
+bjx 161 900 "$BJM"; eq "memory BJ1: ... and in lines" "$(bjs "$BJR")" "near 161 lines and 900 characters"
+bjx 200 25000 "$BJM"; eq "memory BJ2: all of it is loaded, so not over" "$(bjs "$BJR")" "near 200 lines and 25000 characters"
+bjx 100 25001 "$BJM"; eq "memory BJ2: one character over" "$(bjs "$BJR")" "over 100 lines and 25001 characters"
+bjx 201 900 "$BJM"; BJO=$(bjh "$BJR"); if has "$BJO" "over its limit: $BJM has 201 lines and 900 characters, and Claude Code loads the first 200 lines or 25000 characters: its end does not reach a session"; then ok "memory BJ2: one line over, and what it means"; else ko "memory BJ2: $BJO"; fi
+BJO="${BJO//$BJM/}"; if [ "${#BJO}" -le 300 ]; then ok "memory BJ2: ${#BJO} characters without the path (at most 300)"; else ko "memory BJ2: ${#BJO} characters, more than 300"; fi
+bjx 100 19000 "$BJM" é; eq "memory BJ3: characters, not bytes" "$(bjh "$BJR")" ""
+bjx 100 19000 "$BJM"; { printf -- '---\nname: x\n---\n<!--\n'; head -c 9000 /dev/zero | tr '\0' z; printf '\n-->\n'; cat "$BJM"; } > "$BJ/x"; cat "$BJ/x" > "$BJM"; eq "memory BJ3: frontmatter and comments are not loaded, and do not count" "$(bjh "$BJR")" ""
+bjx 100 26000 "$BJM"; eq "memory BJ4: from a subfolder and from a worktree it is the index of the main checkout" "$(bjs "$BJR/sub")|$(bjs "$BJ/wt")" "over 100 lines and 26000 characters|over 100 lines and 26000 characters"
+bjx 100 26001 "$(bjdir "$BJ/bare.git")/MEMORY.md"; eq "memory BJ4: a worktree of a bare repository, the one of the repository" "$(bjs "$BJ/bwt")" "over 100 lines and 26001 characters"
+bjx 100 26002 "$(bjdir "$BJ/plain/sub")/MEMORY.md"; eq "memory BJ4: outside git each folder has its own" "$(bjs "$BJ/plain/sub")|$(bjs "$BJ/plain")" "over 100 lines and 26002 characters|"
+eq "memory BJ5: ... and with no index the log says that there was none to look at" "$(bjlog)" "unchecked:hook_memory_index no $(bjdir "$BJ/plain")/MEMORY.md"
+bjx 100 26003 "$BJ/own/MEMORY.md"; echo "{\"autoMemoryDirectory\":\"$BJ/own\"}" > "$BJH/settings.json"; eq "memory BJ6: autoMemoryDirectory" "$(bjs "$BJR")" "over 100 lines and 26003 characters"
+echo '{"autoMemoryDirectory":"own"}' > "$BJH/settings.json"; eq "memory BJ6: ... a relative one does not count" "$(bjs "$BJR")" "over 100 lines and 26000 characters"
+echo '{"autoMemoryEnabled":false}' > "$BJH/settings.json"; eq "memory BJ6: with auto memory off nothing is loaded" "$(bjh "$BJR")|$(bjlog)" "|unchecked:hook_memory_index auto memory is off"
+eq "memory BJ6: ... unless the variable turns it on" "$(bjs "$BJR" CLAUDE_CODE_DISABLE_AUTO_MEMORY=0)" "over 100 lines and 26000 characters"; rm "$BJH/settings.json"
+eq "memory BJ6: ... and it turns it off" "$(bjh "$BJR" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)" ""
+bjx 100 26004 "$BJH/projects/mine/memory/MEMORY.md"; eq "memory BJ6: CLAUDE_CODE_PROJECT_DIR_NAME, beside CLAUDE_CONFIG_DIR" "$(bjs "$BJR" CLAUDE_CONFIG_DIR="$BJH" CLAUDE_CODE_PROJECT_DIR_NAME=mine)|$(bjs "$BJR" CLAUDE_CODE_PROJECT_DIR_NAME=mine)" "over 100 lines and 26004 characters|over 100 lines and 26000 characters"
+eq "memory BJ7: off by default" "$(bjh "$BJR" STK_HOOK_MEMORY_INDEX=)" ""
+bjd(){ (cd "$1" && ABENV PATH="$ADPATH2" CLAUDE_DIR="$BJH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BJ/local" STK_NODE=testnode bash "$STK" doctor 2>&1) | grep '^[a-z]*  *memory_index:'; }
+if has "$(bjd "$BJ/wt")" "warn   memory_index: over the limit: $BJM has 100 lines and 26000 characters"; then ok "memory BJ8: doctor warns"; else ko "memory BJ8: $(bjd "$BJ/wt")"; fi
+eq "memory BJ8: ... and says when it did not look" "$(bjd "$BJ/plain")" "ok     memory_index: not checked for this folder: no $(bjdir "$BJ/plain")/MEMORY.md"
+bimut 's/if common and own != common: .*/if False:/'; eq "mutation BJ4: without the main checkout a worktree looks at an index that is not there" "$(bjh "$BJ/wt")" ""
+bimut 's/ or chars > INDEX_CHARS$//'; bjx 100 25001 "$BJM"; eq "mutation BJ2: without the count of the characters it is not over" "$(bjs "$BJR")" "near 100 lines and 25001 characters"; unset BISTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

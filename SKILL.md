@@ -490,7 +490,7 @@ and exits non-zero if any failed.
 `settings.json` would inject the context twice, and `stk doctor` reports it. On `source` in `{startup, resume, clear, fork}` and
 with no intent recorded yet, it injects an `additionalContext` made of the **clauses enabled in
 the node's config** (`hook_ask_intent`, `naming_policy`, `hook_tmux_tab`, `hook_placement`,
-`hook_primary_check`, `hook_transcript_expiry`, plus the text of `hook_extra_context_file` at the end). With the product
+`hook_primary_check`, `hook_transcript_expiry`, `hook_memory_index`, plus the text of `hook_extra_context_file` at the end). With the product
 defaults only the name proposal is on (`naming_policy=warn`): propose `/rename wip-<name>` as
 soon as the theme is clear, with the naming context resolved from the cwd appended (the
 `contexts` row that applies, the subject, the set of actions). On `resume` / `clear` / `fork` it always

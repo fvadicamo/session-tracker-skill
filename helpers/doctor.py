@@ -32,6 +32,8 @@ Checks:
                   warn. Not seen: managed settings that do not come from a file, --settings, the settings
                   of another project (the cleanup of a session started there uses them), an error in
                   another key (with cleanupPeriodDays set, it pauses the cleanup)
+  memory_index    how much of the MEMORY.md of this folder's project Claude Code loads: a warn from 80% of
+                  its limit, 200 lines or 25,000 characters; if there is none to look at, it says why
   shim            what `command -v stk` finds: the shim of stk shim install (and what it
                   resolves), a symlink (does not follow updates), only the plugin's bin/ (which is
                   in PATH inside Claude and nowhere else: ssh and the terminal do not find it),
@@ -56,7 +58,7 @@ import config as stkconfig  # noqa: E402
 import limits  # noqa: E402
 from naming import load_naming_map  # noqa: E402
 
-ON_OFF = ("hook_ask_intent", "hook_placement", "hook_primary_check", "hook_tmux_tab", "hook_transcript_expiry")
+ON_OFF = ("hook_ask_intent", "hook_placement", "hook_primary_check", "hook_tmux_tab", "hook_transcript_expiry", "hook_memory_index")
 DOMAIN = {"canon_mode": ("local", "ssh"), "canon_git": ("auto", "off"),
           "naming_policy": ("off", "warn", "error")}
 TOKEN_RE = r"[A-Za-z0-9_.-]+"
@@ -376,6 +378,19 @@ def run(settings_path, plugins_dir="", remote=False):
                                       "Close it with its open points written down, or raise cleanupPeriodDays")
             else:
                 r.ok("transcripts", f"no open session loses its transcript within {limits.NOTICE_DAYS} days: {rule}")
+
+    # -- memory index: how much of the MEMORY.md of this project reaches a session --------------------------------
+    if settings_path:
+        path, why = limits.memory_index(os.getcwd(), settings_path)
+        try:
+            state, text = limits.index_report(path) if path else ("", f"not checked for this folder: {why}")
+        except OSError as e:
+            r.warn("memory_index", f"not checked, {path} cannot be read ({e.__class__.__name__})")
+        else:
+            if state:
+                r.warn("memory_index", f"{state} the limit: {text}. Keep one line per entry, and move the detail into the files that it points to")
+            else:
+                r.ok("memory_index", text)
 
     # -- shim: what `stk` finds in PATH --------------------------------------------------------
     own_bin = os.path.join(OWN_ROOT, "bin", "stk")

@@ -2,14 +2,15 @@
 """limits.py — what Claude Code drops without telling the user, said while there is still time.
 
   transcripts    deleted `cleanupPeriodDays` days after their last write: the open sessions about to lose theirs
+  memory index   of a project's MEMORY.md only the first 200 lines or 25,000 characters are loaded
 
 Read by `stk doctor`, by `stk dashboard --triage` and by `stk hook`, which runs it as a program. Standard library
 alone: at the start of a session there may be no uv and no network. How Claude Code behaves here was measured on 2.1.355.
 
-CLI (the hook): limits.py --cwd=<p> --settings=<f> [--shard=<dir> --session=<id>]
+CLI (the hook): limits.py --cwd=<p> --settings=<f> [--shard=<dir> --session=<id>] [--memory]
   one line per thing to say, `say<TAB>text` for the context or `log<TAB>text` for hook.log: what was not checked, and why
 """
-import argparse, glob, json, os, re, signal, subprocess, sys, time
+import argparse, glob, json, os, re, signal, subprocess, sys, time, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
@@ -21,11 +22,13 @@ MANAGED_DIR = "/Library/Application Support/ClaudeCode" if sys.platform == "darw
 DESKTOP = ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent")
 DESKTOP_WINDOW = 65536
 NOTICE_DAYS = 7
+INDEX_LINES, INDEX_CHARS = 200, 25000   # what is loaded of a MEMORY.md, whichever comes first
+INDEX_NOTICE = 0.8
 
 
 def main_folder(path):
     """the folder that stands for a project: the main checkout of its repository, from any folder or worktree of it,
-    or the path itself outside git. Claude Code goes by it for settings.local.json."""
+    or the path itself outside git. Claude Code goes by it for the memory and for settings.local.json."""
     try:
         res = subprocess.run(["git", "-C", path, "rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"],
                              capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)
@@ -188,6 +191,55 @@ def on_day(when, now):
     return "at its next cleanup" if when <= now else "on " + time.strftime("%Y-%m-%d", time.gmtime(when))
 
 
+# ---- memory index ---------------------------------------------------------------
+def memory_index(cwd, user_settings):
+    """-> (path of the MEMORY.md that a session in cwd loads, "") or ("", why there is none to look at)"""
+    def setting(key):
+        value = None
+        for path in (user_settings, *project_files(cwd), *managed_files()):
+            try:
+                value = read_settings(path).get(key, value)
+            except ValueError:   # Claude Code leaves out the whole file
+                pass
+        return value
+    off = os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "").lower()
+    if off in ("1", "true", "yes", "on") or (not off and setting("autoMemoryEnabled") is False):
+        return "", "auto memory is off"
+    for var in ("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", "CLAUDE_CODE_REMOTE_MEMORY_DIR"):
+        if os.environ.get(var):
+            return "", f"{var} moves the memory folder"
+    folder = setting("autoMemoryDirectory")
+    if isinstance(folder, str) and folder.startswith(("/", "~/")):
+        folder = os.path.expanduser(folder)
+    else:
+        name = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+        name = name or re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", main_folder(cwd)))
+        if len(name) > 200:   # Claude Code cuts it there and adds a hash of its own
+            return "", "the path of the project is too long to know its memory folder"
+        folder = os.path.join(os.path.dirname(user_settings), "projects", name, "memory")
+    path = os.path.join(folder, "MEMORY.md")
+    return (path, "") if os.path.isfile(path) else ("", f"no {path}")
+
+
+def index_size(path):
+    """-> (lines, characters) that count for the limit: without frontmatter and comments, which are not loaded"""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    text = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(\n|\Z)", "", text, flags=re.S)
+    text = re.sub(r"^ {0,3}<!--.*?-->", "", text, flags=re.S | re.M).strip()
+    return text.count("\n") + 1 if text else 0, len(text.encode("utf-16-le")) // 2
+
+
+def index_report(path):
+    """-> ("over" the limit, "near" it or "", what to say)"""
+    lines, chars = index_size(path)
+    over = lines > INDEX_LINES or chars > INDEX_CHARS
+    near = lines > INDEX_LINES * INDEX_NOTICE or chars > INDEX_CHARS * INDEX_NOTICE
+    return ("over" if over else "near" if near else "",
+            f"{path} has {lines} lines and {chars} characters, and Claude Code loads the first {INDEX_LINES} lines or {INDEX_CHARS} characters"
+            + (": its end does not reach a session" if over else ""))
+
+
 # ---- the hook -------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
@@ -195,6 +247,7 @@ def main():
     ap.add_argument("--settings", required=True, help="settings.json of the user; its folder is the home of Claude Code")
     ap.add_argument("--shard", default="", help="look for the open sessions of this project about to lose their transcript")
     ap.add_argument("--session", default="", help="the one that is starting: it is about to be written, so it is left out")
+    ap.add_argument("--memory", action="store_true", help="look at the size of the memory index of this project")
     a = ap.parse_args()
     signal.alarm(5)   # a session does not wait for this: past it the program ends, and the hook logs it
     def out(kind, text):
@@ -213,6 +266,17 @@ def main():
                 out("say", f"{len(soon)} open session{'s' * many} of this project will lose {'their transcripts' if many else 'its transcript'} to the cleanup "
                            f"of Claude Code (cleanupPeriodDays: {days}), {'the first ' * many}{on_day(soon[0][0], now)}: {which}. In your first turn tell the user in one line, "
                            "with the ways out: resume it, close it with its open points written down, or raise cleanupPeriodDays. Do none of them unless asked.")
+    if a.memory:
+        path, why = memory_index(a.cwd, a.settings)
+        try:
+            state, text = index_report(path) if path else ("", "")
+        except OSError as e:
+            state, why = "", f"{path} cannot be read ({e.__class__.__name__})"
+        if why:
+            out("log", f"unchecked:hook_memory_index {why}")
+        if state:
+            out("say", f"The memory index of this project is {state} its limit: {text}. In your first turn tell the user in one line; "
+                       "shorten it only if asked.")
 
 
 if __name__ == "__main__":

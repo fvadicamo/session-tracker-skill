@@ -141,7 +141,7 @@
 #                 hook_tmux_tab asks, if the tmux window was never named or is
 #                 <prefix>-<number>, to rename it <prefix>-<issue|slug>,
 #                 otherwise to leave it; hook_placement and hook_primary_check;
-#                 hook_transcript_expiry says what Claude Code is about
+#                 hook_transcript_expiry and hook_memory_index say what Claude Code is about
 #                 to drop, and nothing when there is nothing to say (helpers/limits.py);
 #                 at the end the text of hook_extra_context_file. At resume/clear/fork
 #                 it always adds the clause to register a branch. Without
@@ -157,7 +157,8 @@
 #                 else), out-of-domain values, relative paths, naming_map declared but
 #                 missing or malformed, unreadable overlay, installed plugin and hook
 #                 (from the plugin, or in settings.json; both = double injection), open
-#                 sessions whose transcript Claude Code deletes within 7 days, shim
+#                 sessions whose transcript Claude Code deletes within 7 days, the size of
+#                 this project's MEMORY.md against what Claude Code loads of it, shim
 #                 (`stk` in PATH: the shim, a symlink, the plugin's bin/ alone or
 #                 another program), tools. Exit 1 if there is at least one error. No
 #                 network, except --remote: via ssh, for each host in doctor_remotes or, when
@@ -230,6 +231,8 @@
 #   hook_tmux_tab   STK_HOOK_TMUX_TAB    off       window (requires naming_policy != off).
 #   hook_transcript_expiry STK_HOOK_TRANSCRIPT_EXPIRY off  the open sessions of the project whose
 #                                        transcript Claude Code deletes within 7 days
+#   hook_memory_index STK_HOOK_MEMORY_INDEX off  the MEMORY.md of the project, from 80% of what
+#                                        Claude Code loads of it (200 lines or 25,000 characters)
 #                                        A value outside on|off counts as off, and hook.log says so
 #   hook_extra_context_file STK_HOOK_EXTRA_CONTEXT_FILE (empty) file whose text the hook
 #                                        appends to its own context (private overlay)
@@ -351,6 +354,7 @@ _cfg_resolve STK_HOOK_PLACEMENT     hook_placement     off
 _cfg_resolve STK_HOOK_PRIMARY_CHECK hook_primary_check off
 _cfg_resolve STK_HOOK_TMUX_TAB      hook_tmux_tab      off
 _cfg_resolve STK_HOOK_TRANSCRIPT_EXPIRY hook_transcript_expiry off
+_cfg_resolve STK_HOOK_MEMORY_INDEX  hook_memory_index  off
 _cfg_resolve STK_HOOK_EXTRA_CONTEXT_FILE hook_extra_context_file ""
 # `~/` expands only in LOCAL paths (data_dir, naming_map, hook_extra_context_file, and
 # canon_path with canon_mode=local): with ssh canon_path belongs to the host, and `~` is expanded by the
@@ -362,7 +366,7 @@ _cfg_resolve STK_HOOK_EXTRA_CONTEXT_FILE hook_extra_context_file ""
 # the map lives where `sync pull` copies it from the canon, next to the mirror
 [[ -n "$STK_NAMING_MAP" ]] || STK_NAMING_MAP="$STK_LOCAL/naming-map.yaml"
 export STK_LOCAL STK_NODE STK_CANON_MODE STK_CANON_HOST STK_CANON_PATH STK_CANON_GIT STK_KNOWN_NODES STK_REMOTE_ALIASES STK_PILOT_COMMANDS STK_DOCTOR_REMOTES
-export STK_NAMING_POLICY STK_NAMING_MAP STK_NAMING_MAP_DECLARED STK_HOOK_ASK_INTENT STK_HOOK_PLACEMENT STK_HOOK_PRIMARY_CHECK STK_HOOK_TMUX_TAB STK_HOOK_TRANSCRIPT_EXPIRY STK_HOOK_EXTRA_CONTEXT_FILE
+export STK_NAMING_POLICY STK_NAMING_MAP STK_NAMING_MAP_DECLARED STK_HOOK_ASK_INTENT STK_HOOK_PLACEMENT STK_HOOK_PRIMARY_CHECK STK_HOOK_TMUX_TAB STK_HOOK_TRANSCRIPT_EXPIRY STK_HOOK_MEMORY_INDEX STK_HOOK_EXTRA_CONTEXT_FILE
 # CLAUDE_CONFIG_DIR moves settings, sessions and plugin records together: scan, the open-tab guard,
 # doctor and the shim must read the same home. CLAUDE_DIR is stk's override and wins;
 # the same precedence (CLAUDE_DIR, then CLAUDE_CONFIG_DIR, then ~/.claude) is in shim/stk, and
@@ -2190,6 +2194,7 @@ cmd_hook() {
     if _hook_on hook_transcript_expiry "$STK_HOOK_TRANSCRIPT_EXPIRY"; then
         if [[ "$STK_LOCAL" == /* ]]; then largs+=("--shard=$SHARD" "--session=$sid"); fi   # relative: the log above says it
     fi
+    if _hook_on hook_memory_index "$STK_HOOK_MEMORY_INDEX"; then largs+=(--memory); fi
     if [[ ${#largs[@]} -gt 0 ]]; then
         local lout lrc=0 kind text
         lout=$(python3 "$(_helpers_dir)/limits.py" "--cwd=$cwd" "--settings=$CLAUDE_DIR/settings.json" "${largs[@]}" 2>/dev/null) || lrc=$?
@@ -2280,6 +2285,7 @@ cmd_init() {
         kv hook_primary_check "" off "the hook has stk primary-check assessed where the primary is another node (on|off)"
         kv hook_tmux_tab "" off "the hook proposes the name of the tmux window (on|off; requires naming_policy != off)"
         kv hook_transcript_expiry "" off "the hook says which open sessions of the project are about to lose their transcript to the cleanup of Claude Code (on|off)"
+        kv hook_memory_index "" off "the hook says when the MEMORY.md of the project is near or over what Claude Code loads of it (on|off)"
         kv hook_extra_context_file "" "<empty>" "file whose text the hook appends to its own (overlay); absolute path or with ~/"
     } > "$STK_CONFIG_FILE"
     echo "[stk] init: config written to $STK_CONFIG_FILE (commented-out keys take the default). Check: stk doctor"

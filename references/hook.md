@@ -7,7 +7,7 @@ What `stk hook` injects, clause by clause, and what its log says. Loaded on dema
 `settings.json` would inject the context twice, and `stk doctor` reports it (see "Node setup"). On `source`
 in `{startup, resume, clear, fork}` and with no intent recorded yet, it injects an `additionalContext`
 made of the **clauses enabled in the node's config** (`hook_ask_intent`, `naming_policy`,
-`hook_tmux_tab`, `hook_placement`, `hook_primary_check`, `hook_transcript_expiry`, plus the text of
+`hook_tmux_tab`, `hook_placement`, `hook_primary_check`, `hook_transcript_expiry`, `hook_memory_index`, plus the text of
 `hook_extra_context_file` at the end; see the README, "Node configuration"). `stk init` writes
 that file (the keys passed are active, the others commented with their default) and `stk doctor`
 says what is configured and where the config is broken: a key with a typo, a value out of its
@@ -51,14 +51,20 @@ the folder. The sessions of the other projects are not named, or every session w
 `stk doctor` counts them all, and `stk dashboard --triage` has the date of each. Which sessions count is the same as in `doctor`; the one
 that is starting is left out.
 
-The check adds nothing to the text when there is nothing to say. It runs in `helpers/limits.py` with plain `python3`, so
-it needs neither `uv` nor the network, and gives up after 5 seconds. When it could not look, the text says nothing and the log says why.
-It goes out with the other clauses, so not in a session that already has an intent.
+`hook_memory_index=on`: of the `MEMORY.md` of a project Claude Code loads the first 200 lines or 25,000 characters, whichever comes first,
+and the rest does not reach a session. Claude is told (when it writes the file, since 2.1.210, and in its context when the file is loaded), the user is not. The hook asks Claude
+to tell the user from 80% of either limit, 160 lines or 20,000 characters, while there is room to shorten it calmly. It counts as Claude Code does:
+characters and not bytes, without the frontmatter and the HTML comments, which are not loaded. The index is the one of the main checkout, also from a
+subfolder or a worktree, unless `autoMemoryDirectory` or `CLAUDE_CODE_PROJECT_DIR_NAME` say otherwise. `stk doctor` says the same for the current folder.
+
+These checks add nothing to the text when there is nothing to say. They run in `helpers/limits.py` with plain `python3`, so
+they need neither `uv` nor the network, and give up after 5 seconds. When one could not look, the text says nothing and the log says why.
+They go out with the other clauses, so not in a session that already has an intent.
 
 ## How long the text is
 
 Every fresh session pays for this text, on the model of its main loop. With every clause on it is about 820 tokens at
-`startup` and 880 at `resume`, `clear` and `fork`; with the defaults about 375 and 435. Up to 2.4.0 it was half as long again. The path and the comment of the map row, and `hook_extra_context_file`, come on top, and so does what Claude Code is about to drop: about 150 tokens for the transcripts, only in the sessions that have something to hear. So a clause says once what to do and
+`startup` and 880 at `resume`, `clear` and `fork`; with the defaults about 375 and 435. Up to 2.4.0 it was half as long again. The path and the comment of the map row, and `hook_extra_context_file`, come on top, and so does what Claude Code is about to drop: about 150 tokens for the transcripts and 120 for the memory index, only in the sessions that have something to hear. So a clause says once what to do and
 when, points to `references/` for the rest, and leaves the name of the skill to the first clause that needs it; a check
 of the suite fails if the text grows past a limit. A shorter wording can also be followed less: before changing one,
 try it in real sessions, old text against new, and look at the commands that they run.
@@ -77,6 +83,7 @@ clause is evaluated (the tmux one only inside tmux and with `naming_policy` othe
 `warn:<key>=<value> relative: config paths are absolute or start with ~/` for
 every relative path of the config, which the hook also states at the start of the injected text
 ("Invalid session-tracker config") and never reads; `warn:hook_extra_context_file=<path>
-unreadable`; `unchecked:hook_transcript_expiry <reason>` when a settings file of Claude Code cannot be read, and
+unreadable`; `unchecked:hook_transcript_expiry <reason>` when a settings file of Claude Code cannot be read, `unchecked:hook_memory_index <reason>` when there is no index to look at (none written yet, auto
+memory off, a path of more than 200 characters, whose folder has a name of Claude Code's own), and
 `unchecked:limits helper-rc=<n>` when the helper failed or took too long (142): without such a line, a check that is on did look. With a relative `data_dir` the log cannot be written there and goes to stderr. A
 payload without `cwd` falls back to the hook's working directory.

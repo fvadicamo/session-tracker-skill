@@ -42,6 +42,7 @@ KEYS = {
     "hook_primary_check":      ("STK_HOOK_PRIMARY_CHECK",      "off"),
     "hook_tmux_tab":           ("STK_HOOK_TMUX_TAB",           "off"),
     "hook_transcript_expiry":  ("STK_HOOK_TRANSCRIPT_EXPIRY",  "off"),
+    "hook_memory_index":       ("STK_HOOK_MEMORY_INDEX",       "off"),
     "hook_extra_context_file": ("STK_HOOK_EXTRA_CONTEXT_FILE", ""),
 }
 LIST_KEYS = ("known_nodes", "remote_aliases", "pilot_commands", "doctor_remotes")
