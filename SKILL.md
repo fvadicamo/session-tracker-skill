@@ -193,7 +193,7 @@ session belongs to another project in every query. Procedure, two-way checks and
 files. With `canon_mode=ssh` the pull leaves a read-only global mirror in `$STK_LOCAL/canon`
 (`index.jsonl` of every node plus the records): global queries run against it. With
 `canon_mode=local` the canon is the local store itself (`$STK_CANON_PATH`): query it directly,
-`canon/` is only a copy of the store one round behind. Ready-made dashboard for "what is still
+the pull makes no copy of it to query. Ready-made dashboard for "what is still
 open": **`helpers/dashboard.py <root>`** lists the non-closed records sorted by `dormancy_risk`.
 For the **live** view without a pull, `stk dashboard` runs it on the canon (locally, or over
 ssh with `canon_mode=ssh`). The dashboard includes **every** non-closed record (the `unknown`
@@ -207,7 +207,7 @@ live tabs of another node, `stk -u <alias> dashboard --triage`. Leftover empty s
 with `stk hygiene [--apply]` (local shard).
 
 ```
-stk sync pull                       # align the local mirror (offline queries)
+stk sync pull                       # with ssh, align the local mirror (offline queries)
 stk dashboard                       # global open items, risk-ranked (unknown included, EV column)
 stk dashboard --triage              # actionable local view (open now / resumable / ...)
 stk -u <alias> dashboard --triage   # live tabs and resumable sessions OF that node

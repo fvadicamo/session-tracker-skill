@@ -32,6 +32,11 @@ All notable changes to this project are documented here. The format follows
   reported and accepted. `--name wip-...` and characters outside the lexicon are refused with both, `--force` included;
   `--child` may have its `wip-`. The `/rename` and the `/branch` that it prints now have `wip-` in front of both names, because neither
   session is closed. With `off` the names are not checked and are printed as given.
+- With `canon_mode=local`, the default, `sync pull` no longer copies the whole store in `<data_dir>/canon/` (#8): it
+  was one round behind and could be taken for the real index. `--session` looked there for the sessions of the other nodes, which it refuses:
+  now it looks in the store, as every other command, so it also knows a session that came in after the last pull. What stays is the node's own part, which
+  the merge works on. The copy already on your disk is not deleted and no longer changes: `stk doctor` names it, and you can
+  delete the folder. A script of yours that reads `canon/index.jsonl` must read the one in `canon_path`. With `ssh` nothing changes.
 
 ### Fixed
 

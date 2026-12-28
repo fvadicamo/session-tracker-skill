@@ -18,9 +18,9 @@
 #   note  (--current | --session <id>) --kind <k> [--allow-unknown] "<text>"
 #                 appends a note to the local shard + md stub. k: intent|past|present|future|placement.
 #                 --session here, in close, branch (trunk side) and link --pilot takes the id of a
-#                 transcript or of a record (staging or canon mirror), or a prefix of exactly one of
+#                 transcript or of a record (staging or canon), or a prefix of exactly one of
 #                 them; an ambiguous prefix or an id that matches nothing is refused (exit 1, nothing
-#                 written), and so is a session that only the mirror has, under another node. A stub
+#                 written), and so is a session that only the canon has, under another node. A stub
 #                 (a record only under _unindexed, with no transcript) whose id begins the id of a
 #                 real session is ignored. --allow-unknown (note and close) creates the orphan stub
 #                 for an unknown id, also when only other stubs start with it. --current is never
@@ -29,9 +29,10 @@
 #                 records (as an event) the pilot->piloted link. The materialization
 #                 of pilots[]/piloted_by[] in the records happens in the merge of the pass.
 #   sync  (pull | publish | both)
-#                 pull: local shard <- the node's slice in the canon; + read-only
-#                       mirror of the whole canon in $STK_LOCAL/canon
-#                       (global index.jsonl + all the nodes) for global queries.
+#                 pull: local shard <- the node's slice in the canon; + with
+#                       canon_mode=ssh a read-only mirror of the whole canon in
+#                       $STK_LOCAL/canon (global index.jsonl + all the nodes)
+#                       for global queries (with local the canon is here already).
 #                 publish: local shard -> canon (<canon_path>/<node>/).
 #   index         regenerates the global index.jsonl on the canon (uv+pyyaml): filterable
 #                 frontmatter fields, plus goal and summary from `## extracted`.
@@ -351,6 +352,8 @@ export CLAUDE_DIR
 # plugin records (installed_plugins.json, known_marketplaces.json): same resolution as shim/stk
 PLUGINS_DIR="${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$CLAUDE_DIR/plugins}"
 SHARD="$STK_LOCAL/shard"   # mirror of the canon for THIS node (= sessions/<node>/)
+# the canon as this host sees it: the store itself, or with canon_mode=ssh the mirror as old as the last `sync pull`
+CANON="$STK_CANON_PATH"; [[ "$STK_CANON_MODE" == local ]] || CANON="$STK_LOCAL/canon"
 
 # Validates the canon's config; only the subcommands that touch it call it
 # (sync, index, publish, dashboard), so a broken config does not block note or close.
@@ -432,10 +435,9 @@ _resolve_current_sid() {
 # _unindexed last. 1 if it has none. record_folders() in helpers/config.py is the same for the writers
 # in Python.
 _find_record() {
-    local sid="$1" folder="$2" root canon="$STK_LOCAL/canon" stub=""
+    local sid="$1" folder="$2" root stub=""
     local LC_ALL=C   # one order of the folders, whatever the locale and in both searches
-    [[ "$STK_CANON_MODE" != local ]] || canon="$STK_CANON_PATH"
-    for root in "$SHARD" "$canon/$(resolve_node)"; do
+    for root in "$SHARD" "$CANON/$(resolve_node)"; do
         for RECORD in "$root/$folder/$sid.md" "$root"/*/"$sid".md; do
             [[ -f "$RECORD" ]] || continue
             [[ "$RECORD" == */_unindexed/* ]] || return 0
@@ -495,16 +497,16 @@ _sid_transcript() {
 }
 
 # _sid_here <sid> <node>: 1, with the reason in SID_ERR, if the session is known only in the canon
-# mirror under another node: a record written here would be a second one, and theirs would stay as
+# under another node: a record written here would be a second one, and theirs would stay as
 # it is.
 _sid_here() {
     local sid="$1" node="$2" f
     _sid_transcript "$sid" && return 0
-    for f in "$SHARD"/*/"$sid".md "$STK_LOCAL/canon/$node"/*/"$sid".md; do [[ -f "$f" ]] && return 0; done
-    for f in "$STK_LOCAL"/canon/*/*/"$sid".md; do
+    for f in "$SHARD"/*/"$sid".md "$CANON/$node"/*/"$sid".md; do [[ -f "$f" ]] && return 0; done
+    for f in "$CANON"/*/*/"$sid".md; do
         [[ -f "$f" ]] || continue
         f="${f%/*}"; f="${f%/*}"; f="${f##*/}"
-        SID_ERR="'$sid' is a session of node $f (canon mirror), not of $node: run the command on that node"
+        SID_ERR="'$sid' is a session of node $f (canon), not of $node: run the command on that node"
         SID_HINT=" (close and note also work from here: stk -u $f close|note, where $f is your ssh alias for that node)"
         return 1
     done
@@ -527,14 +529,14 @@ _resolve_sid() {
     _sid_transcript "$typed" && return 0
     node=$(resolve_node)
     for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
-    for f in "$STK_LOCAL/canon/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
+    for f in "$CANON/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done
     # Every known id that starts with the typed one, without the leftover stubs. -L and the
     # trailing slash: symlinked folders are followed, as the globs above do. s[id] is 1 for a real
     # session (a transcript, or a record outside _unindexed; a project folder is never _unindexed),
     # 0 for a stub.
     m=$( { find -L "$CLAUDE_DIR/projects/" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -name 'agent-*' 2>/dev/null || true
            find -L "$SHARD/" -mindepth 2 -maxdepth 2 -name '*.md' 2>/dev/null || true
-           find -L "$STK_LOCAL/canon/" -mindepth 3 -maxdepth 3 -name '*.md' 2>/dev/null || true
+           find -L "$CANON/" -mindepth 3 -maxdepth 3 -name '*.md' 2>/dev/null || true
          } | P="$typed" NEW="$allow" awk '{ k = split($0, a, "/"); id = a[k]; sub(/\.(jsonl|md)$/, "", id)
                  if (index(id, ENVIRON["P"]) != 1) next
                  if (a[k-1] != "_unindexed") { s[id] = 1; real = 1 } else s[id] += 0 }
@@ -545,7 +547,8 @@ _resolve_sid() {
     case $'\n'"$m"$'\n' in *$'\n'"$typed"$'\n'*) m="$typed";; esac
     if [[ -z "$m" ]]; then
         SID_ERR="no session '$typed': on this node no transcript and no record has that id or starts with it"
-        [[ -n "$allow" ]] || { SID_HINT=" (if the dashboard lists it, run stk sync pull and retry; --allow-unknown creates an orphan stub for it)"; return 1; }
+        local pull=""; [[ "$STK_CANON_MODE" == local ]] || pull="if the dashboard lists it, run stk sync pull and retry; "
+        [[ -n "$allow" ]] || { SID_HINT=" ($pull--allow-unknown creates an orphan stub for it)"; return 1; }
         # a new stub takes its file name and a YAML value from the id
         [[ "$typed" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] && return 0
         SID_ERR="'$typed' is not a session id (a new one takes only A-Za-z0-9_.- and does not start with . or -)"
@@ -714,10 +717,9 @@ while True:
 # _restore_record <md> <node>: a record that the staging lost and the canon has goes back in its place
 # before `note` writes. Same rule as restore_record() in helpers/config.py, for the writers in Python.
 _restore_record() {
-    local md="$1" root="$STK_LOCAL/canon" src tmp
+    local md="$1" src tmp
     [[ ! -f "$md" ]] || return 0
-    [[ "$STK_CANON_MODE" != local ]] || root="$STK_CANON_PATH"
-    src="$root/$2/${md#"$SHARD"/}"
+    src="$CANON/$2/${md#"$SHARD"/}"
     [[ -f "$src" ]] || return 0
     tmp="${md%/*}/.${md##*/}.$$.tmp"
     cp "$src" "$tmp" && mv -f "$tmp" "$md" || die "cannot restore $md from $src"
@@ -849,8 +851,9 @@ cmd_link() {
 # is not lost to the canon's copy, whatever the dates of the two. $STK_LOCAL/base holds what the last
 # exchange left on both sides. One pull or publish at a time per data dir (sync.lock): a slice read
 # before another one's publish and merged after it would bring the old copy back.
-# (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
-# nobody edits it locally. Without the temporary file of a reindex: renamed during the
+# (The read-only mirror $STK_LOCAL/canon, with canon_mode=ssh only, stays -a --delete: it is a full copy,
+# nobody edits it locally. With local every reader takes the store, and canon/ has the slice alone: the merge
+# needs one that stands still, because the canon may change under it. Without the temporary file of a reindex: renamed during the
 # transfer, it would make rsync exit 24.)
 # publish does the same merge before it writes: the canon may have what this staging never saw (another
 # installation with the same slug, a staging restored from an old copy). It then sends the records that
@@ -909,7 +912,6 @@ _sync_pull() {
         mkdir -p "$STK_CANON_PATH/$node"
         _slice_fetch pull "$STK_CANON_PATH/$node/"
         _slice_merge pull
-        _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
         if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
             mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
         fi
@@ -1742,9 +1744,8 @@ cmd_where() {
     fi
     [[ -n "$cwd" ]] || die "where: cwd not determined (pass --cwd, or --current/--session with a valid transcript)"
 
-    # with canon_mode=local the canon IS the local store, and canon/ is only the mirror that
-    # `sync pull` fills one round behind (empty after `sync both`): read the store's index, as
-    # `dashboard --triage` does. With ssh the mirror is the only local copy.
+    # with canon_mode=local the canon IS the local store: read its index, as `dashboard --triage`
+    # does. With ssh the mirror that `sync pull` fills is the only local copy.
     if [[ -z "$idx" ]]; then
         if [[ "$STK_CANON_MODE" == local ]]; then idx="$STK_CANON_PATH/index.jsonl"; else idx="$STK_LOCAL/canon/index.jsonl"; fi
     fi

@@ -134,7 +134,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `scan [--since <dur>] [--all]` | enumerates the node's raw `.jsonl` files and emits a JSONL manifest (one line per session: id, path, timeline, last_uuid, fork, pilot candidates, scan_status) | local, or `-u <alias>` |
 | `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> [--allow-unknown] "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id, on one line; a pass never rewrites that section | local, or `-u <alias>` |
 | `link --pilot <id> --piloted <node>:<sid> [--label <s>] [--confidence low\|medium\|high]` | records a pilot to piloted link event; the merge writes it into the records at the next pass that rewrites them (a session unchanged since the last scan gets it with `scan --all`) | local |
-| `sync (pull\|publish\|both)` | `pull`: canon to staging, plus a read-only global mirror in `canon/`; it merges, so a note, a status or an event that only the staging has stays, whatever the dates of the files (`references/schema.md`, "Pull and publish"); a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon, with the same merge first: what the canon gained meanwhile stays | local and canon |
+| `sync (pull\|publish\|both)` | `pull`: canon to staging, plus, with `canon_mode=ssh`, a read-only global mirror in `canon/`; it merges, so a note, a status or an event that only the staging has stays, whatever the dates of the files (`references/schema.md`, "Pull and publish"); a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon, with the same merge first: what the canon gained meanwhile stays | local and canon |
 | `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted`, newest first; a record without a date takes it from its last note, or from its last status change, and `last_activity_source` says which; one row per session, and `duplicates` lists the paths of its other records, if it has more than one (serialized with flock) | canon |
 | `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force] [--allow-unknown]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand; both names pass the name guard of `close` | staging |
@@ -146,7 +146,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
 | `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 1 = not committed, exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
-| `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), how many open sessions lose their transcript within 7 days to the cleanup of Claude Code, and the nearest date (`cleanupPeriodDays`; a settings file that cannot be read is said), what `stk` resolves to in PATH, tools. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on the hosts of `doctor_remotes`, by default every alias of `remote_aliases` and every slug of `known_nodes`, other than this node | config |
+| `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), how many open sessions lose their transcript within 7 days to the cleanup of Claude Code, and the nearest date (`cleanupPeriodDays`; a settings file that cannot be read is said), what `stk` resolves to in PATH, tools, a copy of the whole canon left in `canon/` with `canon_mode=local`. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on the hosts of `doctor_remotes`, by default every alias of `remote_aliases` and every slug of `known_nodes`, other than this node | config |
 | `shim (install [--dest <path>] [--force] \| resolve)` | `install`: writes the shim to `<path>` (default `~/.local/bin/stk`); replaces its own shim or a symlink to a session-tracker `bin/stk`; anything else only with `--force`. `resolve`: prints the `bin/stk` the shim would run here | node |
 | `hook` | the `SessionStart` entry: injects the clauses enabled in the config ("Node configuration") | local |
 
@@ -162,14 +162,15 @@ Every command is copy-paste. Replace `<sid>` with a session id and the
 paths with real ones.
 
 `--session` (in `note`, `close`, `branch` and `link --pilot`) takes the whole id of a session of
-this node, one with a transcript or a record (staging, or this node's part of the canon mirror), or
+this node, one with a transcript or a record (staging, or this node's part of the canon), or
 a prefix that only one id starts with. An ambiguous prefix or an unknown id is refused (exit 1,
-nothing written). A session that the mirror has only under another node is refused too: act on it
+nothing written). A session that the canon has only under another node is refused too: act on it
 on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
 `<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
 that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
-session's id is ignored. `--current` is never refused. The canon itself is not searched: for a
-session that the dashboard lists and `--session` does not know, run `stk sync pull` first. To create
+session's id is ignored. `--current` is never refused. With `canon_mode=ssh` the canon is searched in
+its local mirror: for a session that the dashboard lists and `--session` does not know, run
+`stk sync pull` first. To create
 an orphan stub for an id that has neither transcript nor record, pass `--allow-unknown` to `note` or
 `close`: it also creates it when only other stubs start with that id.
 
@@ -181,7 +182,7 @@ only one of the two deleted the row comes back.
 
 **See what is still open (the typical question):**
 ```sh
-stk sync pull            # align the local mirror of the canon (offline queries)
+stk sync pull            # with canon_mode=ssh, align the local mirror (offline queries)
 stk dashboard            # global open items, risk-ranked, with unknown + EV column
 stk dashboard --triage   # actionable view: what to reopen versus what to close
 ```
@@ -326,8 +327,8 @@ Yes, in two senses, with `canon_mode=ssh`:
   `where` read on that node. The live picture lives on the canon's host: `stk dashboard` without
   `--triage` queries it there over ssh.
 
-With `canon_mode=local` the canon is the store on this node, `canon/` is only a copy of it one
-round behind (`sync pull` runs before `publish` in `sync both`), and `where` reads the store.
+With `canon_mode=local` the canon is the store on this node: `where` and `dashboard` read it, and
+`sync pull` makes no mirror of it.
 
 ## The record per session
 
