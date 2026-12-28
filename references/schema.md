@@ -51,6 +51,7 @@ last_indexed_uuid: <event-uuid>    # WATERMARK of the incremental delta
 n_events: <int>
 usage:                             # tokens and cost, written by `stk publish` (see below)
   source: transcript
+  parent_calls: excluded           # only in a session born from a fork (see below)
   by_model:
     claude-opus-5-5: {input: 440, output: 99011, cache_read: 40259139, cache_write: 633456}
   subagents: {input: 12, output: 3400, cache_read: 510000, cache_write: 42000}
@@ -74,14 +75,15 @@ internal_branches: ...  # side tracks/sub-tasks opened in the same session
 
 Written by `stk publish` (`helpers/usage.py`) for the records of the node whose transcript exists and changed after `measured_at`; a merge or a close leaves it as it is, and a transcript that no longer gives counts does not replace the ones already there (only `cost_state` follows it), so the last measure outlives the transcript. Two sources, kept apart because neither is always complete:
 
-- **Tokens, from the transcript.** `by_model` includes the subagents, `subagents` is their share of it (absent without subagents). Thinking is inside `output`. The calls a forked session copied from its parent are not counted. `source`: `transcript`; `no-requests` (no call in the transcript); `unknown-format` (the expected keys are missing: no counts, which is not zero consumption). In interactive sessions the transcript misses some calls: measured on about 1,470 sessions, it has 92% of the output, 97% of the cache reads and under 1% of the uncached input that Claude Code counts.
-- **Cost, from the `cost-state` line** Claude Code writes in the transcript at exit: an estimate at list price, never recomputed from the tokens. `coverage`: `complete`; `partial` (it leaves out part of the session, or a model has no known price); `absent` (no line yet: the session is still open, or did not exit cleanly); `unknown-format`. A session that closes its own record is `absent`, or `partial` if resumed, until the first publish of the node after it exits.
+- **Tokens, from the transcript.** `by_model` includes the subagents, `subagents` is their share of it (absent without subagents). Thinking is inside `output`. `source`: `transcript`; `no-requests` (no call in the transcript); `unknown-format` (the expected keys are missing: no counts, which is not zero consumption). In interactive sessions the transcript misses some calls: measured on about 1,470 sessions, it has 92% of the output, 97% of the cache reads and under 1% of the uncached input that Claude Code counts.
+- **A session born from a fork** starts with a copy of the calls of its parent, which are the parent's. `parent_calls`: `excluded`, they are not in the counts; `included`, the counts may hold them, because `--fork-session` does not mark them and the parent has no transcript any more to tell them by (leave these sessions out of a sum of tokens); absent, the session is not a fork, or it was last measured up to 2.4.0 and its transcript is gone: its counts and its cost may hold those of the parent (`forked_from`, where the record has it, tells).
+- **Cost, from the `cost-state` line** Claude Code writes in the transcript at exit: an estimate at list price, never recomputed from the tokens. `coverage`: `complete`; `includes-parent` (after `--fork-session` Claude Code goes on from the cost of the parent, so a sum would count that twice); `partial` (it leaves out part of the session, or a model has no known price); `absent` (no line yet: the session is still open, or did not exit cleanly); `unknown-format`. A session that closes its own record is `absent`, or `partial` if resumed, until the first publish of the node after it exits.
 
 To sum the cost, say how many sessions it covers: `jq -s 'map(select(.usage.cost_state.coverage=="complete")) | unique_by([.node, .session_id]) | {sessions: length, usd: (map(.usage.cost_state.cost_usd) | add)}' index.jsonl`.
 
 ## Events `<node>/events.jsonl`
 
-Every event carries `node` (= owner of the shard).
+Every event carries `node` (= owner of the shard). A line that is not a whole event (a crash in the middle of a write) is passed over by every reader; the next event starts on a line of its own.
 
 - `{ts, node, event:"index", session_id, mtime, last_indexed_uuid}`: processing snapshot. The status is NOT here (it lives in the record + `status_change`).
 - `{ts, id, node, event:"note", session_id, kind:"past|present|future|intent", text}`
@@ -92,7 +94,7 @@ Every event carries `node` (= owner of the shard).
 
 ### `<node>/events/<xx>/<session-id>.jsonl`
 
-Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. To remove a line on purpose (a redaction), edit both the shard and the log in the canon, and the log in the staging of the node: a line left in one of them comes back. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -s 'sort_by(.ts)'`.
+Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.jsonl`, on the host of the canon: the lines of one session, unchanged and in order. `<xx>` is the first two characters of the id; characters outside `[A-Za-z0-9_-]` become `_`; a `link` goes to the file of its pilot; a line without a session goes to `_n/_no_session.jsonl`. A shard only gains lines. To remove a line on purpose (a redaction), edit both the shard and the log in the canon, and the log in the staging of the node: a line left in one of them comes back. `sync pull` and `sync publish` do not carry this folder through the staging. To read every event: `cat <node>/events/*/*.jsonl | jq -R 'fromjson?' | jq -s 'sort_by(.ts)'`.
 
 ## `index.jsonl` (derived)
 

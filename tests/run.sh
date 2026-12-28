@@ -2342,7 +2342,7 @@ EOF
 $PY "$T/ah-mut/usage.py" --shard "$T/ah-mut/s" --projects "$T/ah/claude/projects" >/dev/null 2>&1; }
 ahm(){ local got; got=$(ahu "$2" "$T/ah-mut/s/-ah" "$3"); if [ -n "$got" ] && [ "$got" != "$4" ] && [ "$(ahu none "$T/ah-mut/s/-ah" .source)" = '"no-requests"' ]; then ok "mutation $1"; else ko "mutation $1: the mutant passes (got='$got')"; fi; }
 ahmut 'req[rid] = (' 'req[rid] = req.get(rid) or ('; ahm "AH1: keeping the first line changes the total" full '.by_model["model-a"].output' 87
-ahmut 'd.get("forkedFrom") or ' ''; ahm "AH2: without the forkedFrom rule the parent's calls are counted" fork '.by_model["model-a"].output' 8
+ahmut 'if d.get("forkedFrom"):' 'if False:'; ahm "AH2: without the forkedFrom rule the parent's calls are counted" fork '.by_model["model-a"].output' 8
 ahmut 'known = False' 'pass'; ahm "AH3: without the format check the counts are silently short" odd .source '"unknown-format"'
 ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state looks complete" after .cost_state.coverage '"partial"'
 ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
@@ -3474,7 +3474,7 @@ aq aqnone-1 "## extracted\ngoal: g\n"; aqskip "no frontmatter" aqnone-1
 apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; eq "odd record AQ4: control, nothing is said about good records" "$(ap index)" "[stk] index.jsonl: 1 sessions -> $AP/canon/index.jsonl"
 aprec "$APC" -b aqgood-1 done user; printf -- '---\n42\n---\n' > "$APC/-b/aqgood-1.md"; rm "$AP/canon/index.jsonl"; ap index >/dev/null; eq "odd record AQ4: of two records of a session, the good one is the row" "$(aprow aqgood-1 '[.status,.duplicates]')" '["active",null]'
 for AQF in -0 -b; do rm -rf "$APC/-0" "$APC/-b"; mkdir "$APC/$AQF"; printf 'cut' > "$APC/$AQF/aqgood-1.md"; ap index >/dev/null; AQO=$(ap dashboard); eq "odd record AQ4: ... and the dashboard passes over the other ($AQF)" "$?|$(printf '%s\n' "$AQO" | grep -c aqgood-1)" "0|1"; done
-aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n  2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
+aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n- 2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
 aq aqhalf-1 "---\nsession_id: aqhalf-1\nname: \"\\\\ud83d\"\n$AQE"; aqskip "half a character" aqhalf-1
 # the whole way from the staging
 rm -rf "$APS" "$AP/canon" "$AP/local/base" "$AP/local/canon"; ap note --session 12345678 --allow-unknown --kind intent x >/dev/null; ap note --session aqgood-1 --allow-unknown --kind intent y >/dev/null; printf -- '---\n42\n---\n' > "$APS/_unindexed/aqnumb-1.md"
@@ -3544,6 +3544,124 @@ athyg; eq "hygiene AT1: a stub that is already gone does not stop it, the others
 eq "hygiene AT1: ... and it is reported, once" "$(printf '%s\n' "$ATO" | grep -A1 'at1.md' | tail -1)|$(printf '%s\n' "$ATO" | grep -c 'already removed')" "    already removed meanwhile|1"
 apmut athyg helpers/hygiene.py 's/^        except FileNotFoundError:.*$/        except ZeroDivisionError:/'; athyg; unset APSTK
 if [ "$ATR" -eq 1 ] && has "$ATO" FileNotFoundError && [ -e "$APS/-at/at3.md" ]; then ok "mutation AT1: without it the run ends there, with a traceback"; else ko "mutation AT1: rc=$ATR $ATO"; fi
+echo "== AU: a value that is not a list, in a field of lists (issue 70) =="
+# au <frontmatter lines>: the exit code of where for another folder, and the lists of that record in the index
+au(){ apix; aprec "$APC" -a augood active auto 'tags: [ops]'; aprec "$APC" -p auodd active auto "$1"; ap index >/dev/null; AUO=$(ap where --cwd /y --node testnode); AUR="$?|$(aprow auodd '[.tags,.links,.children,.pilots,.piloted_by]')"; }
+au 'tags: 5'; eq "odd list AU1: a number is one tag, and where answers for every folder" "$AUR" '0|[["5"],null,null,null,null]'
+au 'tags: ops'; eq "odd list AU1: a text is one tag, not its letters" "$AUR" '0|[["ops"],null,null,null,null]'
+au 'tags: 007'; eq "odd list AU1: ... as it is written" "$AUR" '0|[["007"],null,null,null,null]'
+au $'links: https://x/1\nchildren: {node: n, session_id: c}\npilots: 1\npiloted_by: true'; eq "odd list AU2: the same for the other lists" "$AUR" '0|[null,["https://x/1"],[{"node":"n","session_id":"c"}],["1"],["true"]]'
+au $'links:\n  2026-12-20: x'; eq "odd list AU2: ... and for a map with a date as a key, which up to 2.4.0 left the record out" "$AUR" '0|[null,[{"2026-12-20":"x"}],null,null,null]'
+au $'tags: [2026, a]\nlinks: []\nchildren:\npilots: null'; eq "odd list AU2: control, a list stays as it is, and so does no value" "$AUR" '0|[[2026,"a"],[],null,null,null]'
+apix; aprec "$APC" -a auodd done user 'tags: 5'; aprec "$APC" -b auodd active auto 'tags: [t]'; ap index >/dev/null; eq "odd list AU3: of two records of a session, the row has the tags of both" "$(aprow auodd .tags)" '["5","t"]'
+apmut aulist bin/stk 's/^        single = \[k for k in lists .*$/        single = []/'; au 'tags: 5'; unset APSTK; eq "mutation AU1: without it one record stops where for every folder" "$AUR|$(printf '%s' "$AUO" | grep -c "TypeError: 'int' object is not iterable")" "1|[5,null,null,null,null]|1"
+echo "== AV: a line cut short in the event log hides no other event (issue 69) =="
+# avlog <printf format of the damage>: a log with one event, then that; then a new intent. In AVH what the hook asks for
+# (an intent, or only the link), in AVW the folder that where finds by the words of the intent
+avlog(){ rm -rf "$APS" "$AP/claude/projects"; mkdir -p "$APS"; printf '{"ts":"2026-12-20T09:00:00Z","event":"note","session_id":"other","kind":"intent","text":"x"}\n'"$1" > "$APS/events.jsonl"
+    ap note --session avsid --allow-unknown --kind intent "about the checkout" >/dev/null; avread; }
+avread(){ local o; o=$(ashook avsid resume); AVH=asks; if ! has "$o" "stk note" && has "$o" "--register"; then AVH=has; fi; AVW=$(ap where --session avsid --cwd / --node testnode | jq -r '.candidates[0].project_path' 2>/dev/null); }
+apix; aprec "$APC" -s avshop active user 'name: shop-checkout-fix'; ap index >/dev/null
+avlog ''; eq "cut event AV1: control, a whole log" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","eve\n'; eq "cut event AV1: hook and where see the event after a line cut short" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","session_id":"avsid","te\n'; eq "cut event AV1: ... also when that line is of the same session" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","text":"caff\303\n42\n[1]\n"avsid"\n\000\000\n'; eq "cut event AV1: ... inside a character, and after lines that are not events" "$AVH $AVW" "has /x"
+avlog '{"ts":"2026-12-20T10:00:00Z","eve'; eq "cut event AV2: without an end of line, as a crash leaves it, the next event starts a line of its own" "$AVH $AVW|$(wc -l < "$APS/events.jsonl" | tr -d ' ')" "has /x|3"
+avlog '{"ts":"2026-12-20T10:00:00Z","te\000\000'; eq "cut event AV2: ... and with the zeros of a power cut" "$AVH $AVW" "has /x"
+if has "$(ashook avsid-2 startup)" "stk note --session avsid-2"; then ok "cut event AV1: control, a session without an intent is asked for it"; else ko "cut event AV1: control, nothing asked"; fi
+if has "$(ashook avsi startup)" "stk note --session avsi "; then ok "cut event AV1: control, an id that begins another one has not its intent"; else ko "cut event AV1: control, the intent of another session counts"; fi
+# every writer of the log, after a line without its end
+avlast(){ printf '{"ts":"20' >> "$APS/events.jsonl"; "$@" >/dev/null; tail -1 "$APS/events.jsonl" | jq -c '[.event,.to // .rel]' 2>&1; }
+eq "cut event AV3: close" "$(avlast ap close --session avsid --status done)" '["status_change","done"]'
+eq "cut event AV3: branch" "$(avlast ap branch --session avsid --name t --child c)" '["status_change","branched"]'
+eq "cut event AV3: link" "$(avlast ap link --pilot avsid --piloted other:avpil)" '["link","pilots"]'
+avmerge(){ printf '{"session_id":"avsid","encoded_project":"-m","project":"w","project_path":"/x/w","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u2","n_events":1}\n' > "$AP/local/manifest.jsonl"
+    printf '{"session_id":"avsid","goal":"g","summary":"s","open":[],"proposed_status":"active","pilot_candidates":["avnode"]}\n' > "$AP/dg.jsonl"; STK_REMOTE_ALIASES=avnode APENV $PY "$H/merge.py" "$AP/dg.jsonl" 2>&1; }
+printf '{"te":"\303\n42\n' >> "$APS/events.jsonl"; ap link --pilot avsid --piloted other:avpil2 >/dev/null
+eq "cut event AV3: merge" "$(avlast avmerge)" '["link","pilots"]'
+eq "cut event AV4: merge has the links on both sides of a damaged line" "$(ahf "$(find "$APS" -name avsid.md)" pilots '[.[].session_id]')" '[null,"avpil","avpil2"]'
+apmut avread bin/stk "s/jq -Rc --arg s \"\$1\" 'fromjson? | objects | /jq -c --arg s \"\$1\" '/"; avlog '{"ts":"2026-12-20T10:00:00Z","session_id":"avsid","te\n'; eq "mutation AV1: read as one stream, the line hides the event" "$AVH $AVW" "asks "
+apmut avend bin/stk 's/^_end_log() {.*$/_end_log() { :; }/'; avlog '{"ts":"2026-12-20T10:00:00Z","eve'; unset APSTK; eq "mutation AV2: without the end of line the next event is lost" "$AVH $AVW" "asks "
+echo "== AW: every subcommand answers --help, and refuses an argument it does not know (issue 56) =="
+# the subcommands are those of the dispatch, whatever they are; the environment is one where nothing works: a config that
+# cannot be read, relative paths, an ssh that says it was called
+AWD="$T/aw"; mkdir -p "$AWD/bin" "$AWD/cwd" "$AWD/x/session-tracker/config"; printf '#!/bin/sh\necho called >> "%s"\n' "$AWD/ssh.log" > "$AWD/bin/ssh"; chmod +x "$AWD/bin/ssh"
+AWC=$(sed -n '/^# ---- dispatch/,$p' "$STK" | sed -n 's/^    \([a-z-]*\)) *cmd_[a-z_]* .*/\1/p')
+awh(){ (cd "$AWD/cwd" && env -u HOME PATH="$AWD/bin:$PATH" STK_LOCAL=rel STK_CANON_MODE=bogus STK_CANON_PATH=rel XDG_CONFIG_HOME="$AWD/x" CLAUDE_CODE_SESSION_ID= bash "${APSTK:-$STK}" "$@" 2>&1 </dev/null); }
+eq "help AW1: the list of the subcommands is there" "$(printf '%s\n' "$AWC" | grep -cxE 'scan|index|close|hook|repo-status|shim')" "6"
+AWB=""; for c in $AWC; do AWO=$(awh "$c" --help); AWR=$?
+    case "$AWR$AWO" in "0  $c "*) ;; *) AWB="$AWB $c:$AWR";; esac
+    if [ "$AWO" != "$(awh "$c" -h)" ] || [ "$AWO" != "$(awh -u alias "$c" --help)" ] || [ "$AWO" != "$(awh "$c" --current x --help)" ]; then AWB="$AWB $c:differs"; fi; done
+eq "help AW1: each one answers with its own lines and exit 0, with -h, with -u and after other arguments too" "$AWB" ""
+eq "help AW1: ... the lines of the usage, all of them, once" "$(for c in $AWC; do awh "$c" --help; done | LC_ALL=C sort | cksum)" "$(awh -h | sed -n '/^Subcommands:/,/^$/p' | sed '1d;$d' | LC_ALL=C sort | cksum)"
+eq "help AW1: ... and nothing is written" "$(find "$AWD/cwd" | wc -l | tr -d ' ')" "1"
+if has "$(awh scan)" "stk: "; then ok "help AW1: control, without --help that environment stops them"; else ko "help AW1: control: $(awh scan)"; fi
+awn(){ rm -f "$AWD/ssh.log"; PATH="$AWD/bin:$PATH" ap -u alias publish "$@" >/dev/null 2>&1; if [ -e "$AWD/ssh.log" ]; then echo ssh; else echo none; fi; }
+eq "help AW1: with -u the network is not used; control, without --help it is" "$(awn --help)|$(awn)" "none|ssh"
+awcl(){ { sleep 0.3; ap index --help; echo $? > "$AWD/rc"; } 2>/dev/null | true; cat "$AWD/rc"; }   # the reader is gone when the help writes
+eq "help AW1: a reader that closes at once does not make it go on with the command" "$(awcl)" "0"
+AWO=$(ap foo --help); eq "help AW1: control, an unknown subcommand has no help" "$?|$(printf '%s' "$AWO" | grep -c "unknown command 'foo'")" "1|1"
+rm -rf "$APS" "$AP/canon"; ap note --session awsid --allow-unknown --kind intent x >/dev/null; ap close --session awsid --status done --rationale --help >/dev/null
+eq "help AW2: the value of a flag is not a request for help" "$(fmget "$APS/_unindexed/awsid.md" status)|$(tail -1 "$APS/events.jsonl" | jq -r .rationale)" "done|--help"
+eq "help AW2: every flag with a value is written the way the help looks for" "$(grep -n 'shift 2' "$STK" | grep -cvE '^[0-9]+: +(-u\|)?--[a-z-]+\) +require_arg ')" "0"
+# awno <args>: refused with exit 1, one line that names the argument, and no index written
+awno(){ rm -rf "$AP/canon"; mkdir -p "$APC"; local o r; o=$(ap "$@"); r=$?; eq "unknown argument AW3: stk $*" "$r|$(printf '%s\n' "$o" | wc -l | tr -d ' ')|$(printf '%s' "$o" | grep -c "^stk: $1: .*'.*bogus")|$(find "$AP/canon" -type f | wc -l | tr -d ' ')" "1|1|1|0"; }
+awno index --bogus; awno index bogus; awno dashboard --bogus; awno dashboard --triage bogus; awno sync pull --bogus; awno scan bogus; awno repo-status / bogus; awno publish --bogus; awno note --session awsid --kind past one bogus
+ap index >/dev/null; eq "unknown argument AW3: control, index alone and dashboard --triage run" "$(ap index | grep -c sessions)|$(ap dashboard --triage | grep -c TRIAGE)" "1|1"
+apmut awval bin/stk 's/^            \[\[ "$prev" =~ .* || return 0$/            return 0/'; rm -rf "$APS"; ap note --session awsid --allow-unknown --kind intent x >/dev/null; ap close --session awsid --status done --rationale --help >/dev/null; eq "mutation AW2: without the look at the flag before, a close is lost" "$(fmget "$APS/_unindexed/awsid.md" status)" "unknown"
+apmut awask bin/stk '/^if _help_asked /d'; eq "mutation AW1: without the question the config stops the help" "$(awh index --help | grep -c 'regenerates')" "0"
+apmut awcls bin/stk 's/ || \[\[ \$? -ne 1 \]\]; }; then exit 0/; }; then exit 0/'; eq "mutation AW1: without the look at the status it goes on" "$(awcl | grep -c '^0$')" "0"
+apmut awidx bin/stk "/|| die \"index: unknown argument/d"; rm -rf "$AP/canon"; ap index --bogus >/dev/null; eq "mutation AW3: without the check a typo writes the index" "$(ls "$AP/canon")" "index.jsonl"; unset APSTK
+echo "== AX: a forked session does not count the calls of its parent (issue 68) =="
+AXP="$T/ax/projects"; AXS="$T/ax/shard/-x"
+# axfix: the transcripts, with ahl and ahc of AH, and a record of each. The copied calls are of 08:00, the others of 10:00
+axder(){ printf '{"type":"derived-from","sessionId":"%s","sessions":[{"id":"%s","via":"compact"},{"id":"%s","via":"%s"}]}\n' "$1" "$2" "$2" "$3"; }
+axold(){ ahl "$1" 100 "${2:-}" 2026-12-01T08:00:00.000Z; }
+axfix(){ rm -rf "$T/ax"; mkdir -p "$AXP/-a" "$AXP/-b" "$AXS"; local m='{"forkedFrom":{"sessionId":"axpar"}}' s='{"sessionId":"axpar"}'
+    mkdir -p "$AXP/-a/axpar/subagents" "$AXP/-b/axbra/subagents"
+    { axold r1; ahl r3 30; } > "$AXP/-a/axpar.jsonl"; axold s1 "$s" > "$AXP/-a/axpar/subagents/agent-1.jsonl"
+    { axder axfor axpar fork; axold r1; ahl r2 7; ahc 1000 1796112000000; } > "$AXP/-b/axfor.jsonl"                     # cost from 08:00, the start of the parent
+    { axder axnew axpar fork; axold r1; ahl r2 7; ahc 1000; } > "$AXP/-b/axnew.jsonl"                                   # cost from 09:00, its own
+    { axder axgon axlost fork; axold r1; ahl r2 7; ahc 1000 1796112000000; } > "$AXP/-b/axgon.jsonl"                    # the parent has no transcript any more
+    { axold r1 "$m"; ahl r2 7; ahc 1000; } > "$AXP/-b/axbra.jsonl"; axold s1 "$s" > "$AXP/-b/axbra/subagents/agent-1.jsonl"; ahl s2 5 '{"sessionId":"axbra"}' > "$AXP/-b/axbra/subagents/agent-2.jsonl"
+    { axder axgra axbra fork; axold r1 "$m"; ahl r2 7; ahl r4 9; } > "$AXP/-b/axgra.jsonl"                              # the fork of a fork: the mark names the first one
+    { axder axnon axpar fork; axold r1; } > "$AXP/-b/axnon.jsonl"                                                       # no call of its own
+    { axder axsub axpar subprocess; axold r1; printf '{"type":"user","message":{"content":"a \\"forkedFrom\\":{ in a text"}}\n'; } > "$AXP/-b/axsub.jsonl"   # started by another session: not a fork
+    for f in "$AXP"/*/*.jsonl; do f=$(basename "$f" .jsonl); printf -- '---\nsession_id: %s\nstatus: done\n---\n## extracted\n\n## user_notes\n' "$f" > "$AXS/$f.md"; done; }
+axrun(){ $PY "${1:-$H}/usage.py" --shard "$T/ax/shard" --projects "$AXP" 2>&1; }
+axu(){ ahu "$1" "$AXS" '[.source,.parent_calls,.by_model["model-a"].output,.subagents.output,.cost_state.coverage]'; }
+axfix; AXO=$(axrun)
+eq "fork usage AX1: --fork-session: the calls that the parent has too are left out" "$(axu axnew)" '["transcript","excluded",7,null,"complete"]'
+eq "fork usage AX1: ... and a cost that goes on from the one of the parent says so" "$(axu axfor)" '["transcript","excluded",7,null,"includes-parent"]'
+eq "fork usage AX2: without the transcript of the parent the counts say that they hold its calls" "$(axu axgon)" '["transcript","included",107,null,"includes-parent"]'
+eq "fork usage AX3: /branch: the copied subagent files are left out too" "$(axu axbra)" '["transcript","excluded",12,5,"complete"]'
+eq "fork usage AX4: the fork of a fork leaves out the calls of both" "$(axu axgra)" '["transcript","excluded",9,null,"absent"]'
+eq "fork usage AX5: a fork without a call of its own" "$(axu axnon)" '["no-requests","excluded",null,null,"absent"]'
+eq "fork usage AX6: control, the parent and a session that another one started" "$(axu axpar)$(axu axsub)" '["transcript",null,230,100,"absent"]["transcript",null,100,null,"absent"]'
+# a record measured before: with counts, after the last write of the transcript, and without the new field
+axbefore(){ local f; for f in "$AXS"/*.md; do printf -- '---\nsession_id: x\nstatus: done\nusage:\n  source: transcript\n  by_model:\n    model-a: {input: 1, output: 555, cache_read: 3, cache_write: 4}\n  cost_state: {coverage: absent}\n  measured_at: "2030-01-01T00:00:00Z"\n---\n## extracted\n\n## user_notes\n' > "$f"; done; }
+axout(){ local s; for s in axnew axbra axnon axpar axsub; do ahu $s "$AXS" '.by_model["model-a"].output'; done | paste -sd' ' -; }
+axbefore; AXO=$(axrun); eq "fork usage AX7: a fork measured by an older version is measured again, the others are not" "$(axout)" "7 12 null 555 555"
+eq "fork usage AX7: ... once" "$(printf '%s' "$AXO" | grep -c ' 6 records updated')|$(axrun)" "1|[stk] usage: 0 records updated"
+rm "$AXP/-a/axpar.jsonl"; printf '{"type":"user"}\n' >> "$AXP/-b/axnew.jsonl"; touch -t 203101010000 "$AXP/-b/axnew.jsonl"; axrun >/dev/null; eq "fork usage AX2: ... also when that transcript goes away later" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output,.cost_state.coverage]')" '["included",107,"partial"]'
+# a fork whose transcript is cut after the measure, or is of a format not known, measured now or before
+axcut(){ { axder "$1" axpar fork; printf '%s\n' "${2:-}"; } > "$AXP/-b/$1.jsonl"; touch -t 203101010000 "$AXP/-b/$1.jsonl"; }
+AXK='{"type":"assistant","requestId":"r9","message":{"model":"model-a"}}'
+axfix; axrun >/dev/null; axcut axnew; AXO=$(axrun); eq "fork usage AX8: counts that are its own outlive its transcript, and it says so" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output]')|$(printf '%s' "$AXO" | grep -c 'earlier token counts kept')" '["excluded",7]|1'
+axfix; axbefore; axcut axnew "$AXK"; axrun >/dev/null; eq "fork usage AX8: counts of before that cannot be measured again may hold the calls of the parent" "$(ahu axnew "$AXS" '[.source,.parent_calls,.by_model["model-a"].output]')" '["transcript","included",555]'
+# axmut <name> <python text> <replacement>: a copy of the helpers with that change, run on a new set
+axmut(){ rm -rf "$T/axm"; mkdir "$T/axm"; cp "$H"/*.py "$T/axm/"; python3 - "$T/axm/usage.py" "$1" "$2" <<'EOF'
+import sys; p, old, new = sys.argv[1:]; s = open(p).read(); assert s.count(old) == 1, f"{old}: {s.count(old)}"; open(p, "w").write(s.replace(old, new))
+EOF
+    if cmp -s "$H/usage.py" "$T/axm/usage.py"; then ko "mutation AX: '$1' changed nothing"; fi
+    axfix; [ -z "${3:-}" ] || axbefore; axrun "$T/axm" >/dev/null; }
+axmut 'if parent and parent not in marked:' 'if False:'; eq "mutation AX1: without the look at the parent its calls count" "$(axu axnew | jq -c '.[2]')|$(axu axpar | jq -c '.[2]')" "107|230"
+axmut 'if p != path and (d.get("sessionId") or sid) != sid:' 'if False:'; eq "mutation AX3: without the look at the session of the line the parent's subagents count" "$(axu axbra | jq -c '.[2]')|$(axu axnew | jq -c '.[2]')" "112|7"
+axmut 'any(epoch(t) >= start for t in copied if t)' 'False'; eq "mutation AX1: without the dates of the copies the cost looks complete" "$(axu axfor | jq -c '.[4]')|$(axu axnew | jq -c '.[4]')" '"complete"|"complete"'
+axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: without it the counts lie in silence" "$(axu axgon | jq -c '.[1:3]')" '["excluded",107]'
+axmut ' or ("parent_calls" not in usage and is_fork(path))' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
+axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
+axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

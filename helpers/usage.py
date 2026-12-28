@@ -2,13 +2,17 @@
 # stk usage helper: writes the token consumption of each session in the `usage` field of its
 # record (references/schema.md). Run by `stk publish` on the local shard, before the sync:
 #   uv run --with pyyaml --python 3.12 -q python usage.py --shard <dir> --projects <dir>
-# Only the records whose transcript exists and changed since `measured_at` are measured.
+# Only the records whose transcript exists and changed since `measured_at` are measured, and once more
+# those of a fork measured up to 2.4.0, which have no `parent_calls`.
 #
 # The tokens come from the transcript, the cost from the `cost-state` line the harness writes at
 # exit. Neither source is always complete (measured in issue #39), so they stay apart:
 #   - a request spans several `assistant` lines: the LAST one per requestId counts (in subagent
 #     files the earlier ones may be partial);
-#   - a forked session copies the parent's calls, marked `forkedFrom`: skipped;
+#   - a forked session copies the parent's calls, which are skipped. `/branch` marks them `forkedFrom`,
+#     but not in the subagent files, whose lines keep the `sessionId` of the parent; `--fork-session` marks
+#     nothing (Claude Code 2.1.355), so they are the ones that the transcript of the parent has too.
+#     Without that transcript they cannot be told apart, and `parent_calls` says so;
 #   - without the expected keys the source is `unknown-format`, never a zero.
 import argparse, glob, json, os, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
@@ -39,16 +43,16 @@ def total(rows):
 
 
 def lines(path):
-    """the `assistant` and `cost-state` entries of a transcript, in order"""
+    """the `assistant`, `cost-state` and `derived-from` entries of a transcript, in order"""
     with open(path, "rb") as fh:
         for raw in fh:
-            if b'"assistant"' not in raw and b'"cost-state"' not in raw:
+            if b'"assistant"' not in raw and b'"cost-state"' not in raw and b'"derived-from"' not in raw:
                 continue
             try:
                 d = json.loads(raw)
             except ValueError:   # the last line of a live session may be half written
                 continue
-            if isinstance(d, dict) and d.get("type") in ("assistant", "cost-state"):
+            if isinstance(d, dict) and d.get("type") in ("assistant", "cost-state", "derived-from"):
                 yield d
 
 
@@ -56,8 +60,47 @@ def subagent_files(path):
     return sorted(glob.glob(os.path.join(glob.escape(path[:-6]), "**", "*.jsonl"), recursive=True))
 
 
+def message(d):
+    return d["message"] if isinstance(d.get("message"), dict) else {}
+
+
+def call_id(d):
+    return d.get("requestId") or message(d).get("id")
+
+
+def fork_parent(d, sid):
+    """the session that a `derived-from` entry says `sid` was forked from, or None: JQ_FROM_FORK of bin/stk"""
+    steps = d["sessions"] if isinstance(d.get("sessions"), list) else []
+    ids = [s.get("id") for s in steps if isinstance(s, dict) and s.get("via") in ("fork", "branch")]
+    return next((i for i in reversed(ids) if isinstance(i, str) and i != sid), None)
+
+
+def is_fork(path):
+    """whether the first lines of a transcript say that the session was forked from another one"""
+    with open(path, "rb") as fh:
+        head = fh.read(65536).split(b"\n")
+    for raw in head:
+        if b'"forkedFrom"' in raw or b'"derived-from"' in raw:
+            try:
+                d = json.loads(raw)
+            except ValueError:   # the last one, cut by the read
+                continue
+            if isinstance(d, dict) and (d.get("forkedFrom") or (d.get("type") == "derived-from" and fork_parent(d, os.path.basename(path)[:-6]))):
+                return True
+    return False
+
+
+def calls_of(sid, projects):
+    """the ids of the calls in the transcript of a session and of its subagents; None without a transcript"""
+    paths = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
+    return {call_id(d) for main in paths for p in [main] + subagent_files(main)
+            for d in lines(p) if d["type"] == "assistant"} if paths else None
+
+
 def measure(path):
     """the `usage` field for the transcript <project>/<sid>.jsonl and its subagents"""
+    sid = os.path.basename(path)[:-6]
+    parent, marked, copied = None, set(), []   # who it was forked from; who `forkedFrom` names; dates of the unmarked copies
     req, known = {}, True      # requestId -> (model, is_sub, counts, timestamp)
     cost, after = None, False  # last cost-state of the main transcript; requests after it
     for p in [path] + subagent_files(path):
@@ -66,11 +109,20 @@ def measure(path):
                 if p == path:
                     cost, after = d, False
                 continue
-            msg = d.get("message") if isinstance(d.get("message"), dict) else {}
-            if d.get("forkedFrom") or msg.get("model") == "<synthetic>":
+            if d["type"] == "derived-from":
+                parent = parent or (fork_parent(d, sid) if p == path else None)
+                continue
+            msg = message(d)
+            if d.get("forkedFrom"):
+                marked.add(d["forkedFrom"].get("sessionId") if isinstance(d["forkedFrom"], dict) else None)
+                continue
+            if msg.get("model") == "<synthetic>":
+                continue
+            if p != path and (d.get("sessionId") or sid) != sid:
+                copied.append(d.get("timestamp"))
                 continue
             u = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
-            rid = d.get("requestId") or msg.get("id")
+            rid = call_id(d)
             if not rid or not msg.get("model") or not all(is_num(u.get(k)) for k, _ in FIELDS.values()):
                 known = False
                 continue
@@ -79,7 +131,15 @@ def measure(path):
             elif rid in req and not req[rid][1]:   # a call of the main transcript repeated in a subagent file, with a partial count
                 continue
             req[rid] = (msg["model"], p != path, {f: u[k] for f, (k, _) in FIELDS.items()}, d.get("timestamp"))
+    theirs = set()
+    if parent and parent not in marked:
+        theirs = calls_of(parent, os.path.dirname(os.path.dirname(path)))
+        for rid in [r for r in req if r in (theirs or ())]:
+            copied.append(req.pop(rid)[3])
+    mixed = theirs is None and bool(req)
     out = {"source": "transcript" if req else "no-requests"}
+    if parent or marked or is_fork(path):
+        out["parent_calls"] = "included" if mixed else "excluded"
     if not known:
         out["source"] = "unknown-format"
     elif req:
@@ -87,11 +147,11 @@ def measure(path):
                            for m in sorted({r[0] for r in req.values()})}
         if any(r[1] for r in req.values()):
             out["subagents"] = total(c for _, sub, c, _ in req.values() if sub)
-    out["cost_state"] = cost_state(cost, after, req, known)
+    out["cost_state"] = cost_state(cost, after, req, known, copied, mixed)
     return out
 
 
-def cost_state(cost, after, req, known):
+def cost_state(cost, after, req, known, copied, mixed):
     if cost is None:
         return {"coverage": "absent"}
     models = cost.get("modelUsage")
@@ -99,12 +159,14 @@ def cost_state(cost, after, req, known):
         theirs = {f: sum(m[k] for m in models.values()) for f, (_, k) in FIELDS.items()}
         usd, start = cost["totalCostUSD"] + 0, cost["startTime"] / 1000
         early = any(epoch(r[3]) < start for r in req.values())
+        # `--fork-session` goes on from the cost of the parent, and keeps its start; `/branch` starts from zero
+        inherited = any(epoch(t) >= start for t in copied if t) or (mixed and not early)
     except (AttributeError, KeyError, TypeError, ValueError):
         return {"coverage": "unknown-format"}
     ours = total(r[2] for r in req.values())
     partial = (after or early or not known or bool(cost.get("hasUnknownModelCost"))
                or any(ours[f] > theirs[f] for f in FIELDS))
-    return {"coverage": "partial" if partial else "complete", "cost_usd": round(usd, 4)}
+    return {"coverage": "includes-parent" if inherited else "partial" if partial else "complete", "cost_usd": round(usd, 4)}
 
 
 def stringify_datetimes(o):
@@ -166,9 +228,12 @@ def update(md, usage):
     """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
     fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
     old = fm.get("usage") if isinstance(fm.get("usage"), dict) else {}
-    kept = bool(old.get("by_model")) and "by_model" not in usage
+    # a fork that has made no call of its own is a measure: what it had was the parent's, unless `excluded` says no
+    none = usage["source"] == "no-requests" and "parent_calls" in usage and old.get("parent_calls") != "excluded"
+    kept = bool(old.get("by_model")) and "by_model" not in usage and not none
     if kept:   # no counts any more: the earlier ones stay, the cost is the one of now
-        usage = {**{k: old[k] for k in ("source", "by_model", "subagents") if k in old},
+        whose = {"parent_calls": "included"} if "parent_calls" in usage else {}   # a fork measured up to 2.4.0
+        usage = {**whose, **{k: old[k] for k in ("source", "parent_calls", "by_model", "subagents") if k in old},
                  "cost_state": usage["cost_state"], "measured_at": usage["measured_at"]}
     same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
     if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
@@ -205,7 +270,8 @@ def main():
         if not path:
             continue
         try:
-            if not is_fresh(read_record(md)[0].get("usage"), path):
+            usage = read_record(md)[0].get("usage")
+            if not is_fresh(usage, path) or ("parent_calls" not in usage and is_fork(path)):
                 todo.append((md, path))
         except Exception as e:   # a broken record is reported and does not stop the others
             failed(md, e)

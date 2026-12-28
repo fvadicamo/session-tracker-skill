@@ -127,7 +127,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 
 ## The `stk` dispatcher
 
-`stk [-u <alias>] <subcommand> [args]` (see `stk -h`). Deterministic, no LLM.
+`stk [-u <alias>] <subcommand> [args]` (see `stk -h`, or `stk <subcommand> --help` for its lines alone). Deterministic, no LLM.
 
 | subcommand | what it does | where |
 |---|---|---|

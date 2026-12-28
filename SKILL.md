@@ -67,7 +67,7 @@ reports by day or plan (a record carries its session's `usage`, see `references/
 ## Architecture (summary)
 
 - **`stk`** (dispatcher, deterministic, no LLM): `scan | note | link | sync | index | close |
-  branch | hook | init | doctor | shim`. See `stk -h`.
+  branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
 - **Extraction** (LLM, scoped): from JSONL to a sanitized digest. Driver-side (subagent,
   **a small model at low effort**) for nodes whose transcripts the driver can read; on-node for
   nodes it cannot (the node's own Claude session runs the extraction and returns only the

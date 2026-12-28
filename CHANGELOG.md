@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `stk <subcommand> --help` (or `-h`) prints the lines of `stk -h` about that subcommand and runs nothing (#56).
+  It answers before the config is read, so also when the config is broken, and with `-u` without the network.
+
+### Changed
+
+- `index`, `dashboard`, `sync`, `scan` and `repo-status` refuse an argument they do not know, exit 1, as the other
+  subcommands do (#56): `stk index` with a typo rebuilt the index, `stk sync pull --dry-run` pulled for real. `note`
+  refuses a second text: without quotes around it, only the last word was recorded.
+
 ### Fixed
 
 - A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an
@@ -27,6 +38,18 @@ All notable changes to this project are documented here. The format follows
   branch"; the fork of a fork was linked to the first session instead of its own parent.
 - Two `hygiene --apply` at once no longer end one of them with a traceback (#64): a stub that the other run
   has already removed is reported as such, and the run goes on.
+- A record whose `tags`, `links`, `children`, `pilots` or `piloted_by` is not a list no longer stops `where` for
+  every folder (#70): `index` writes a list with that value, as it is in the file. `tags: ops` is the tag `ops`;
+  before, `where` read it as three tags of one letter. Run `stk index` once if `where` stops today.
+- A line cut short in `events.jsonl`, by a crash in the middle of a write, no longer hides the events after it from
+  the hook and from `where` (#69): at every start the hook asked again for the intent of a session that has one.
+  The next event is no longer written on the end of that line, where it was lost. The merge of a pass goes on too when
+  the cut is inside a character. On a log of 17,000 lines the hook takes 20 ms instead of 55.
+- The `usage` of a session born from a fork no longer holds the calls of its parent, which a sum counted twice (#68):
+  all of them after `--fork-session`, those of the subagents after `/branch`. The new field `parent_calls` says
+  `excluded`, or `included` when the parent has no transcript any more and its calls cannot be told apart. The cost
+  that Claude Code carries over from the parent after `--fork-session` has `coverage: includes-parent`, no longer
+  `complete`. The next `stk publish` corrects the records already written, if their transcript is still there.
 
 ## [2.4.0] - 2026-12-28
 
