@@ -110,6 +110,17 @@ A session with two records has one row: the record whose status the user set (a 
 
 The events are those of `<node>/events.jsonl` in the canon, so the host of the canon needs no transcript. In a fresh clone of a store under git that file is missing until a `stk publish` rebuilds it: the dates are back at the next index.
 
+## Digests and the end of the session
+
+A digest made from the beginning of a long conversation looks like a good one, and its `proposed_status` is wrong: a session left halfway goes in as `done`. So the digest says in `read_up_to` the time of the last turn that it was made from, which `stk transcript` prints in its last line, and the merge compares it, to the second, with `last_turn_at` of the manifest.
+
+- **Earlier, null or not a date**: the digest is left out and named on stderr, the others go in, and the exit is 1. The record stays as it was, `last_indexed_uuid` included, so the next `stk scan` lists the session again; in the same pass, extract those sessions again and merge the new digests alone.
+- **The same or later** (the session went on after the scan): it goes in.
+- **No `read_up_to`** (an older prompt, or one of yours): it goes in as before, and one line on stderr names the sessions that nothing vouches for. A digest that you checked yourself goes in the same way, without the field.
+- **Not checked**, and nothing is said: a session of up to 20 turns, of which `stk transcript` leaves none out, and one whose manifest has no `last_turn_at` (the `scan` of a node with an older version).
+
+It says how far the reader got, not that the digest is right: one that read the end and misjudged it goes in.
+
 ## Pull and publish
 
 Both the staging and the node's slice of the canon can hold something the other lacks: a note not published yet, a close made by a second installation with the same slug, a staging restored from an old copy. `sync pull` and `sync publish` compare each record with its copy in `base/`, as a three-way merge of git does, and the dates of the files do not decide what stays:

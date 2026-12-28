@@ -24,7 +24,7 @@ description: |-
   Mark tracker content with "(tracker, last pass <date>)": records are
   snapshots, not live state.
 
-  Dispatcher `stk` (scan|note|link|sync|index|publish|dashboard|close|edit|branch|where|
+  Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|dashboard|close|edit|branch|where|
   primary-check|repo-status|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
@@ -66,7 +66,7 @@ reports by day or plan (a record carries its session's `usage`, see `references/
 
 ## Architecture (summary)
 
-- **`stk`** (dispatcher, deterministic, no LLM): `scan | note | link | sync | index | close |
+- **`stk`** (dispatcher, deterministic, no LLM): `scan | transcript | note | link | sync | index | close |
   edit | branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
 - **Extraction** (LLM, scoped): from JSONL to a sanitized digest. Driver-side (subagent,
   **a small model at low effort**) for nodes whose transcripts the driver can read; on-node for
@@ -113,9 +113,9 @@ ssh on `doctor_remotes` (default: `remote_aliases` and `known_nodes`). To try th
    on stdout (unchanged ones do not appear): write it to `<data_dir>/manifest.jsonl`, where the
    merge reads it. For remote nodes: `stk -u <alias> scan`.
 3. **Extract** (LLM, in parallel):
-   - **Readable nodes** (the driver's node and the nodes whose transcripts it can read): read
-     the JSONL of the sessions in the manifest and launch **subagents** with the prompt
-     `references/extraction-prompt.md`, passing explicitly a small model (for example
+   - **Readable nodes** (the driver's node and the nodes whose transcripts it can read): launch
+     **subagents** with the prompt `references/extraction-prompt.md` and, for each session, the four
+     fields of its manifest line that the prompt names, passing explicitly a small model (for example
      `model: sonnet`) and `effort: low`. Batch about 12 to 15 sessions per agent. Each agent
      returns one digest per session. The smaller model is deliberate: extraction is mechanical
      work on self-contained context (the agent reads the JSONL it is given, not the current
@@ -130,8 +130,8 @@ ssh on `doctor_remotes` (default: `remote_aliases` and `known_nodes`). To try th
    batch). The deterministic join (digest + manifest to record: `dormancy_risk`, the
    `active` to `dormant` downgrade for stale sessions with open items, `pilots` and link
    materialization, reciprocal `children`, computed fields) is **`helpers/merge.py
-   <digests.jsonl>`** (it reads `$STK_LOCAL/manifest.jsonl`); you provide the digests and the
-   semantic judgement (status, overrides).
+   <digests.jsonl>`** (it reads `$STK_LOCAL/manifest.jsonl`); you provide the digests and the semantic
+   judgement (status, overrides). It exits 1 and names the digests made without the end of the session: extract those again (`references/schema.md`, "Digests").
 
 ### Merge rules (critical)
 
@@ -155,8 +155,8 @@ Local node only, 30-day window. `stk scan --since 30d`, then extract in batches 
 `canon_git=auto`). Validate taxonomy, extraction, dormancy and queries before adding remote legs.
 
 ### Incremental tick
-Same pass; the scan returns only the delta (changed/new). For every changed session re-read the
-new events (from the watermark) and ask: new open tasks? a new branch? a status change? Update
+Same pass; the scan returns only the delta (changed/new). For every changed session extract
+the digest again and ask: new open tasks? a new branch? a status change? The merge updates
 the record. Run by hand or on a schedule for a dormancy sweep.
 
 ### Notes between passes (no LLM)

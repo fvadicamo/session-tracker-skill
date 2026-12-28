@@ -10,11 +10,19 @@
 #   scan  [--since <dur>] [--all]
 #                 enumerates the node's sessions -> JSONL manifest on stdout
 #                 (1 line/session: id, paths, timeline, last_uuid, forked_from,
-#                  pilot_candidates, custom_title, scan_status new|changed|unchanged).
+#                  pilot_candidates, custom_title, scan_status new|changed|unchanged,
+#                  n_turns and last_turn_at: how many turns `transcript` counts, and the last one).
 #                 custom_title = last /rename (custom-title), or ai-title as a fallback.
 #                 pilot_candidates = aliases after `-u|--user` of the commands listed in
 #                 pilot_commands (config); with the empty list (default) it is always [].
 #                 Default: only new|changed. --since limits by mtime (e.g. 30d,7d,24h).
+#   transcript <file>
+#                 prints what was said in a transcript (<sid>.jsonl), for whoever extracts its digest:
+#                 the turns of the user and of the assistant, without tool calls, their output,
+#                 subagents and thinking. It stays under 30000 bytes, where the Bash tool of Claude
+#                 Code cuts an output: when that is not enough the long turns are shortened, then the
+#                 middle is left out. The last line gives read_up_to, the value that the digest reports
+#                 and that the merge compares with last_turn_at of the manifest.
 #   note  (--current | --session <id>) --kind <k> [--allow-unknown] "<text>"
 #                 appends a note to the local shard + md stub. k: intent|past|present|future|placement.
 #                 --session here, in close, edit, branch (trunk side) and link --pilot takes the id of a
@@ -461,6 +469,21 @@ _find_record() {
 JQ_FROM_FORK='def from_fork($sid): if .type == "derived-from" then
     ([.sessions[]? | objects | select((.via == "fork" or .via == "branch") and .id != $sid) | .id] | last) else null end;'
 
+# `turn`: what an entry of a transcript says, as {at, who, text}; nothing for the entries where nobody speaks:
+# tools, thinking, subagents, what the harness adds (isMeta, the summary of a compaction, an API error,
+# an origin other than human, the tags of its own commands). Of a slash command, the words given to it.
+# A message typed while Claude works is an attachment. `scan` and `transcript` must count the same turns.
+JQ_TURN='def turn:
+    select((.type == "user" or .type == "assistant" or .type == "attachment") and (.timestamp | type) == "string"
+           and (.isSidechain or .isMeta or .isCompactSummary or .isApiErrorMessage | not))
+    | (if .type == "attachment" then .attachment | objects | select(.type == "queued_command" and (.commandMode // "prompt") == "prompt" and (.isMeta | not)) else . end) as $m
+    | select(($m.origin | if type == "object" then .kind else . end) as $k | $k == null or $k == "human")
+    | {at: .timestamp, who: (if .type == "assistant" then "assistant" else "user" end),
+       text: ($m | (.message.content? // .prompt) | if type == "array" then map(objects | select(.type == "text") | .text | strings) | join("\n") else strings end)}
+    | if .who == "user" and (.text | test("^\\s*<(command-(name|message|args)|local-command-|bash-|task-notification|system-reminder)")) then
+        .text = ((.text | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>") | .a) // "") else . end
+    | select(.text | test("\\S"));'
+
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
 # RESOLVED_ENCODED (the folder of its record) and RESOLVED_CWD. Claude Code moves a transcript to
 # another project folder when the session changes directory (a git worktree, for one), and the record
@@ -642,9 +665,9 @@ cmd_scan() {
 
     # What a transcript says of its session. The file is read whole, and again line by line (jq -R, a third
     # slower) only when that fails: a line cut short, by a live session or by a crash, is one line less.
-    local timeline="$JQ_FROM_FORK"'
+    local timeline="$JQ_FROM_FORK$JQ_TURN"'
             reduce (inputs | if type == "string" then fromjson? else . end | objects) as $e (
-              {first:null,last:null,cwd:null,branch:null,forked:null,parent:null,uuid:null,n:0,ctitle:null,atitle:null};
+              {first:null,last:null,cwd:null,branch:null,forked:null,parent:null,uuid:null,n:0,ctitle:null,atitle:null,turns:0,turn:null};
               .n += 1
               | (if ($e.timestamp != null) then (.first = (.first // $e.timestamp) | .last = $e.timestamp) else . end)
               | (if ($e.cwd != null) then .cwd = $e.cwd else . end)
@@ -654,10 +677,11 @@ cmd_scan() {
               | (if ($e.uuid != null) then .uuid = $e.uuid else . end)
               | (if ($e.type == "custom-title" and $e.customTitle != null) then .ctitle = $e.customTitle else . end)
               | (if ($e.type == "ai-title" and $e.aiTitle != null) then .atitle = $e.aiTitle else . end)
+              | ([$e | turn?] | first) as $t | (if $t then .turns += 1 | .turn = $t.at else . end)
             )
             | {session_id:$sid, started_at:.first, last_activity_at:.last, cwd:.cwd,
                git_branch:.branch, forked_from:(.parent // .forked), last_uuid:.uuid, n_events:.n,
-               custom_title:(.ctitle // .atitle)}'
+               custom_title:(.ctitle // .atitle), n_turns:.turns, last_turn_at:.turn}'
 
     shopt -s nullglob
     local f
@@ -698,6 +722,39 @@ cmd_scan() {
                  mtime:$mtime, pilot_candidates:$pilots, scan_status:$status}
         ' <<<"$base"
     done
+}
+
+# ---- subcommand: transcript -------------------------------------------------
+# In bytes, as the Bash tool counts. A turn costs its text and 40 for its line, and all of them may cost 28400. Over it the long
+# turns are cut at the highest size at which all fit, not below 1200, and 3000 for the first (the goal) and the last (how it
+# ended): 20 turns always fit, and LONG in helpers/merge.py is that number, so that a session not checked there has no turn
+# left out here. If 1200 is not enough, 9000 go to the beginning and the rest to the end.
+cmd_transcript() {
+    [[ $# -eq 1 && "$1" != -* ]] || die "transcript: one argument, the file of a transcript (<sid>.jsonl)"
+    [[ -f "$1" ]] || die "transcript: no such file: $1"
+    local view="$JQ_TURN"'
+        def cost: (.text | utf8bytelength) + 40;
+        def fit($max): . as $a | {n: 0, left: $max} | until(.n >= ($a | length) or .left < ($a[.n] | cost); .left -= ($a[.n] | cost) | .n += 1) | .n;
+        def chars($max): length * $max / utf8bytelength | floor;   # over $max, always fewer than there are
+        def head($max): .[:$max | floor] | until(utf8bytelength <= $max; .[:chars($max)]);
+        def tail($max): .[length - ([length, $max] | min | floor):] | until(utf8bytelength <= $max; .[length - chars($max):]);
+        def cut($max): if (.text | utf8bytelength) <= $max then . else .text |= head($max * 2 / 3 - 7) + " [...] " + tail($max / 3) end;
+        def show: "[\(.at)] \(.who): \(.text)\n";
+        def fits: (map(cost) | add // 0) <= 28400;
+        def shorten($size): ([$size, 3000] | max) as $ends | [.[0] | cut($ends)] + (.[1:-1] | map(cut($size))) + (.[1:][-1:] | map(cut($ends)));
+        [inputs | if type == "string" then fromjson? else . end | objects | turn?] | length as $n | . as $said
+        | (if fits then . else {ok: 1200, no: 28400} | until(.no - .ok < 2; ((.ok + .no) / 2 | floor) as $m
+              | if ($said | shorten($m) | fits) then .ok = $m else .no = $m end) | .ok as $max | $said | shorten($max) end)
+        | . as $t | (if fits then $n else fit(9000) end) as $h
+        | (if $h == $n then 0 else (reverse | fit(19400)) end) as $e
+        | "== \($sid): \($n) turns, \(if $h == $n then "all of them" else "the first \($h) and the last \($e)" end)\(if $t == $said then "" else ", the long ones shortened where it says [...]" end). If the last line is not `== end`, this text was cut\n",
+          ($t[:$h][] | show),
+          (if $h == $n then empty else "== \($n - $h - $e) turns left out here\n", ($t[$n - $e:][] | show) end),
+          "== end, read_up_to: \($t[-1:][0].at // "null, nobody speaks in it")"'
+    local sid out; sid=$(basename "$1" .jsonl)
+    # whole, then line by line: as in scan
+    out=$(jq -rn --arg sid "$sid" "$view" "$1" 2>/dev/null) || out=$(jq -Rrn --arg sid "$sid" "$view" "$1") || die "transcript: cannot be read: $1"
+    printf '%s\n' "$out"
 }
 
 # _staging_lock: takes, on descriptor 9 of the caller's subshell, the lock that every writer of a record of
@@ -2327,6 +2384,7 @@ fi
 
 case "$cmd" in
     scan)  cmd_scan "$@";;
+    transcript) cmd_transcript "$@";;
     note)  cmd_note "$@";;
     link)  cmd_link "$@";;
     sync)  cmd_sync "$@";;

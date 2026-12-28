@@ -131,7 +131,8 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 
 | subcommand | what it does | where |
 |---|---|---|
-| `scan [--since <dur>] [--all]` | enumerates the node's raw `.jsonl` files and emits a JSONL manifest (one line per session: id, path, timeline, last_uuid, fork, pilot candidates, scan_status) | local, or `-u <alias>` |
+| `scan [--since <dur>] [--all]` | enumerates the node's raw `.jsonl` files and emits a JSONL manifest (one line per session: id, path, timeline, last_uuid, fork, pilot candidates, scan_status, number and time of the last turns) | local, or `-u <alias>` |
+| `transcript <file>` | prints what the user and the assistant said in a transcript, beginning and end if it is long, for whoever extracts its digest; the last line has the `read_up_to` that the merge checks | local |
 | `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> [--allow-unknown] "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id, on one line; a pass never rewrites that section | local, or `-u <alias>` |
 | `link --pilot <id> --piloted <node>:<sid> [--label <s>] [--confidence low\|medium\|high]` | records a pilot to piloted link event; the merge writes it into the records at the next pass that rewrites them (a session unchanged since the last scan gets it with `scan --all`) | local |
 | `sync (pull\|publish\|both)` | `pull`: canon to staging, plus, with `canon_mode=ssh`, a read-only global mirror in `canon/`; it merges, so a note, a status or an event that only the staging has stays, whatever the dates of the files (`references/schema.md`, "Pull and publish"); a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon, with the same merge first: what the canon gained meanwhile stays | local and canon |
@@ -268,7 +269,7 @@ stk branch --current --name <trunk-name> --child <child-name>
 stk sync pull                                                    # 1) align
 stk scan --since 7d > "${STK_LOCAL:-$HOME/.local/session-tracker}/manifest.jsonl"   # 2) delta new/changed: stdout, and merge reads <data_dir>/manifest.jsonl
 # 3) LLM extraction (subagent: a small model, low effort) -> digests.jsonl, then:
-#    (without network: UV_OFFLINE=1 in front of it)
+#    (without network: UV_OFFLINE=1 in front of it; exit 1 names the digests made without the end of their session: extract those again)
 uv run --no-project --with pyyaml --python 3.12 python "$(dirname "$(stk shim resolve)")/../helpers/merge.py" digests.jsonl
 stk publish                                                      # 4) publish + index (+ commit + push with canon_git=auto)
 ```
