@@ -12,6 +12,7 @@ Checks:
   values          canon_mode, canon_git, naming_policy, hook_* outside the domain; canon_mode=ssh
                   without canon_host or canon_path; pilot_commands with an invalid name
   path            relative data_dir, canon_path (local), naming_map, hook_extra_context_file
+  mirror          canon_mode=local with a whole canon copied in <data_dir>/canon: only `ssh` uses one
   naming_map      declared but missing (the guard must not pass as if the map were not
                   there); default missing (generic rules); malformed
   overlay         hook_extra_context_file declared but unreadable
@@ -345,6 +346,11 @@ def run(settings_path, plugins_dir="", remote=False):
             r.ok("canon", f"local {store}" + ("" if os.path.isfile(idx) else " (no index.jsonl: the first publish or index creates it)"))
         else:
             r.ok("canon", f"local {store} (not created yet: the first sync or publish creates it)")
+        mirror = os.path.join(cfg["data_dir"], "canon")
+        if os.path.isfile(os.path.join(mirror, "index.jsonl")) and \
+                not (os.path.realpath(store) + "/").startswith(os.path.realpath(mirror) + "/"):
+            r.warn("mirror", f"{mirror} has a copy of a whole canon that nothing reads or updates with canon_mode=local "
+                             "(an earlier version, or canon_mode=ssh, made it): delete the folder if that canon still exists")
 
     # -- naming -----------------------------------------------------------------------
     nm_declared = stkconfig.declared("naming_map", raw)

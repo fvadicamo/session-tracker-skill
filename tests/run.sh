@@ -58,6 +58,11 @@ fmget(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split
 fmhas(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);sys.exit(0 if sys.argv[3] in (d.get(sys.argv[2]) or []) else 1)" "$1" "$2" "$3"; }
 fmget_forked(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);f=d.get('forked_from') or {};print(f.get('session_id',''))" "$1"; }
 
+# canon_mode=ssh without a host: "${ONHOST[@]}" <command> runs it with an ssh that does what sshd does, joins its words and
+# gives them to a shell, here. rsync is the real one, on both sides
+mkdir -p "$T/onhost"; printf '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec sh -c "$*"\n' > "$T/onhost/ssh"; chmod +x "$T/onhost/ssh"
+ONHOST=(env PATH="$T/onhost:$PATH" STK_CANON_MODE=ssh STK_CANON_HOST=hubx)
+
 echo "== UV: the suite does not depend on the network once it has started (issue 78) =="
 # an index of ours, whose answers expire at once: it serves two packages until the cache has them, then it is gone.
 # One is empty, the other is the pure Python part of the real pyyaml, for the commands of stk (UV2)
@@ -234,8 +239,13 @@ else
     echo "  SKIP  flock not available on this OS (serialization not testable)"
 fi
 
-echo '== G: sync pull mirrors the global canon into $STK_LOCAL/canon =='
-bash "$STK" sync pull >/dev/null 2>&1
+echo '== G: sync pull mirrors the global canon into $STK_LOCAL/canon with canon_mode=ssh, not with local =='
+mkdir -p "$STK_CANON_PATH/othernode/-o"; printf -- '---\nsession_id: other\nnode: othernode\n---\n' > "$STK_CANON_PATH/othernode/-o/other.md"
+bash "$STK" sync pull >/dev/null 2>&1; rc=$?
+if [ -f "$STK_CANON_PATH/index.jsonl" ]; then eq "pull: with the canon on this host canon/ has the node's slice alone (issue 8)" "$rc|$(ls -A "$STK_LOCAL/canon")" "0|testnode"; else ko "pull: no index.jsonl in the store, nothing to leave out"; fi
+"${ONHOST[@]}" bash "$STK" sync pull >/dev/null 2>&1
+if [ -f "$STK_LOCAL/canon/othernode/-o/other.md" ]; then ok "pull: records of the other nodes mirrored in canon/"; else ko "pull: othernode not in canon/"; fi
+rm -r "$STK_CANON_PATH/othernode" "$STK_LOCAL/canon/othernode"
 if [ -f "$STK_LOCAL/canon/index.jsonl" ]; then ok "pull: global index.jsonl in canon/"; else ko "pull: canon/index.jsonl missing"; fi
 if ls "$STK_LOCAL/canon/testnode/"*/*.md >/dev/null 2>&1; then ok "pull: node records mirrored in canon/"; else ko "pull: records not in canon/"; fi
 if $PY "$H/dashboard.py" "$STK_LOCAL/canon" >/dev/null 2>&1; then ok "pull: dashboard.py runs on canon/"; else ko "pull: dashboard.py fails on canon/"; fi
@@ -1088,7 +1098,9 @@ mn bravo note --allow-unknown --session aaaa0000-0000-0000-0000-0000000000b1 --k
 mn alpha publish >/dev/null 2>&1; mn bravo publish >/dev/null 2>&1
 eq "config AA2: the index lists the two nodes" "$(jq -r .node "$MN/store/index.jsonl" | sort | paste -sd, -)" "alpha,bravo"
 mn alpha sync pull >/dev/null 2>&1
-if ls "$MN/alpha/canon/bravo/"*/*.md >/dev/null 2>&1; then ok "config AA2: pull on alpha mirrors bravo's records"; else ko "config AA2: mirror of the other node missing"; fi
+eq "config AA2: pull on alpha makes no copy of bravo's records: they are in the store" "$(ls -A "$MN/alpha/canon")|$(ls "$MN/store/bravo/"*/*.md | grep -c .)" "alpha|1"
+MNO=$(mn alpha close --session aaaa0000-0000-0000-0000-0000000000b1 --status done --allow-unknown 2>&1); rc=$?
+if [ "$rc" = 1 ] && case "$MNO" in *"a session of node bravo"*) :;; *) false;; esac && [ -z "$(find "$MN/alpha/shard" -name '*b1.md')" ]; then ok "config AA2: alpha does not write a second record for bravo's session"; else ko "config AA2: bravo's session from alpha: rc=$rc $MNO"; fi
 
 # AA3: config file that reproduces an on-host canon at a chosen path
 CF="$T/xdg-cf/session-tracker"; mkdir -p "$CF" "$T/cf"
@@ -1680,6 +1692,14 @@ printf 'naming_policy = off\nnaming_map = %s/ac-nope.yaml\n' "$T" > "$T/xdg-ac-e
 if [ "$ACRC" -eq 0 ] && has "$ACOUT" "warn   naming_map: declared but missing"; then ok "doctor AC4: declared map missing with naming_policy=off is only a warn"; else ko "doctor AC4: off + missing map: rc=$ACRC"; fi
 printf 'hook_tmux_tab = on\nnaming_policy = off\n' > "$T/xdg-ac-err/session-tracker/config"; acdoc "$T/xdg-ac-err"
 if [ "$ACRC" -eq 0 ] && has "$ACOUT" "warn   hook_tmux_tab: on with naming_policy=off"; then ok "doctor AC4: tmux window on without naming -> warn"; else ko "doctor AC4: tmux+off: rc=$ACRC"; fi
+# a whole canon left in canon/ with canon_mode=local (issue 8): said, never deleted; not when that folder is the canon itself, or with ssh
+mkdir -p "$T/ac-doc/canon/testnode"; acdoc "$T/xdg-none"; ACL="warn   mirror: $T/ac-doc/canon has a copy of a whole canon"
+if has "$ACOUT" "mirror:"; then ko "doctor AC4: the slice of the node alone is reported"; else ok "doctor AC4: canon/ with the node's slice alone is not reported"; fi
+echo '{}' > "$T/ac-doc/canon/index.jsonl"; acdoc "$T/xdg-none"
+if [ "$ACRC" -eq 0 ] && has "$ACOUT" "$ACL"; then ok "doctor AC4: a mirror that nothing reads with canon_mode=local -> warn"; else ko "doctor AC4: mirror: rc=$ACRC $(printf '%s' "$ACOUT" | grep mirror:)"; fi
+for i in "$T/ac-doc/canon" "$T/ac-doc/canon/store"; do acdoc "$T/xdg-none" STK_CANON_PATH="$i"; if has "$ACOUT" "mirror:"; then ko "doctor AC4: advises to delete the canon ${i#"$T"}"; else ok "doctor AC4: a canon at ${i#"$T"} is not taken for a mirror"; fi; done
+acdoc "$T/xdg-none" STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH=/srv/s; if has "$ACOUT" "mirror:"; then ko "doctor AC4: the mirror of ssh is reported"; else ok "doctor AC4: the mirror of ssh is not reported"; fi
+rm -r "$T/ac-doc/canon"
 if ABENV XDG_CONFIG_HOME="$T/xdg-none" bash "$STK" doctor extra >/dev/null 2>&1; then ko "doctor AC4: accepts arguments"; else ok "doctor AC4: rejects arguments"; fi
 
 # AC5: stk init writes the config (keys passed active, the others commented out with the default), does not overwrite without --force, rejects out-of-domain values and relative paths
@@ -1949,7 +1969,7 @@ kill "$AD5P" 2>/dev/null
 echo "== AE: where reads the store index in local mode and requires a declared map; scan, merge.py and the lock refuse relative paths; doctor validates the slug and reports a relative data_dir once; the hook says when the naming context is degraded =="
 AE=eeee0000-0000-0000-0000-0000000000
 # AE1: canon_mode=local, no --index: the cluster comes from <store>/index.jsonl, not from the
-# mirror canon/ (one round behind after `sync both`). The mirror holds a canary row on another node:
+# mirror canon/ (what an earlier canon_mode=ssh or version left). The mirror holds a canary row on another node:
 # if where read it, the candidate would be that node.
 mkdir -p "$T/ae-local/store" "$T/ae-local/canon"; cp "$WNM" "$T/ae-local/naming-map.yaml"
 printf '{"session_id":"ae-store-1","node":"alpha","project_path":"/home/u/code/acme-site","name":"acme-deploy-setup","name_source":"user","class":"task","status":"active","tags":["acme"],"last_activity_at":"2026-06-20T10:00:00Z","dormancy_risk":"low"}\n' > "$T/ae-local/store/index.jsonl"
@@ -2079,10 +2099,10 @@ printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" stk - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
-# fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
+# fake rsync: a host:path operand is read by a shell, as on the host, and mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
 cat > "$T/af-bin/rsync" <<EOF
 #!/usr/bin/env bash
-args=(); for a in "\$@"; do case "\$a" in down:*) printf 'rsync %s\n' "\$*" >> "$AFLOG"; exit 255;; *:/*) args+=("$T/af-host\${a#*:}");; *) args+=("\$a");; esac; done
+args=(); for a in "\$@"; do case "\$a" in down:*) printf 'rsync %s\n' "\$*" >> "$AFLOG"; exit 255;; *:/*) eval "a=\${a#*:}"; args+=("$T/af-host\$a");; *) args+=("\$a");; esac; done
 printf 'rsync %s\n' "\$*" >> "$AFLOG"
 exec "$REAL_RSYNC" "\${args[@]}"
 EOF
@@ -2115,6 +2135,25 @@ mkmut rq "" "" ""; sedi 's/^_rq() { .*$/_rq() { printf "%s" "$1"; }/' "$T/mut-rq
 if grep -q '^_rq() { printf "%s" "$1"; }$' "$T/mut-rq/bin/stk"; then ok "mutation AF1: the copy does not quote"; else ko "mutation AF1: sed did not change _rq"; fi
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$T/mut-rq/bin/stk" sync publish >/dev/null 2>&1
 if grep -qF 'mkdir -p /srv/a b; id/testnode' "$AFLOG"; then ok "mutation AF1: without quoting the host would receive a second command (AF1 measures the quoting)"; else ko "mutation AF1: the mutant still quotes: $(grep mkdir "$AFLOG")"; fi
+# the same with the real rsync (issue 82). Who quotes the path for the host's shell, rsync or its caller, depends on the version and on
+# two variables of rsync: with RSYNC_OLD_ARGS=1 a recent one leaves it to the shell, as openrsync (macOS) and the ones before 3.2.4 do.
+# af82 <variable> <stk> [<name>]: a publish, then the pull of another staging, on a canon whose name has a space and a `$`; next to it, a folder that has
+# the name before the space. -> exit codes|the record on the canon|the record and the map in the other staging|files of the folder in the mirrors
+af82(){ local r="$T/af82"; local q="$r/${3:-x can\$on}" a b
+  rm -rf "$r"; mkdir -p "$q/othernode" "$r/x/testnode"; printf 'contexts: {foo-repo: foo}\n' > "$q/naming-map.yaml"; touch "$r/x/other.txt" "$r/x/testnode/other.txt"
+  af82s(){ local d="$1"; shift; af "${ONHOST[@]}" "$AF82V" STK_LOCAL="$r/$d" STK_CANON_PATH="$q" bash "$AF82S" "$@" >/dev/null 2>&1; }
+  AF82V="$1"; AF82S="$2"; af82s one note --session "${AF}01" --allow-unknown --kind past "af82"; af82s one sync publish; a=$?; af82s two sync pull; b=$?
+  printf '%s,%s|%s|%s,%s|%s' "$a" "$b" "$(ls "$q"/testnode/*/ 2>/dev/null | grep -c md)" "$(ls "$r"/two/shard/*/ 2>/dev/null | grep -c md)" "$(ls "$r/two" | grep -c map)" "$(find "$r/one" "$r/two" -name other.txt | grep -q . && echo some || echo none)"; }
+for i in RSYNC_OLD_ARGS=1 RSYNC_OLD_ARGS=0 RSYNC_PROTECT_ARGS=1; do eq "quote AF1: publish and pull with a space in canon_path, $i in the environment" "$(af82 "$i" "$STK")" "0,0|1|1,1|none"; done
+eq "quote AF1: ... with a quote and an accent, LC_ALL=C and the sh of this host" "$(af82 LC_ALL=C "$STK" "it's caffè")" "0,0|1|1,1|none"
+mkmut rq1 "" "" ""; sedi 's/^_rq1() { .*$/_rq1() { printf %q "$1"; }/' "$T/mut-rq1/bin/stk"
+if [ "$(sh -c "printf %s \$'a'")" = a ]; then skip "mutation AF1: %q alone (sh reads \$'...' here)"; else ko1=$(af82 LC_ALL=C "$T/mut-rq1/bin/stk" "it's caffè"); if [ "$ko1" != "0,0|1|1,1|none" ]; then ok "mutation AF1: with %q alone the path does not reach such a shell"; else ko "mutation AF1: %q alone passes"; fi; fi
+mkmut rq82 "" "" ""; sedi 's/^_canon_remote() { .*$/_canon_remote() { printf "%s:%s" "$STK_CANON_HOST" "$1"; }/' "$T/mut-rq82/bin/stk"
+eq "mutation AF1: with the path as it is, an rsync that leaves it to the shell fails" "$(af82 RSYNC_OLD_ARGS=1 "$T/mut-rq82/bin/stk")" "1,1|0|0,0|some"
+mkmut env82 "" "" ""; sedi 's/ RSYNC_OLD_ARGS=1 RSYNC_PROTECT_ARGS=0 "$@"/ "$@"/' "$T/mut-env82/bin/stk"
+if rsync --help 2>&1 | grep -q -e --old-args; then
+    eq "mutation AF1: without the two variables an rsync that quotes by itself quotes twice" "$(af82 RSYNC_OLD_ARGS=0 "$T/mut-env82/bin/stk")" "1,1|0|0,0|none"
+else skip "mutation AF1: quoted twice (this rsync does not quote)"; fi
 # AF2: the -u alias is also the remote STK_NODE inside the command string: the slug lexicon keeps it one word
 : > "$AFLOG"; AFERR=$(af bash "$STK" -u 'alias; id' scan 2>&1 >/dev/null); AFRC=$?
 if [ "$AFRC" -ne 0 ] && has "$AFERR" "is not a node slug" && [ ! -s "$AFLOG" ]; then ok "alias AF2: -u with an alias outside the slug lexicon stops before any ssh"; else ko "alias AF2: rc=$AFRC $AFERR log=$(cat "$AFLOG")"; fi
@@ -2326,6 +2365,7 @@ cp "$T/ag-shard.jsonl" "$AGN/events/ab/$AG1.jsonl"; ag new publish --no-push >/d
 # AG5: pull and publish do not carry the shards through the staging
 ag new sync pull >/dev/null 2>&1
 if [ ! -e "$T/ag-new/local/shard/events" ]; then ok "events AG5: pull does not bring the shards into the staging"; else ko "events AG5: shards in the staging"; fi
+AGENV "${ONHOST[@]}" STK_LOCAL="$T/ag-new/local" STK_CANON_PATH="$T/ag-new/repo/store" bash "$STK" sync pull >/dev/null 2>&1
 if [ -f "$T/ag-new/local/canon/testnode/events/ab/$AG1.jsonl" ]; then ok "events AG5: the read-only mirror has them"; else ko "events AG5: shards missing in the mirror"; fi
 mkdir -p "$T/ag-new/local/shard/events/ab"; printf 'stale\n' > "$T/ag-new/local/shard/events/ab/$AG1.jsonl"; ag new sync publish >/dev/null 2>&1
 if grep -q stale "$AGN/events/ab/$AG1.jsonl"; then ko "events AG5: a stale shard in the staging overwrote the canon"; else ok "events AG5: a stale shard in the staging does not reach the canon"; fi
@@ -2603,7 +2643,7 @@ AIM=${AIQ//| tostring/}; ai6 "$AIM"
 eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
 echo "== AK: --session takes a whole id or a unique prefix; an unknown or ambiguous one is refused and writes nothing (issue 9) =="
-AK="$T/ak"; AKP="$AK/claude/projects/-x-foo-repo"; AKS="$AK/local/shard"; AKM="$AK/local/canon"
+AK="$T/ak"; AKP="$AK/claude/projects/-x-foo-repo"; AKS="$AK/local/shard"; AKM="$AK/canon"   # with canon_mode=local, the default, the canon is searched itself; the mirror of ssh at the end
 mkdir -p "$AKP" "$AK/claude/sessions" "$AKS/_unindexed" "$AKS/-rec" "$AKM/testnode/-m" "$AKM/testnode/_unindexed" "$AKM/other/-m" "$AK/map"
 printf 'contexts:\n  foo-repo: foo\n' > "$AK/map/naming-map.yaml"
 akenv(){ env -u CLAUDE_CODE_SESSION_ID STK_LOCAL="$AK/local" CLAUDE_DIR="$AK/claude" STK_CANON_PATH="$AK/canon" XDG_CONFIG_HOME="$T/ak-xdg" STK_NAMING_MAP="$AK/map/naming-map.yaml" STK_NAMING_POLICY=error "$@"; }
@@ -2615,7 +2655,7 @@ aksnap(){ (cd "$AKS" && find . -type f | LC_ALL=C sort | while IFS= read -r f; d
 akev(){ jq -r --arg s "$1" --arg e "$2" 'select(.session_id==$s and .event==$e)|.session_id' "$AKS/events.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 A1=aa110000-0000-0000-0000-000000000001; aktr "$A1"                               # transcript
 B1=bb110000-0000-0000-0000-000000000001; akrec "$AKS/_unindexed/$B1.md"           # staging, _unindexed only
-C1=cc110000-0000-0000-0000-000000000001; akrec "$AKM/testnode/-m/$C1.md"          # canon mirror only
+C1=cc110000-0000-0000-0000-000000000001; akrec "$AKM/testnode/-m/$C1.md"          # canon only
 D1=dd110000-0000-0000-0000-000000000001; aktr "$D1"; akrec "$AKS/-rec/$D1.md"; akrec "$AKM/other/-m/$D1.md"   # one id, three places
 for i in 1 2 3 4 5 6 7; do aktr "ee110000-0000-0000-0000-00000000000$i"; done       # ambiguous
 mkdir -p "$AKP/$A1/subagents"; : > "$AKP/$A1/subagents/agent-fe01.jsonl"; : > "$AKP/agent-fd01.jsonl"
@@ -2625,7 +2665,7 @@ akrefused(){ # <label> <message> <args...>
     local label="$1" msg="$2"; shift 2; akrun "$@"
     if [ "$AKRC" = 1 ] && has "$AKO" "$msg" && [ "$(aksnap)" = "$AK0" ]; then ok "AK refused: $label"; else ko "AK refused: $label (rc=$AKRC: $AKO)"; fi; }
 akrefused "close, unknown id"  "no session '2222'" close --session 2222 --status done
-akrefused "unknown id, the hint names the pull" "run stk sync pull and retry" close --session 2222 --status done
+akrefused "unknown id, the hint names the flag" "(--allow-unknown creates" close --session 2222 --status done
 akrefused "note, unknown id"   "no session 'zzz'"  note --session zzz --kind intent x
 akrefused "branch, unknown id" "no session '2222'" branch --session 2222 --name t
 akrefused "link, unknown pilot" "no session '2222'" link --pilot 2222 --piloted other:x
@@ -2721,7 +2761,7 @@ if [ "$AKRC" = 0 ] && has "$AKO" "testnode:$J1"; then ok "AK: leftover stubs do 
 aktr "12ab0000-0000-0000-0000-000000000002"; AK0=$(aksnap)
 akrefused "a stub that begins two sessions is the ambiguous case" "2 sessions start with it" close --session 12ab0000 --status done
 
-# the mirror: this node's part counts, a session that only another node has is refused
+# the canon: this node's part counts, a session that only another node has is refused
 O1=34cd0000-0000-0000-0000-000000000001; akrec "$AKM/other/-m/$O1.md"; AK0=$(aksnap)
 akrefused "another node's session, whole id" "a session of node other" close --session "$O1" --status done
 akrefused "another node's session, prefix and --allow-unknown" "stk -u other" note --session 34cd --allow-unknown --kind intent x
@@ -2768,14 +2808,14 @@ AKSTK=""; rm -f "$AKS"/*/agent-fd01.md
 mkdir -p "$T/ak-find"; printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$T/ak-find.log" "$(command -v find)" > "$T/ak-find/find"; chmod +x "$T/ak-find/find"
 akrec "$AKM/testnode/-m/9a000000-0000-0000-0000-000000000003.md"; akrec "$AKS/-rec/9a000000-0000-0000-0000-000000000002.md"; aktr 9a000000-0000-0000-0000-000000000001
 aklisted(){ : > "$T/ak-find.log"; AKO=$(akenv env PATH="$T/ak-find:$PATH" bash "${AKSTK:-$STK}" note --session "$1" --kind past x 2>&1); wc -l < "$T/ak-find.log" | tr -d ' '; }
-for pair in "1:transcript" "2:staging record" "3:mirror record"; do
+for pair in "1:transcript" "2:staging record" "3:canon record"; do
     eq "AK: whole id of a ${pair#*:}, no listing" "$(aklisted "9a000000-0000-0000-0000-00000000000${pair%%:*}")" "0"
 done
 if [ "$(aklisted 9a000000-0000-0000-0000-000000000001)" = 0 ] && [ "$(aklisted ff11)" != 0 ]; then ok "AK: control, a prefix does list the tree"; else ko "AK: the fake find does not see the listing"; fi
 akfast(){ rm -f "$AKS"/*/"9a000000-0000-0000-0000-00000000000$3.md"; [ "$3" != 2 ] || akrec "$AKS/-rec/9a000000-0000-0000-0000-000000000002.md"; akmut "$1" "$2" 'true'; if [ "$(aklisted "9a000000-0000-0000-0000-00000000000$3")" != 0 ]; then ok "mutation AK: without the $1 lookup the whole id lists the tree"; else ko "mutation AK: $1 lookup mutant does not list"; fi; AKSTK=""; }
 akfast transcript '_sid_transcript "$typed" && return 0' 1
 akfast staging 'for f in "$SHARD"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done' 2
-akfast mirror 'for f in "$STK_LOCAL/canon/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done' 3
+akfast canon 'for f in "$CANON/$node"/*/"$typed".md; do [[ -f "$f" && "${f%/*}" != */_unindexed ]] && return 0; done' 3
 
 # an id with a newline is not a session id, even with a record by that name (the old code could write one)
 NL=$'nl1\nnl2'; akrec "$AKS/-rec/$NL.md"; AK0=$(aksnap)
@@ -2785,18 +2825,28 @@ akrun link --pilot "$NL" --piloted other:x
 eq "mutation AK: without the newline refusal the id goes into the log" "$AKRC" "0"
 AKSTK=""; rm "$AKS/-rec/$NL.md"
 
-# symlinked folders are listed too: projects, staging, mirror
+# symlinked folders are listed too: projects, staging, canon
 akln(){ mkdir -p "$T/ak-ln/$1"; ln -s "$T/ak-ln/$1" "$2"; }
 akln p "$AK/claude/projects/-ln"; akln s "$AKS/-ln"; akln m "$AKM/testnode/-ln"
 printf '{"type":"user","cwd":"/ln","uuid":"u1"}\n' > "$T/ak-ln/p/c1000000-0000-0000-0000-000000000001.jsonl"
 akrec "$AKS/-ln/c2000000-0000-0000-0000-000000000001.md"; akrec "$AKM/testnode/-ln/c3000000-0000-0000-0000-000000000001.md"
-for pair in 'c1:projects:find -L "$CLAUDE_DIR/projects/"' 'c2:staging:find -L "$SHARD/"' 'c3:mirror:find -L "$STK_LOCAL/canon/"'; do
+for pair in 'c1:projects:find -L "$CLAUDE_DIR/projects/"' 'c2:staging:find -L "$SHARD/"' 'c3:canon:find -L "$CANON/"'; do
     pre=${pair%%:*}; rest=${pair#*:}; find_l=${rest#*:}; where=${rest%%:*}
     AKSTK=""; AK0=$(aksnap); akmut "ln-$pre" "$find_l" "find ${find_l#find -L }"
     akrefused "mutation, without -L a symlinked $where folder is not listed" "no session '$pre'" note --session "$pre" --kind past x
     AKSTK=""; akrun note --session "$pre" --kind past x
     if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pre}000000-"; then ok "AK: a prefix reaches a symlinked $where folder"; else ko "AK: symlinked $where: $AKO"; fi
 done
+
+# canon_mode=ssh: the same places in the mirror, and the pull as the hint
+mv "$AK/canon" "$AK/local/canon"; AK0=$(aksnap)
+akssh(){ akrefused "$@"; }; akenv0=$(declare -f akenv); eval "$(declare -f akenv | sed '1s/akenv/akenvl/')"; akenv(){ akenvl env STK_CANON_MODE=ssh STK_CANON_HOST=h.invalid "$@"; }
+akssh "ssh: another node's session, from the mirror" "a session of node other" note --session 34cd --allow-unknown --kind intent x
+akssh "ssh: unknown id, the hint names the pull" "run stk sync pull and retry" close --session 2222x --status done
+akrun note --session c3 --kind past x; if [ "$AKRC" = 0 ] && has "$AKO" "testnode:c3000000-"; then ok "AK ssh: a prefix of a record of this node, from the mirror"; else ko "AK ssh: prefix: $AKO"; fi
+# issue 8: with canon_mode=local a mirror is not read: what it alone has is unknown
+eval "$akenv0"; akrun close --session 34cd --status done; if [ "$AKRC" = 1 ] && has "$AKO" "no session '34cd'"; then ok "AK: with canon_mode=local a leftover mirror is not searched"; else ko "AK: leftover mirror: $AKO"; fi
+mv "$AK/local/canon" "$AK/canon"
 
 # the hook's note command: the id comes from the harness, the shell may not find its transcript
 AKH=bc000000-0000-0000-0000-000000000001
@@ -2836,7 +2886,7 @@ N2=ad000000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$N2.md"; akrec "$AKM/o
 akmut heretr '    _sid_transcript "$sid" && return 0
 ' ''
 AK0=$(aksnap); akrefused "mutation, a node check that ignores the transcript" "a session of node other" note --session ac00 --kind past x
-AKSTK=""; akmut herest 'for f in "$SHARD"/*/"$sid".md "$STK_LOCAL' 'for f in "$STK_LOCAL'
+AKSTK=""; akmut herest 'for f in "$SHARD"/*/"$sid".md "$CANON' 'for f in "$CANON'
 akrefused "mutation, a node check that ignores the staging record" "a session of node other" note --session ad00 --kind past x
 AKSTK=""
 for pair in "ac00:$N1:transcript" "ad00:$N2:staging record"; do
@@ -3336,7 +3386,7 @@ wait "$ANPID"; eq "index AN6: ... then the whole new one, with the same mode and
 anidx 60; { kill -9 "$(cat "$AN/ready")"; wait "$ANPID"; } 2>/dev/null
 eq "index AN6: a reindex killed midway leaves the index whole" "$(ansee)|$(antmp)" "an-i1 an-i2 an-i3 an-i4 |1"
 anrepo bash "$STK" publish --no-push >/dev/null 2>&1; eq "index AN6: ... and publish neither commits nor indexes the file it left" "$(git -C "$AN/repo" ls-files | grep -c tmp)|$(git -C "$AN/repo" status --short | grep -c .)|$(ansee)" "0|0|an-i1 an-i2 an-i3 an-i4 "
-anrepo bash "$STK" sync pull >/dev/null; eq "index AN6: ... nor does pull copy it into the mirror" "$(ls -A "$AN/local/canon" | grep -c 'tmp$')|$(jq -s length "$AN/local/canon/index.jsonl")" "0|4"
+anrepo "${ONHOST[@]}" bash "$STK" sync pull >/dev/null; eq "index AN6: ... nor does pull copy it into the mirror" "$(ls -A "$AN/local/canon" | grep -c 'tmp$')|$(jq -s length "$AN/local/canon/index.jsonl")" "0|4"
 ANG=$($PY -c 'import os; print(next((g for g in os.getgroups() if g != os.getegid()), ""))')
 if [ -n "$ANG" ] && chgrp "$ANG" "$AN/repo/store/index.jsonl" 2>/dev/null; then anrepo bash "$STK" index >/dev/null 2>&1; eq "index AN6: a reindex keeps the group" "$($PY -c 'import os,sys; print(os.stat(sys.argv[1]).st_gid)' "$AN/repo/store/index.jsonl")" "$ANG"; else skip "index AN6: the group (this account has one only)"; fi
 rm -f "$AN/repo/store"/index.jsonl.*.tmp; STK_TEST_FAIL=1 anidx 0; wait "$ANPID"; eq "index AN6: a reindex that fails exits non-zero, keeps the index and removes its file" "$?|$(ansee)|$(antmp)" "1|an-i1 an-i2 an-i3 an-i4 |0"
