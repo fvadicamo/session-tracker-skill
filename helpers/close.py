@@ -30,7 +30,7 @@ try:
     lock = stkconfig.lock_staging()   # held to the end of the process: from the read to the write
 except TimeoutError as e:
     sys.exit(f"close.py: {e}")
-# Every record that the session has, the one of md_path first: up to 2.4.0 a session that changed
+# Every record that the session has, the one of md_path first: up to 2.3.0 a session that changed
 # folder got a second one, and one left open would show a closed session among the open ones. All are
 # read before any is written.
 shard, project = os.path.split(os.path.dirname(a.md_path))

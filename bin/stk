@@ -976,7 +976,7 @@ for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
 oldest = datetime.min.replace(tzinfo=timezone.utc)
 rows = []
 for (node, sid), found in records.items():
-    # one row per session. Of two records (a session that changed folder got a second one, up to 2.4.0)
+    # one row per session. Of two records (a session that changed folder got a second one, up to 2.3.0)
     # the row is the one whose status the user set, a closed one before the others, then the last to work,
     # then the last that a pass has read; what it lacks comes from the others, and their paths stay in the row.
     found.sort(key=lambda r: (r[1].get("status_source") == "user", r[1].get("status") in ("done", "dropped", "superseded"),
@@ -1112,7 +1112,7 @@ uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[s
 # (a flat folder would rewrite a tree object with thousands of entries at every commit). A shard
 # only gains lines: a log that went backwards does not remove what is already there. Lines that only
 # the shards have (fresh clone of the store, new staging) go back into the log. The log then keeps
-# its date, or takes the one of its last event if it was missing: up to 2.4.0 `sync pull` was
+# its date, or takes the one of its last event if it was missing: up to 2.3.0 `sync pull` was
 # `rsync -u`, and a log dated now would replace the staging log of a node still on one of those, with
 # the events it has not published yet. Only events go
 # back: a shard can hold the markers of a git conflict, and the readers of the log stop at them.

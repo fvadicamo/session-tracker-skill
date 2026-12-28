@@ -242,7 +242,7 @@ def _canon_root(node):
 def record_folders(shard, node, sid, folder):
     """every folder that has a record of the session, the one to write in first: the staging's before the
     canon's, `folder` (the one of the transcript) before the others, _unindexed last. A session has one
-    record, which stays where it was first written; up to 2.4.0 it could end up with more. `_find_record`
+    record, which stays where it was first written; up to 2.3.0 it could end up with more. `_find_record`
     in bin/stk is the same for the writers in bash."""
     found = []
     for root in (shard, _canon_root(node)):

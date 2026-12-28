@@ -2236,7 +2236,7 @@ if [ "$rc" = 0 ] && [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  othe
 agrebuilt(){ agrepo "$1"; ag "$1" note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag "$1" publish --no-push >/dev/null 2>&1; rm "$T/ag-$1/repo/store/testnode/events.jsonl"
     AGENV STK_NODE=bravo STK_LOCAL="$T/ag-bravo-$1" STK_CANON_PATH="$T/ag-$1/repo/store" bash "${AGSTK:-$STK}" publish --no-push >/dev/null 2>&1
     python3 -c 'import datetime,json,os,sys; log=sys.argv[1]; at=json.loads(open(log).readlines()[-1])["ts"]; print(round(datetime.datetime.fromisoformat(at.replace("Z","+00:00")).timestamp()-os.stat(log).st_mtime))' "$T/ag-$1/repo/store/testnode/events.jsonl"; }
-eq "events AG3: a rebuilt log is dated before its last event, for a node whose pull still goes by the date (up to 2.4.0)" "$(agrebuilt m4)" "1"
+eq "events AG3: a rebuilt log is dated before its last event, for a node whose pull still goes by the date (up to 2.3.0)" "$(agrebuilt m4)" "1"
 agmut date 'os.utime(log, ns=(date, date))' 'pass'; if [ "$(AGSTK="$T/ag-mut-date/bin/stk" agrebuilt m5)" -lt 1 ]; then ok "mutation AG3: without that line it is dated now"; else ko "mutation AG3: the mutant keeps the date"; fi
 agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --allow-unknown --session "$AG1" --kind intent x >/dev/null
 printf '{"event":"note","session_id":"../../../evil"}\n' >> "$T/ag-m2/local/shard/events.jsonl"; AGSTK="$T/ag-mut-path/bin/stk" ag m2 publish --no-push >/dev/null 2>&1

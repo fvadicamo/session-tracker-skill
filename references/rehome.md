@@ -150,7 +150,7 @@ on stderr and in the `duplicates` field of the row (`references/schema.md`, "`in
 
 ## Two records for one session
 
-Up to 2.4.0 a session that changed folder got a second record. To list them:
+Up to 2.3.0 a session that changed folder got a second record. To list them:
 
 ```bash
 jq -r 'select(.duplicates) | [.node, .session_id, (.duplicates | join(" "))] | @tsv' <canon>/index.jsonl
