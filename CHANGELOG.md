@@ -67,6 +67,12 @@ All notable changes to this project are documented here. The format follows
 - A value of one word that starts with a dash is no longer taken for an option of a helper (#74): `close --summary "-fix"`
   left the session open, and `branch --register` lost the link with the parent when the title given with `/rename` was
   such a word. The guard on `close --name` and `where --intent` take one too.
+- Without network the commands that use a helper work, and the `SessionStart` hook no longer holds the start of a
+  session (#79). `uv` asks PyPI about pyyaml again every ten minutes, and with no answer `close`, `index`, `publish`, `where`,
+  `doctor` and the others ended with an error after about seven seconds. Now they go to the network only when the cache of `uv` does not have
+  what they need: on the first use, or without a Python 3.12. Where it was never downloaded and there is no network,
+  the hook does not retry: it gives up at once, or after 10 seconds instead of 45 on a network that loses the packets. The pyyaml in the cache stays the one it is: for a newer one run
+  `uv cache clean pyyaml`.
 
 ## [2.4.0] - 2026-12-28
 

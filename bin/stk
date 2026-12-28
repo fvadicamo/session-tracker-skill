@@ -877,7 +877,7 @@ _slice_fetch() {
 }
 # _slice_merge <pull|publish> [<outgoing>]
 _slice_merge() {
-    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/sync.py" "$1" "$SHARD" "$STK_LOCAL/canon/$node" "$STK_LOCAL/base" ${2:+"$2"} \
+    _py "$(_helpers_dir)/sync.py" "$1" "$SHARD" "$STK_LOCAL/canon/$node" "$STK_LOCAL/base" ${2:+"$2"} \
         || die "$1: the staging and the canon are not merged (see above)"
 }
 
@@ -1126,12 +1126,12 @@ PY
     if [[ "$STK_CANON_MODE" == local ]]; then
         mkdir -p "$STK_CANON_PATH"
         if command -v flock >/dev/null 2>&1; then
-            ( flock 9; printf '%s' "$PY" | uv run --no-project --with pyyaml --python 3.12 -q python - "$STK_CANON_PATH" ) 9>"$lock"
+            ( flock 9; printf '%s' "$PY" | _py - "$STK_CANON_PATH" ) 9>"$lock"
         else
-            printf '%s' "$PY" | uv run --no-project --with pyyaml --python 3.12 -q python - "$STK_CANON_PATH"
+            printf '%s' "$PY" | _py - "$STK_CANON_PATH"
         fi
     else
-        printf '%s' "$PY" | ssh "$STK_CANON_HOST" "flock $(_rq "$lock") uv run --no-project --with pyyaml --python 3.12 -q python - $(_rq "$STK_CANON_PATH")"
+        printf '%s' "$PY" | ssh "$STK_CANON_HOST" "flock $(_rq "$lock") sh -c '$RUN_PY' stk - $(_rq "$STK_CANON_PATH")"
     fi
 }
 
@@ -1157,7 +1157,7 @@ cmd_publish() {
     # the harness writes its cost at exit, after the closure, on a line `scan` does not see.
     # A session that cannot be measured is reported and does not stop the publish.
     _paths_check
-    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/usage.py" --shard "$SHARD" --projects "$CLAUDE_DIR/projects" \
+    _py "$(_helpers_dir)/usage.py" --shard "$SHARD" --projects "$CLAUDE_DIR/projects" \
         || echo "[stk] publish: token usage not updated for every session (see above), publishing anyway" >&2
     cmd_sync publish
     cmd_index
@@ -1414,16 +1414,16 @@ cmd_dashboard() {
         [[ "$STK_CANON_MODE" == local ]] || troot="$STK_LOCAL/canon"
         local hint="stk sync pull"; [[ "$STK_CANON_MODE" == local ]] && hint="stk index"
         [[ -f "$troot/index.jsonl" ]] || die "dashboard --triage: $troot/index.jsonl is missing (run first: $hint)"
-        uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/triage.py" "$troot"
+        _py "$helpers/triage.py" "$troot"
         return
     fi
     if [[ "$STK_CANON_MODE" == local ]]; then
-        uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/dashboard.py" "$STK_CANON_PATH"
+        _py "$helpers/dashboard.py" "$STK_CANON_PATH"
     else
         # remote stdout via ssh is not a tty: force the colour if WE are one HERE
         local fc=""
         if [[ -z "${NO_COLOR:-}" ]] && { [[ -t 1 ]] || [[ -n "${FORCE_COLOR:-}" ]]; }; then fc="FORCE_COLOR=1 "; fi
-        ssh "$STK_CANON_HOST" "${fc}uv run --no-project --with pyyaml --python 3.12 -q python - $(_rq "$STK_CANON_PATH")" < "$helpers/dashboard.py"
+        ssh "$STK_CANON_HOST" "${fc}sh -c '$RUN_PY' stk - $(_rq "$STK_CANON_PATH")" < "$helpers/dashboard.py"
     fi
 }
 
@@ -1438,6 +1438,14 @@ _helpers_dir() {
     s=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")
     printf '%s/helpers' "$(dirname "$(dirname "$s")")"
 }
+# _py <script|-> <args...>: every helper runs through here. uv asks the package index again when its answer is
+# older than ten minutes, and fails if the network does, even with pyyaml in the cache. So a first call, offline
+# and with nothing to run, asks uv whether the cache has all it takes: if it does, the helper runs offline, if not
+# (first use, no Python 3.12) uv goes to the network. The helper starts once in both cases, with its stdin whole.
+# With UV_OFFLINE already in the environment there is nothing to ask. It is a text for sh, and not only a function,
+# because `env`, `flock` and the canon host run it too; no single quotes in it, the ssh commands put it between them.
+RUN_PY='if [ -z "${UV_OFFLINE:-}" ] && uv run --offline --no-project --with pyyaml --python 3.12 -q true </dev/null >/dev/null 2>&1; then export UV_OFFLINE=1; fi; exec uv run --no-project --with pyyaml --python 3.12 -q python "$@"'
+_py() { sh -c "$RUN_PY" stk "$@"; }
 # Closes ONE sid using the shared parameters (locals of cmd_close via dynamic
 # scoping): status/tags/links/summary/name/sclass/dtarget/force/rationale/node/
 # helpers/batch. In batch (>1 sid) the open-tab guard SKIPS the sid (warn) instead
@@ -1486,7 +1494,7 @@ _close_one() {
             # there must not break the parse: with 2>&1 a ResourceWarning made jq fail, `invariant`
             # read as false, and warn wrote a wip- name). stderr is shown only when the JSON is unusable.
             # NB: not `if ! verdict=$(...); then grc=$?`: after `!` $? is the status of the `!`, always 0.
-            errf=$(mktemp); verdict=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/naming.py" check \
+            errf=$(mktemp); verdict=$(_py "$helpers/naming.py" check \
                     --cwd="${cwd:-}" --name="$name" --class="${sclass:-task}" \
                     --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} 2>"$errf") && grc=0 || grc=$?
             local vreason vrule vinvariant
@@ -1520,7 +1528,7 @@ _close_one() {
     [[ -n "$dtarget" ]] && args+=(--distill-target="$dtarget")
 
     local result
-    result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/close.py" "${args[@]}") || die "close: helper failed ($sid)"
+    result=$(_py "$helpers/close.py" "${args[@]}") || die "close: helper failed ($sid)"
 
     local prev_status; prev_status=$(jq -r '.prev_status // "unknown"' <<<"$result")
     local ts; ts=$(iso_now)
@@ -1640,7 +1648,7 @@ cmd_branch() {
         [[ -n "$title" ]] && args+=(--name="$title")
         args+=(--started-at="$RESOLVED_STARTED" --last-activity-at="$RESOLVED_LAST")
         local result
-        result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/stub.py" "${args[@]}") || die "branch --register: stub.py failed"
+        result=$(_py "$helpers/stub.py" "${args[@]}") || die "branch --register: stub.py failed"
         echo "[stk] branch --register: $sid <- forked_from $node:$parent"
         echo "$result"
         return 0
@@ -1651,7 +1659,7 @@ cmd_branch() {
     [[ -n "$name" ]] && cargs+=(--name="$name")
     if [[ ${#tags[@]} -gt 0 ]]; then for t in "${tags[@]}"; do cargs+=(--add-tag="$t"); done; fi
     local result
-    result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/close.py" "${cargs[@]}") || die "branch: trunk checkpoint failed"
+    result=$(_py "$helpers/close.py" "${cargs[@]}") || die "branch: trunk checkpoint failed"
     local prev_status; prev_status=$(jq -r '.prev_status // "unknown"' <<<"$result")
     local ts; ts=$(iso_now)
     _end_log
@@ -1723,7 +1731,7 @@ cmd_where() {
     # the caller's and is taken as is.
     local reqmap=""
     [[ -n "$STK_NAMING_MAP_DECLARED" && "$nmap" == "$STK_NAMING_MAP" ]] && reqmap="--require-map"
-    uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/where.py" \
+    _py "$helpers/where.py" \
         --node="$node" --cwd="$cwd" --session="${sid:-}" \
         --forked-from="${forked:-}" --intent="${intent:-}" \
         --index="$idx" --naming-map="$nmap" $reqmap $human
@@ -1903,7 +1911,7 @@ cmd_hygiene() {
         esac
     done
     local helpers; helpers=$(_helpers_dir)
-    uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/hygiene.py" --shard "$SHARD" $apply
+    _py "$helpers/hygiene.py" --shard "$SHARD" $apply
 }
 
 # ---- subcommand: hook -------------------------------------------------------
@@ -2006,7 +2014,8 @@ cmd_hook() {
         if [[ "$STK_NAMING_MAP" == /* ]]; then
             if command -v uv >/dev/null 2>&1; then
                 local nrc=0
-                nctx=$(uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/naming.py" context \
+                # no retries: without network and with nothing in the cache of uv, every session would start 8 seconds late
+                nctx=$(UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-0}" _py "$(_helpers_dir)/naming.py" context \
                         --cwd="$cwd" --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} \
                         --policy "$policy" --text ${wargs[@]+"${wargs[@]}"} 2>/dev/null) || nrc=$?
                 [[ $nrc -eq 0 && -n "$nctx" ]] || { nctx=""; degraded="naming-context:helper-rc=$nrc"; }
@@ -2134,7 +2143,7 @@ cmd_doctor() {
     for v in $(compgen -A variable STK_); do
         case " $STK_ENV_KEYS " in *" $v "*) ;; *) scrub+=(-u "$v");; esac
     done
-    env ${scrub[@]+"${scrub[@]}"} uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/doctor.py" --settings "$CLAUDE_DIR/settings.json" --plugins-dir "$PLUGINS_DIR" $remote
+    env ${scrub[@]+"${scrub[@]}"} sh -c "$RUN_PY" stk "$helpers/doctor.py" --settings "$CLAUDE_DIR/settings.json" --plugins-dir "$PLUGINS_DIR" $remote
 }
 
 # ---- subcommand: shim -------------------------------------------------------

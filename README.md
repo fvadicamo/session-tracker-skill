@@ -67,8 +67,8 @@ window clause.
 
 **Zero configuration works**: with no config file the tool is a single-node tracker with a local
 store under `~/.local/session-tracker/store`, it never touches git and sends no tracker data over
-the network (the only traffic is `uv`'s: pyyaml and, where no Python 3.12 is installed, a managed
-CPython 3.12 on the first run, then a periodic cache check against PyPI), and the hook
+the network (the only traffic is `uv`'s, on the first run: pyyaml and, where no Python 3.12 is
+installed, a managed CPython 3.12; from then on the commands work without network), and the hook
 only proposes a canonical name for new sessions. Everything else (a central store on another
 host, commits of the store, placement checks, the intent question) is opt-in.
 
@@ -261,6 +261,7 @@ stk branch --current --name <trunk-name> --child <child-name>
 stk sync pull                                                    # 1) align
 stk scan --since 7d > "${STK_LOCAL:-$HOME/.local/session-tracker}/manifest.jsonl"   # 2) delta new/changed: stdout, and merge reads <data_dir>/manifest.jsonl
 # 3) LLM extraction (subagent: a small model, low effort) -> digests.jsonl, then:
+#    (without network: UV_OFFLINE=1 in front of it)
 uv run --no-project --with pyyaml --python 3.12 python "$(dirname "$(stk shim resolve)")/../helpers/merge.py" digests.jsonl
 stk publish                                                      # 4) publish + index (+ commit + push with canon_git=auto)
 ```

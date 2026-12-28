@@ -59,7 +59,8 @@ fmhas(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split
 fmget_forked(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);f=d.get('forked_from') or {};print(f.get('session_id',''))" "$1"; }
 
 echo "== UV: the suite does not depend on the network once it has started (issue 78) =="
-# an index of ours, whose answers expire at once: it serves one package until the cache has it, then it is gone
+# an index of ours, whose answers expire at once: it serves two packages until the cache has them, then it is gone.
+# One is empty, the other is the pure Python part of the real pyyaml, for the commands of stk (UV2)
 UV="$T/uv"; mkdir -p "$UV"; cat > "$UV/index.py" <<'PYX'
 import http.server, io, signal, socketserver, sys, zipfile
 signal.alarm(120)   # it does not outlive a suite that is interrupted
@@ -67,10 +68,11 @@ b = io.BytesIO(); d = "stkprobe-1.0.dist-info/"
 with zipfile.ZipFile(b, "w") as z:
     z.writestr("stkprobe.py", ""); z.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: stkprobe\nVersion: 1.0\n")
     z.writestr(d + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"); z.writestr(d + "RECORD", "")
-page = b'<a href="/stkprobe-1.0-py3-none-any.whl">stkprobe-1.0-py3-none-any.whl</a>'
+files = {"/stkprobe-1.0-py3-none-any.whl": b.getvalue(), "/pyyaml-9.0-py3-none-any.whl": open(sys.argv[2], "rb").read()}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        whl = self.path.endswith(".whl"); body = b.getvalue() if whl else page
+        whl = self.path in files; f = next((f for f in files if self.path.startswith("/simple" + f.split("-")[0])), "")
+        body = files[self.path] if whl else f'<a href="{f}">{f[1:]}</a>'.encode()
         self.send_response(200); self.send_header("Content-Type", "application/octet-stream" if whl else "text/html")
         self.send_header("Cache-Control", "max-age=0"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     do_HEAD = do_GET
@@ -78,15 +80,58 @@ class H(http.server.BaseHTTPRequestHandler):
 # not HTTPServer: before it listens it looks up the name of the host, and where that is slow the port comes too late
 s = socketserver.TCPServer(("127.0.0.1", 0), H); open(sys.argv[1], "w").write(str(s.server_address[1])); s.serve_forever()
 PYX
-python3 "$UV/index.py" "$UV/port" & UVPID=$!
+$PY - "$UV/pyyaml.whl" <<'PYX' || ko "uv UV2: the package of the test was not built"
+import glob, os, sys, yaml, zipfile
+d = "pyyaml-9.0.dist-info/"
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for f in glob.glob(os.path.dirname(yaml.__file__) + "/*.py"): z.write(f, "yaml/" + os.path.basename(f))
+    z.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: pyyaml\nVersion: 9.0\n"); z.writestr(d + "RECORD", "")
+    z.writestr(d + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+PYX
+python3 "$UV/index.py" "$UV/port" "$UV/pyyaml.whl" & UVPID=$!
 for _ in {1..300}; do [ -s "$UV/port" ] && break; sleep 0.1; done
 [ -s "$UV/port" ] || ko "uv UV1: the index of the test did not start in 30 seconds"
 uvprobe(){ env ${1+"$@"} UV_CACHE_DIR="$UV/cache" UV_HTTP_RETRIES=0 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 uv run --no-project --with stkprobe \
   --default-index "http://127.0.0.1:$(cat "$UV/port")/simple" --python 3.12 -q python -c 'import stkprobe' 2>"$UV/err"; }
 if uvprobe -u UV_OFFLINE; then ok "uv UV1: control, with the index up the package arrives"; else ko "uv UV1: control: $(cat "$UV/err")"; fi
+# UV2 (issue 79): the commands of stk use the network only for what the cache of uv does not have. The uv of the test
+# writes down each call, with the retries it was given; $UVC is the cache, $UVSTK the stk under test
+mkdir -p "$UV/bin"; printf '#!/bin/sh\necho "retries=${UV_HTTP_RETRIES:-} $*" >> "%s/calls"\nexec "%s" "$@"\n' "$UV" "$(command -v uv)" > "$UV/bin/uv"; chmod +x "$UV/bin/uv"
+uvstk(){ : > "$UV/calls"; env -u UV_OFFLINE -u UV_HTTP_RETRIES -u UV_INDEX -u UV_EXTRA_INDEX_URL ${UVENV:-UVENV=} PATH="$UV/bin:$PATH" UV_CACHE_DIR="$UV/$UVC" UV_DEFAULT_INDEX="http://127.0.0.1:$(cat "$UV/port")/simple" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 \
+  STK_LOCAL="$UV/local" STK_CANON_PATH="$UV/canon" STK_NAMING_POLICY=warn bash "${UVSTK:-$STK}" "$@" 2>"$UV/err"; }
+uvclose(){ uvstk close --session "$1" --allow-unknown --status done >/dev/null; }
+uvstarts(){ grep -c -- '-q python ' "$UV/calls"; }   # how many times a helper was started
+UVC=c-close; if uvclose uv1 && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: first use, with nothing in the cache the package is downloaded and the helper starts once"; else ko "uv UV2: first use: $(cat "$UV/calls" "$UV/err")"; fi
+# the program of index arrives on stdin: the call that asks uv about the cache must not eat it
+UVC=c-index; uvclose uv1; uvstk sync publish >/dev/null; UVC=c-index2; if uvstk index >/dev/null && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: first use, index gets its program whole"; else ko "uv UV2: first use, index: $(cat "$UV/calls" "$UV/err")"; fi
+eq "uv UV2: first use, index wrote its row" "$(jq -r .session_id "$UV/canon/index.jsonl")" "uv1"
 kill "$UVPID"; wait "$UVPID" 2>/dev/null; sleep 1.5   # max-age counts whole seconds
 if uvprobe; then ok "uv UV1: an expired answer and an index that is down do not stop a command"; else ko "uv UV1: $(cat "$UV/err")"; fi
 if uvprobe -u UV_OFFLINE; then ko "mutation UV1: uv did not ask the index, UV1 measures nothing"; else ok "mutation UV1: without UV_OFFLINE the same command fails"; fi
+uvhook(){ printf '{"session_id":"uvh","source":"startup","cwd":"/x"}' | uvstk hook | jq -r '.hookSpecificOutput.additionalContext // empty'; }
+UVC=c-close
+if uvclose uv2 && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: an expired answer and an index that is down do not stop close"; else ko "uv UV2: close without network: $(cat "$UV/err")"; fi
+if uvstk index >/dev/null && uvstk where --cwd /x --node testnode >/dev/null && uvstk hygiene >/dev/null; then ok "uv UV2: nor index, where and hygiene"; else ko "uv UV2: without network: $(cat "$UV/err")"; fi
+uvstk doctor >"$UV/doctor"; if grep -q '^ok ' "$UV/doctor"; then ok "uv UV2: nor doctor"; else ko "uv UV2: doctor without network: $(cat "$UV/err")"; fi
+UVO=$(uvhook); if [[ "$UVO" == *"Naming context"* && "$UVO" != *"NOT resolved"* ]]; then ok "uv UV2: nor the hook, which reads the naming map"; else ko "uv UV2: hook without network: $UVO"; fi
+# index and dashboard on the canon host: a fake ssh runs here the command it is given, as the shell of the host would
+printf '#!/bin/sh\nshift\nexec sh -c "$*"\n' > "$UV/bin/ssh"; printf '#!/bin/sh\nshift\nexec "$@"\n' > "$UV/bin/flock"; chmod +x "$UV/bin/ssh" "$UV/bin/flock"
+UVENV="STK_CANON_MODE=ssh STK_CANON_HOST=hubx"; rm "$UV/canon/index.jsonl"
+if uvstk index >/dev/null && [ "$(jq -r .session_id "$UV/canon/index.jsonl")" = uv1 ] && uvstk dashboard >/dev/null; then ok "uv UV2: nor index and dashboard on the canon host"; else ko "uv UV2: on the canon host: $(cat "$UV/err")"; fi; unset UVENV
+# a helper that ends with an error is not started again: the error is its own, not a package that is missing
+mkdir -p "$UV/local/shard/_unindexed"; echo 'no frontmatter' > "$UV/local/shard/_unindexed/uv3.md"
+if uvclose uv3; then ko "uv UV2: close accepted a record without frontmatter, the check measures nothing"; else eq "uv UV2: a helper that fails runs once" "$(uvstarts)" 1; fi
+# never downloaded and no network: a command says why, the hook does not hold the session for the retries of uv
+UVC=c-none; if uvclose uv4; then ko "uv UV2: close worked with nothing in the cache and no index"; elif grep -q pyyaml "$UV/err"; then ok "uv UV2: with nothing in the cache close fails, and the error names the package"; else ko "uv UV2: nothing in the cache: $(cat "$UV/err")"; fi
+UVO=$(uvhook); if [[ "$UVO" == *"NOT resolved"* ]] && grep -q '^retries=0 .*-q python ' "$UV/calls"; then ok "uv UV2: there the hook injects the rest, and uv does not retry"; else ko "uv UV2: hook, nothing in the cache: $(cat "$UV/calls")"; fi
+UVENV=UV_HTTP_RETRIES=1; uvhook >/dev/null; if grep -q '^retries=1 .*-q python ' "$UV/calls"; then ok "uv UV2: the hook leaves a UV_HTTP_RETRIES of the user as it is"; else ko "uv UV2: UV_HTTP_RETRIES: $(cat "$UV/calls")"; fi; unset UVENV
+mkdir -p "$UV/mut/bin"; ln -s "$(cd "$H" && pwd)" "$UV/mut/helpers"; sed "s/^RUN_PY='if .*; fi; exec/RUN_PY='exec/" "$STK" > "$UV/mut/bin/stk"
+if cmp -s "$STK" "$UV/mut/bin/stk"; then ko "mutation UV2: sed changed nothing"; fi
+# every command that needs pyyaml goes through RUN_PY: a call to uv of its own would work here and fail without network
+uvown(){ grep -n 'uv run .*--with pyyaml' "$1" | grep -v ":RUN_PY='"; }
+if [ "$(grep -c "^RUN_PY='.*uv run .*--with pyyaml" "$STK")" = 1 ] && ! uvown "$STK"; then ok "uv UV2: no command calls uv on its own"; else ko "uv UV2: calls to uv outside RUN_PY: $(uvown "$STK")"; fi
+sed 's/^    _py "$helpers\/hygiene.py"/    uv run --no-project --with pyyaml python "$helpers\/hygiene.py"/' "$STK" > "$UV/mut/own"; if uvown "$UV/mut/own" >/dev/null; then ok "mutation UV2: such a call is seen"; else ko "mutation UV2: a call to uv outside RUN_PY is not seen"; fi
+UVC=c-close; UVSTK="$UV/mut/bin/stk"; UVENV=UV_HTTP_RETRIES=0; if uvclose uv5; then ko "mutation UV2: without the question to the cache close still works, UV2 measures nothing"; else ok "mutation UV2: without the question to the cache close fails"; fi; unset UVSTK UVENV
 
 echo "== A: scan captures custom_title (custom-title > ai-title > null) =="
 EPA="-pa"; mkdir -p "$CLAUDE_DIR/projects/$EPA"
@@ -1003,7 +1048,7 @@ echo "== AA: node config (zero-config, file, precedence, canon_mode, canon_git, 
 # is measured on the log and not on a string in the output.
 FAKEBIN="$T/fakebin"; SSHLOG="$T/ssh.log"; mkdir -p "$FAKEBIN"; : > "$SSHLOG"
 REAL_RSYNC=$(command -v rsync)
-printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" python - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
+printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" stk - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
 printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *:*) printf "rsync %%s\\n" "$*" >> "%s"; exit 0;; esac; done\nexec "%s" "$@"\n' "$SSHLOG" "$REAL_RSYNC" > "$FAKEBIN/rsync"
 chmod +x "$FAKEBIN/ssh" "$FAKEBIN/rsync"
 PATH="$FAKEBIN:$PATH" ssh canary-host true
@@ -1166,19 +1211,19 @@ t2 sync publish >/dev/null 2>&1
 if grep -q '^ssh hubx mkdir -p /srv/sessions/testnode$' "$SSHLOG"; then ok "config AA8: sync publish creates the node folder on the host"; else ko "config AA8: remote mkdir missing"; fi
 if grep -q '^rsync -aI .*/t2/outgoing/ hubx:/srv/sessions/testnode/$' "$SSHLOG"; then ok "config AA8: sync publish rsync to the host"; else ko "config AA8: rsync to the host missing"; fi
 : > "$SSHLOG"; t2 index >/dev/null 2>&1
-if grep -q '^ssh hubx flock /srv/sessions/.stk.lock uv run .* python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: index runs on the host under lock"; else ko "config AA8: remote index missing: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock /srv/sessions/.stk.lock sh -c .*uv run .* stk - /srv/sessions$' "$SSHLOG"; then ok "config AA8: index runs on the host under lock"; else ko "config AA8: remote index missing: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 publish --no-push >/dev/null 2>&1
 if grep -q "^ssh hubx flock /srv/sessions/.stk.lock bash -s -- /srv/sessions .* 0$" "$SSHLOG"; then ok "config AA8: publish commits on the host (canon_git=auto) and --no-push reaches the host"; else ko "config AA8: remote commit missing or --no-push lost: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 publish >/dev/null 2>&1
 if grep -q "^ssh hubx flock /srv/sessions/.stk.lock bash -s -- /srv/sessions .* 1$" "$SSHLOG"; then ok "config AA8: without --no-push the host gets the push"; else ko "config AA8: push not requested from the host: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; AAENV STK_LOCAL="$T/t2" STK_CANON_GIT=off XDG_CONFIG_HOME="$T/xdg-t2" bash "$STK" publish >/dev/null 2>&1
-if grep -q '^ssh hubx flock /srv/sessions/.stk.lock uv run' "$SSHLOG" && ! grep -q 'bash -s --' "$SSHLOG"; then ok "config AA8: canon_git=off in ssh: index on the host, no git"; else ko "config AA8: off in ssh touched git or skipped the index: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock /srv/sessions/.stk.lock sh -c .*uv run' "$SSHLOG" && ! grep -q 'bash -s --' "$SSHLOG"; then ok "config AA8: canon_git=off in ssh: index on the host, no git"; else ko "config AA8: off in ssh touched git or skipped the index: $(cat "$SSHLOG")"; fi
 # `~/` in canon_path with ssh stays literal: it is the HOST's home that must expand it
 mkdir -p "$T/xdg-t3/session-tracker"; printf 'canon_mode = ssh\ncanon_host = hubx\ncanon_path = ~/sessions\n' > "$T/xdg-t3/session-tracker/config"
 : > "$SSHLOG"; AAENV STK_LOCAL="$T/t3" XDG_CONFIG_HOME="$T/xdg-t3" bash "$STK" index >/dev/null 2>&1
-if grep -q '^ssh hubx flock ~/sessions/.stk.lock uv run .* python - ~/sessions$' "$SSHLOG"; then ok "config AA8: ~/ in canon_path with ssh is not expanded with the local home"; else ko "config AA8: ~/ expanded locally and sent to the host: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock ~/sessions/.stk.lock sh -c .*uv run .* stk - ~/sessions$' "$SSHLOG"; then ok "config AA8: ~/ in canon_path with ssh is not expanded with the local home"; else ko "config AA8: ~/ expanded locally and sent to the host: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 dashboard >/dev/null 2>&1
-if grep -q '^ssh hubx .*python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
+if grep -q '^ssh hubx sh -c .*uv run .* stk - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
 : > "$SSHLOG"; t2 sync pull >/dev/null 2>&1
 if grep -qE '^rsync -ac --delete --exclude=/events/ --exclude=[*].tmp hubx:/srv/sessions/testnode/ .*/t2/canon/testnode/$' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
 if [ ! -e "$T/t2/store" ] && [ ! -e "/srv/sessions/testnode" ]; then ok "config AA8: in ssh no local store"; else ko "config AA8: local store created in ssh mode"; fi
@@ -2001,7 +2046,7 @@ host=""; cmd=""; skip=0
 for a in "\$@"; do if [ "\$skip" = 1 ]; then skip=0; continue; fi; case "\$a" in -o) skip=1;; *) if [ -z "\$host" ]; then host="\$a"; else cmd="\$a"; fi;; esac; done
 printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 [ "\$host" = down ] && exit 255
-case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" python - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
+case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" stk - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
 # fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
@@ -2030,7 +2075,7 @@ EPAF1=$(mkw "${AF}01" /x/foo-repo); af bash "$STK" note --session "${AF}01" --ki
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$STK" sync publish >/dev/null 2>&1
 if grep -qF 'ssh hubx mkdir -p /srv/a\ b\;\ id/testnode' "$AFLOG" && ! grep -qF 'mkdir -p /srv/a b; id' "$AFLOG"; then ok "quote AF1: canon_path reaches the host as one word in the publish mkdir"; else ko "quote AF1: mkdir line: $(grep mkdir "$AFLOG")"; fi
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$STK" index >/dev/null 2>&1
-if grep -qF 'flock /srv/a\ b\;\ id/.stk.lock uv run' "$AFLOG" && grep -qF 'python - /srv/a\ b\;\ id' "$AFLOG"; then ok "quote AF1: the lock and the path are quoted in the index command"; else ko "quote AF1: index line: $(grep flock "$AFLOG")"; fi
+if grep -qF 'flock /srv/a\ b\;\ id/.stk.lock sh -c' "$AFLOG" && grep -qF ' stk - /srv/a\ b\;\ id' "$AFLOG"; then ok "quote AF1: the lock and the path are quoted in the index command"; else ko "quote AF1: index line: $(grep flock "$AFLOG")"; fi
 mkdir -p "$T/af-host/srv/a b; id/testnode"   # the fake rsync maps the slice here: it must exist for the git script to be reached
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' STK_CANON_GIT=auto bash "$STK" publish >/dev/null 2>&1
 if grep -qF 'bash -s -- /srv/a\ b\;\ id data' "$AFLOG"; then ok "quote AF1: the git script receives the quoted path"; else ko "quote AF1: publish line: $(grep 'bash -s' "$AFLOG")"; fi
