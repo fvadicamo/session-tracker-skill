@@ -5,7 +5,7 @@ What `stk hook` injects, clause by clause, and what its log says. Loaded on dema
 
 `stk hook` comes from the plugin (`hooks/hooks.json`); a copy of the hook in the node's
 `settings.json` would inject the context twice, and `stk doctor` reports it (see "Node setup"). On `source`
-in `{startup, resume, clear}` and with no intent recorded yet, it injects an `additionalContext`
+in `{startup, resume, clear, fork}` and with no intent recorded yet, it injects an `additionalContext`
 made of the **clauses enabled in the node's config** (`hook_ask_intent`, `naming_policy`,
 `hook_tmux_tab`, `hook_placement`, `hook_primary_check`, plus the text of
 `hook_extra_context_file` at the end; see the README, "Node configuration"). `stk init` writes
@@ -34,7 +34,7 @@ says in the text that the naming context was not resolved, and marks the log lin
 `cd` / `ssh` / `/branch` only if `verdict=elsewhere` with enough confidence; see "Placement") and
 with `hook_primary_check=on` the **primary-check clause** (if the declared ownership has a
 primary other than the current node, consider `stk primary-check --current --human` and report
-any `issues`; see "Primary check"). On `resume` / `clear` it always adds the clause to register a
+any `issues`; see "Primary check"). On `resume` / `clear` / `fork` it always adds the clause to register a
 possible branch (`stk branch --register --current`, no-op if it is not one): it is core, it has no
 switch. With no clause on it emits nothing (`skip:nothing-to-inject` in the log). It skips
 `compact` and the other sources. By design the hook neither parses nor writes records (no race
@@ -49,7 +49,7 @@ id and the source passed the checks; the full id on a skipped source; `?` when m
 `source`, and a decision. Decisions: `inject:<source>`, with ` degraded:naming-context:<reason>`
 appended when the naming helper could not run; `skip:source=<source>` (compact and the others);
 `skip:no-sid`; `skip:intent-exists`; `skip:nothing-to-inject`; `inject:<source>:branch-only` (an
-intent exists, but at `resume` or `clear` the branch registration clause still goes out). Warnings on their own line:
+intent exists, but at `resume`, `clear` or `fork` the branch registration clause still goes out). Warnings on their own line:
 `warn:<key>=<value> invalid (on|off), counts as off` for the hook switches and
 `warn:naming_policy=<value> invalid (off|warn|error), counts as warn`, written only when the
 clause is evaluated (the tmux one only inside tmux and with `naming_policy` other than `off`);

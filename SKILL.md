@@ -417,7 +417,7 @@ before invoking `stk close`:
 
 `/branch` (and `/fork`, `/rewind`) forks the conversation into a child session: it takes you
 **live into the child** (same process, `CLAUDE_CODE_SESSION_ID` updated) and the child inherits
-the trunk's history with `forkedFrom={sessionId,messageUuid}` on every copied event. `/branch` is
+the trunk's history. `claude --resume <id> --fork-session` does the same from the shell. `/branch` is
 a slash command of the TUI: Claude cannot run it, it proposes it (like `/rename`). Two sides, two
 moments.
 
@@ -437,13 +437,13 @@ The trunk checkpoint is best effort: if the user just runs `/branch`, the trunk 
 and unnamed. The child side (below) is automatic instead.
 
 ### Child side (first turn after /branch): automatic
-`/branch` fires `SessionStart` with `source=resume`; the hook injects the request to register
+A fork fires `SessionStart` with `source=fork` (`resume` in an older Claude Code); the hook injects the request to register
 the link (see "SessionStart hook"). On the first turn in the child run:
 ```
 stk branch --register --current
 ```
-It reads `forkedFrom` from the **field** of its own transcript (jq, **never grep**: the transcript
-may contain the string "forkedFrom" as text) and writes the light stub: `forked_from` (the
+It reads the parent from the **fields** of its own transcript, `derived-from` or `forkedFrom` (jq,
+**never grep**: they may be there as text too) and writes the light stub: `forked_from` (the
 authoritative edge) + `name` (from the custom title), `status` left auto so the next pass refines
 the record. No-op if the session is not a branch. Then record the child's intent: `stk note
 --current --kind intent "..."`. The reciprocal `children` on the trunk materialize at the next
@@ -487,13 +487,13 @@ and exits non-zero if any failed.
 ## SessionStart hook
 
 `stk hook` comes from the plugin (`hooks/hooks.json`); a copy of the hook in the node's
-`settings.json` would inject the context twice, and `stk doctor` reports it. On `source` in `{startup, resume, clear}` and
+`settings.json` would inject the context twice, and `stk doctor` reports it. On `source` in `{startup, resume, clear, fork}` and
 with no intent recorded yet, it injects an `additionalContext` made of the **clauses enabled in
 the node's config** (`hook_ask_intent`, `naming_policy`, `hook_tmux_tab`, `hook_placement`,
 `hook_primary_check`, plus the text of `hook_extra_context_file` at the end). With the product
 defaults only the name proposal is on (`naming_policy=warn`): propose `/rename wip-<name>` as
 soon as the theme is clear, with the naming context resolved from the cwd appended (the
-`contexts` row that applies, the subject, the set of actions). On `resume` / `clear` it always
+`contexts` row that applies, the subject, the set of actions). On `resume` / `clear` / `fork` it always
 adds the clause to register a possible branch (`stk branch --register --current`). It never
 writes records: the writes are done by Claude on the first turn. Clause by clause, what it says
 when the map is missing or the helper cannot run, and the log: `references/hook.md`.

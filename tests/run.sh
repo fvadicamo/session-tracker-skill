@@ -2042,7 +2042,7 @@ AFOUT=$(printf '{"session_id":"%s","source":"resume","cwd":"/x/foo-repo"}' "$AFH
 if has "$AFOUT" "stk branch --register --current" && ! has "$AFOUT" "/rename" && grep -q "	resume	inject:resume:branch-only$" "$T/af-local/hook.log"; then ok "hook AF8: with an intent, resume injects the branch clause alone and logs it"; else ko "hook AF8: resume with intent: [$AFOUT] $(tail -1 "$T/af-local/hook.log")"; fi
 AFOUT=$(printf '{"session_id":"%s","source":"startup","cwd":"/x/foo-repo"}' "$AFH" | af bash "$STK" hook 2>/dev/null)
 if [ -z "$AFOUT" ] && grep -q "	startup	skip:intent-exists$" "$T/af-local/hook.log"; then ok "hook AF8: control, with an intent at startup nothing is injected"; else ko "hook AF8: startup with intent: [$AFOUT]"; fi
-mkmut hook "" "" ""; sedi '/the intent is there, but a session resumed/,/^        fi$/d' "$T/mut-hook/bin/stk"
+mkmut hook "" "" ""; sedi '/the intent is there, but a session born/,/^        fi$/d' "$T/mut-hook/bin/stk"
 AFOUT=$(printf '{"session_id":"%s","source":"resume","cwd":"/x/foo-repo"}' "$AFH" | af bash "$T/mut-hook/bin/stk" hook 2>/dev/null)
 if ! grep -q 'branch-only' "$T/mut-hook/bin/stk" && [ -z "$AFOUT" ]; then ok "mutation AF8: without the clause resume with an intent injects nothing (AF8 measures the clause)"; else ko "mutation AF8: $AFOUT"; fi
 # AF9: a push that failed is retried by the next publish even without new changes
@@ -3504,6 +3504,34 @@ if has "$(ap scan --all)" "left out"; then ko "cut line AR2: control, nothing to
 for ARS in arend armid; do ap branch --register --session $ARS >/dev/null; eq "cut line AR3: branch --register has the parent and the title ($ARS)" "$(fmget_forked "$APS/-x-repo/$ARS.md")|$(fmget "$APS/-x-repo/$ARS.md" name)" "arparent|cut-title"; done
 eq "cut line AR4: where --session has the folder and the parent" "$(ap where --session arend | jq -c '[.current.cwd,.current.forked_from]')" '["/x/repo","arparent"]'
 apmut arscan bin/stk '/|| base=$(jq -Rrn --arg sid/d;s/^\(        base=$(jq -rn --arg sid "$sid" "$timeline" "$f" 2>\/dev\/null)\) \\$/\1 || base=""/'; eq "mutation AR1: without the second reading the session is lost" "$(ap scan --all 2>&1 | grep -v 'left out' | arrow arend)" ""; unset APSTK
+echo "== AS: a session born from a fork gets the context, and its parent is found (issue 2) =="
+ASX="$T/xdg-as"; mkdir -p "$ASX/session-tracker"; printf 'hook_ask_intent = on\nnaming_policy = warn\n' > "$ASX/session-tracker/config"
+ashook(){ printf '{"session_id":"%s","source":"%s","cwd":"/x/repo"}' "$1" "$2" | APENV env -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY XDG_CONFIG_HOME="$ASX" bash "${APSTK:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty'; }
+rm -rf "$APS" "$AP/canon" "$AP/claude/projects"; ASO=$(ashook asfork-1 fork)
+if has "$ASO" "stk note --session asfork-1 --allow-unknown --kind intent" && has "$ASO" "/rename wip-" && has "$ASO" "stk branch --register --current"; then ok "fork AS1: the hook asks for the intent, proposes the name and registers the link"; else ko "fork AS1: $ASO"; fi
+eq "fork AS1: the log says it" "$(tail -1 "$AP/local/hook.log" | cut -f2-)" "asfork-1	fork	inject:fork"
+eq "fork AS1: the same text as on resume" "$ASO" "$(ashook asfork-1 resume)"
+eq "fork AS1: control, compact is still skipped" "$(ashook asfork-1 compact)" ""
+if has "$(ashook asfork-1 startup)" "--register"; then ko "fork AS1: a new session is asked to register a link"; else ok "fork AS1: control, nothing about a link at startup"; fi
+ap note --session asparent --allow-unknown --kind intent "of the parent" >/dev/null; if has "$(ashook asfork-1 fork)" "stk note"; then ok "fork AS2: the intent of the parent is not the one of the child"; else ko "fork AS2: no request"; fi
+ap note --session asfork-1 --allow-unknown --kind intent "mine" >/dev/null; ASO=$(ashook asfork-1 fork)
+if has "$ASO" "stk branch --register --current" && ! has "$ASO" "stk note"; then ok "fork AS2: with its own intent only the link is asked"; else ko "fork AS2: with an intent: $ASO"; fi
+# aslin <sid> <via of the last step, none: no such line> <parent> [grandparent]: the header line that Claude Code
+# writes; with a grandparent the copied lines still carry its forkedFrom
+aslin(){ local step='{"type":"claude_code_session","id":"%s","via":"%s"}' old="" mark=""; mkdir -p "$AP/claude/projects/-x-repo"
+    if [ -n "${4:-}" ]; then old=$(printf "$step," "$4" branch); mark=$(printf ',"forkedFrom":{"sessionId":"%s"}' "$4"); fi
+    { if [ "$2" != none ]; then printf "{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"%s\",\"sessions\":[%s$step,$step]}\n" "$1" "$old" "$3" compact "$3" "$2"; fi
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T10:00:00Z","uuid":"u1"%s}\n' "$mark"
+    printf "{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"%s\",\"sessions\":[$step,$step]}\n" "$1" "$1" fork "$1" compact; } > "$AP/claude/projects/-x-repo/$1.jsonl"; }
+asparent(){ ap branch --register --session "$1" >/dev/null; local md="$APS/-x-repo/$1.md"; printf '%s %s %s' "$(if [ -f "$md" ]; then fmget_forked "$md"; else echo none; fi)" "$(ap scan --all | jq -r --arg s "$1" 'select(.session_id==$s)|.forked_from')" "$(ap where --session "$1" | jq -r .current.forked_from)"; }
+aslin aschild fork asp1; eq "fork AS3: --fork-session, without forkedFrom: register, scan and where find the parent" "$(asparent aschild)" "asp1 asp1 asp1"
+aslin asbranch branch asp1; eq "fork AS3: the same line after /branch" "$(asparent asbranch)" "asp1 asp1 asp1"
+aslin asgrand fork asp2 asp1; eq "fork AS3: the fork of a fork is the child of its own parent" "$(asparent asgrand)" "asp2 asp2 asp2"
+aslin asold none "" asp1; eq "fork AS3: an older transcript, with forkedFrom only" "$(asparent asold)" "asp1 asp1 asp1"
+aslin asplain subprocess asp1; eq "fork AS3: control, a session that another one started or compacted is not a fork" "$(asparent asplain)" "none null null"
+aslin asodd none "" asp1; sedi 's/"forkedFrom":{[^}]*}/"forkedFrom":"asp1"/' "$AP/claude/projects/-x-repo/asodd.jsonl"; eq "fork AS4: a forkedFrom of another shape is not a parent, and does not hide the session" "$(asparent asodd)" "none null null"
+apmut ashook bin/stk 's/(startup|resume|clear|fork)/(startup|resume|clear)/'; eq "mutation AS1: without fork in the list the hook says nothing" "$(ashook asfork-9 fork)" ""
+apmut asline bin/stk 's/^    (\[\.sessions\[\].*$/    null else null end;'"'"'/'; rm -rf "$APS"; eq "mutation AS3: without the line the child is not a branch, and the grandchild has the wrong parent" "$(asparent aschild)|$(asparent asgrand)" "none null null|asp1 asp1 asp1"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

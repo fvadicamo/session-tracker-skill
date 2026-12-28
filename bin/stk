@@ -106,15 +106,15 @@
 #                 TRUNK side (before /branch): checkpoint at status=branched +
 #                 name, then prints /rename and /branch <child> to run by hand.
 #   branch --register (--current|--session <id>)
-#                 CHILD side (1st turn after /branch): reads forkedFrom from the transcript
-#                 FIELD (jq) and writes the light stub (forked_from +
+#                 CHILD side (1st turn after /branch): reads the parent from the transcript
+#                 FIELDS (jq) and writes the light stub (forked_from +
 #                 name, status auto) via stub.py. No-op if it is not a branch.
 #   hygiene [--apply]
 #                 lists (dry-run) the empty stubs in the local shard (orphan
 #                 records without information); --apply removes them. Local shard
 #                 only; the canon (git) is cleaned up with git rm + publish.
 #   hook          SessionStart entry: reads the JSON payload on stdin and (at
-#                 source startup|resume|clear, with no intent already recorded)
+#                 source startup|resume|clear|fork, with no intent already recorded)
 #                 emits additionalContext with the clauses turned on in config:
 #                 hook_ask_intent asks to record the intent; naming_policy
 #                 != off proposes the name with the context resolved from the payload's cwd
@@ -123,7 +123,7 @@
 #                 hook_tmux_tab asks, if the tmux window was never named or is
 #                 <prefix>-<number>, to rename it <prefix>-<issue|slug>,
 #                 otherwise to leave it; hook_placement and hook_primary_check;
-#                 at the end the text of hook_extra_context_file. At resume/clear
+#                 at the end the text of hook_extra_context_file. At resume/clear/fork
 #                 it always adds the clause to register a branch. Without
 #                 clauses it emits nothing.
 #   init  [--node <slug>] [--canon-mode local|ssh] [--canon-host <h>] [--canon-path <p>]
@@ -403,6 +403,13 @@ _find_record() {
     RECORD="$stub"; [[ -n "$RECORD" ]]
 }
 
+# jq: from_fork($sid) is the session that a line says $sid was forked from, null on any other line. The line is
+# `derived-from`, in the header of the transcript; the last fork of its list is the one that made $sid. The
+# older mark, `forkedFrom` on every copied line, is absent after `--fork-session` (Claude Code 2.1.355), or
+# still names the parent of the parent: it counts when there is no such line.
+JQ_FROM_FORK='def from_fork($sid): if .type == "derived-from" then
+    ([.sessions[]? | objects | select((.via == "fork" or .via == "branch") and .id != $sid) | .id] | last) else null end;'
+
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
 # RESOLVED_ENCODED (the folder of its record) and RESOLVED_CWD. Claude Code moves a transcript to
 # another project folder when the session changes directory (a git worktree, for one), and the record
@@ -419,12 +426,13 @@ _resolve_encoded() {
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
         if _find_record "$sid" "$RESOLVED_ENCODED"; then RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")"); fi
         # line by line: the last line of a live session may be half written, and it must not lose the rest
-        span=$(jq -Rrn 'reduce (inputs | fromjson? | objects) as $e ({};
+        span=$(jq -Rrn --arg sid "$sid" "$JQ_FROM_FORK"'reduce (inputs | fromjson? | objects) as $e ({};
                   (if $e.cwd != null then .cwd = $e.cwd else . end)
                   | (if ($e.timestamp | type) == "string" then (.first //= $e.timestamp | .last = $e.timestamp) else . end)
-                  | (if $e.forkedFrom != null then .parent //= ($e.forkedFrom.sessionId? // null) else . end)
+                  | (if $e.forkedFrom != null then .copied //= ($e.forkedFrom.sessionId? // null) else . end)
+                  | .parent //= ($e | from_fork($sid))
                   | (if $e.type == "custom-title" and $e.customTitle != null then .title = $e.customTitle else . end))
-                | [.first, .last, .parent, .title, .cwd] | map(. // "" | tostring | gsub("\n"; " ")) | join("\n")' "$f" 2>/dev/null) || span=""
+                | [.first, .last, .parent // .copied, .title, .cwd] | map(. // "" | tostring | gsub("\n"; " ")) | join("\n")' "$f" 2>/dev/null) || span=""
         { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_PARENT; IFS= read -r RESOLVED_TITLE; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
         return 0
     fi
@@ -581,20 +589,21 @@ cmd_scan() {
 
     # What a transcript says of its session. The file is read whole, and again line by line (jq -R, a third
     # slower) only when that fails: a line cut short, by a live session or by a crash, is one line less.
-    local timeline='
+    local timeline="$JQ_FROM_FORK"'
             reduce (inputs | if type == "string" then fromjson? else . end | objects) as $e (
-              {first:null,last:null,cwd:null,branch:null,forked:null,uuid:null,n:0,ctitle:null,atitle:null};
+              {first:null,last:null,cwd:null,branch:null,forked:null,parent:null,uuid:null,n:0,ctitle:null,atitle:null};
               .n += 1
               | (if ($e.timestamp != null) then (.first = (.first // $e.timestamp) | .last = $e.timestamp) else . end)
               | (if ($e.cwd != null) then .cwd = $e.cwd else . end)
               | (if ($e.gitBranch != null) then .branch = $e.gitBranch else . end)
-              | (if ($e.forkedFrom != null) then .forked = ($e.forkedFrom.sessionId // null) else . end)
+              | (if ($e.forkedFrom != null) then .forked = ($e.forkedFrom.sessionId? // null) else . end)
+              | .parent //= ($e | from_fork($sid))
               | (if ($e.uuid != null) then .uuid = $e.uuid else . end)
               | (if ($e.type == "custom-title" and $e.customTitle != null) then .ctitle = $e.customTitle else . end)
               | (if ($e.type == "ai-title" and $e.aiTitle != null) then .atitle = $e.aiTitle else . end)
             )
             | {session_id:$sid, started_at:.first, last_activity_at:.last, cwd:.cwd,
-               git_branch:.branch, forked_from:.forked, last_uuid:.uuid, n_events:.n,
+               git_branch:.branch, forked_from:(.parent // .forked), last_uuid:.uuid, n_events:.n,
                custom_title:(.ctitle // .atitle)}'
 
     shopt -s nullglob
@@ -1521,9 +1530,9 @@ cmd_close() {
 #     + name (via close.py, non-terminal user override), then prints the commands
 #     to run by hand (/rename of the trunk, /branch <child>). /branch is a
 #     slash command of the TUI: it cannot be run from here.
-#   - --register (CHILD, 1st turn after /branch): reads forkedFrom from the FIELD of its
-#     own transcript (jq, NEVER grep: the transcript may contain "forkedFrom"
-#     as text) and writes the light stub (authoritative forked_from + name from the
+#   - --register (CHILD, 1st turn after /branch): reads the parent from the FIELDS of its
+#     own transcript (jq, see JQ_FROM_FORK; NEVER grep: the transcript may contain
+#     "forkedFrom" as text) and writes the light stub (authoritative forked_from + name from the
 #     custom-title, status auto) via stub.py. No-op if it is not a branch. The reciprocal
 #     children and the global index materialize at the next publish.
 cmd_branch() {
@@ -1556,11 +1565,11 @@ cmd_branch() {
     local helpers; helpers=$(_helpers_dir)
 
     if [[ "$register" -eq 1 ]]; then
-        # CHILD side: the parent comes from the forkedFrom FIELD (no grep)
+        # CHILD side: the parent comes from the fields of the transcript (no grep)
         [[ -n "$f" ]] || die "branch --register: transcript not found for $sid"
         local parent="$RESOLVED_PARENT" title="$RESOLVED_TITLE"
         if [[ -z "$parent" ]]; then
-            echo "[stk] branch --register: $sid is not a branch (no forkedFrom), nothing to register"
+            echo "[stk] branch --register: $sid is not a branch (no parent in its transcript), nothing to register"
             return 0
         fi
         local args=("$md" --session "$sid" --node "$node" --project-path "${cwd:-}" --forked-from "$parent")
@@ -1835,10 +1844,10 @@ cmd_hygiene() {
 # SessionStart entry (schema confirmed with the Claude Code docs: JSON payload on
 # stdin with fields session_id|cwd|source|hook_event_name|transcript_path; output
 # {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":...}}).
-# Only at source startup|resume|clear and with no intent already recorded it emits
+# Only at source startup|resume|clear|fork and with no intent already recorded it emits
 # additionalContext, composed of the clauses turned on in config (hook_*, naming_policy,
 # hook_extra_context_file): by default all off except the name proposal (warn) and,
-# at resume/clear, the branch registration. Without clauses it emits nothing.
+# at resume/clear/fork, the branch registration. Without clauses it emits nothing.
 # Logs every invocation in $STK_LOCAL/hook.log for diagnostics.
 cmd_hook() {
     local payload sid source decision="" degraded="" log="$STK_LOCAL/hook.log"
@@ -1847,9 +1856,9 @@ cmd_hook() {
     payload=$(cat || true)
     sid=$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null) || sid=""
     source=$(jq -r '.source // empty' <<<"$payload" 2>/dev/null) || source=""
-    # Injects at startup (new session), resume (/branch,/fork,/rewind or a real
-    # resume) and clear (/clear = new logical session). Skips compact and the others.
-    if [[ ! "$source" =~ ^(startup|resume|clear)$ ]]; then
+    # Injects at startup (new session), resume, clear (/clear = new logical session) and fork (/branch,
+    # /fork, --fork-session; an older Claude Code sends resume for them). Skips compact and the others.
+    if [[ ! "$source" =~ ^(startup|resume|clear|fork)$ ]]; then
         decision="skip:source=${source:-empty}"
         printf '%s\t%s\t%s\t%s\n' "$(iso_now)" "${sid:-?}" "${source:-?}" "$decision" >>"$log"
         exit 0
@@ -1863,11 +1872,11 @@ cmd_hook() {
     if [[ "$STK_LOCAL" == /* && -f "$SHARD/events.jsonl" ]] && \
        jq -e --arg s "$sid" 'select(.session_id==$s and .event=="note" and .kind=="intent")' \
             "$SHARD/events.jsonl" >/dev/null 2>&1; then
-        # the intent is there, but a session resumed after /branch, /fork or /rewind may still
+        # the intent is there, but a session born from /branch, /fork or /rewind may still
         # have its trunk to register: that clause alone goes out, the others are done with
-        if [[ "$source" =~ ^(resume|clear)$ ]]; then
+        if [[ "$source" =~ ^(resume|clear|fork)$ ]]; then
             printf '%s\t%s\t%s\tinject:%s:branch-only\n' "$(iso_now)" "${sid:0:8}" "$source" "$source" >>"$log"
-            jq -nc --arg c "If this session was born from /branch, /fork or /rewind, register the link with the trunk by running: stk branch --register --current (no-op if it is not a branch)." '{hookSpecificOutput:{hookEventName:"SessionStart", additionalContext:$c}}'
+            jq -nc --arg c "If this session was born from /branch, /fork, /rewind or --fork-session, register the link with the trunk by running: stk branch --register --current (no-op if it is not a branch)." '{hookSpecificOutput:{hookEventName:"SessionStart", additionalContext:$c}}'
             exit 0
         fi
         decision="skip:intent-exists"
@@ -1900,7 +1909,7 @@ cmd_hook() {
         ctx="$ctx No intent recorded for this session of the session-tracker. As the FIRST turn, ask the user for the goal of the session in one sentence, then record it by running: stk note --session ${sid} --allow-unknown --kind intent \"<goal>\". Do not repeat the question if the user ignores it."
     fi
     # Proposal of the canonical name (naming_policy warn|error): fires on EVERY fresh session
-    # (startup included), not only on the branches at resume/clear. Same gate as the intent. As soon as
+    # (startup included), not only on the branches at resume/clear/fork. Same gate as the intent. As soon as
     # the theme is clear, it proposes /rename wip-<name>: the `wip-` marker says the session
     # is not closed and falls away at close.
     if [[ "$policy" != off ]]; then
@@ -1952,8 +1961,8 @@ cmd_hook() {
     if _hook_on hook_primary_check "$STK_HOOK_PRIMARY_CHECK"; then
         ctx="$ctx If stk where --current (read-only, reads the local index) reports a declared ownership with a primary different from this node (current.ownership.primary_node != current.node), consider also running stk primary-check --current --human (it makes an ssh call to the primary, 30-min cache on the remote side: do not repeat it several times in the same session). If applicable is false or the command fails, say nothing. If issues is not empty, tell the user what does not add up (uncommitted local changes on this secondary node, or the primary with uncommitted/unpushed changes) and use related_sessions to suggest the node/canonical session/folder where to possibly resume, instead of proceeding blindly from here. See references/primary-check.md of the session-tracker:stk skill."
     fi
-    if [[ "$source" =~ ^(resume|clear)$ ]]; then
-        ctx="$ctx Finally, if this session was born from /branch, /fork or /rewind, register the link with the trunk by running: stk branch --register --current (no-op if it is not a branch)."
+    if [[ "$source" =~ ^(resume|clear|fork)$ ]]; then
+        ctx="$ctx Finally, if this session was born from /branch, /fork, /rewind or --fork-session, register the link with the trunk by running: stk branch --register --current (no-op if it is not a branch)."
     fi
     # Overlay: the text of hook_extra_context_file at the end, as it is. A declared but
     # unreadable file does not stop the rest: the log says it.

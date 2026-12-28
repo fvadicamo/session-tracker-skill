@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format follows
   or by a crash (#58): it reads the other lines. If none can be read, the session is left out and named on
   stderr. `branch --register` and `where` read such a transcript too; before, the first lost the title,
   and the second ended with exit 5 and no message.
+- A session born from a fork gets the context of the `SessionStart` hook (#2). Claude Code starts it with
+  `source=fork`, which the hook skipped: the session had no intent, no proposed name and no link to its
+  parent. It is treated like `resume`: the intent is asked only if missing, and the clause that registers the
+  link is always there.
+- `branch --register`, `scan` and `where` find the parent of a session born from `--fork-session` (#2). Its
+  transcript names it in a `derived-from` line and no longer in `forkedFrom`, so the session read as "not a
+  branch"; the fork of a fork was linked to the first session instead of its own parent.
 
 ## [2.4.0] - 2026-12-28
 
