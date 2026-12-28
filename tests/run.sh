@@ -4033,6 +4033,57 @@ eq "edit BD6: a flag of close, an id that nothing has" "$(bdr --session bdsid --
 aptwo bd7; BDO=$(ap edit --session bd7 --name n); eq "edit BD7: two records, both edited" "$(apboth bd7)|$(printf '%s' "$BDO" | grep -c '2 records, all edited:')" "unknown:n:1 active:n:1 |1"
 bd active auto; APENV PATH="$BB:$PATH" bash "$STK" -u testnode edit --session bdsid --add-tag "è due" >/dev/null 2>&1; eq "edit BD7: through -u" "$(ahf "$APS/-p/bdsid.md" tags)" '["è due"]'
 apmut bdst helpers/close.py 's/^    if a.status:$/    if True:/'; bd active auto; ap edit --session bdsid --add-tag b >/dev/null; eq "mutation BD1: without the look at --status the status is lost" "$(bds)" 'null,"user","low"'; unset APSTK
+echo "== BE: where does not propose a folder of another repository (issue 21) =="
+BE="$T/be"; mkdir -p "$BE/old/web/docs" "$BE/new" "$BE/plain/web" "$BE/deep/web/docs" "$BE/mirror"; BE=$(cd "$BE" && pwd -P)
+printf 'contexts:\n  web: web\n' > "$BE/map.yaml"
+beg(){ git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}" >/dev/null 2>&1; }
+beg "$BE/old/web" init; beg "$BE/old/web" commit --allow-empty -m x; git clone -q "$BE/old/web" "$BE/new/web" 2>/dev/null; beg "$BE/old/web" worktree add "$BE/web-story"
+# bew <cwd> <folder of the anchor>: verdict, first candidate, confidence and folder
+bew(){ printf '{"session_id":"be1","node":"alpha","project_path":"%s","name":"web-x-fix","name_source":"user","class":"task","status":"done","last_activity_at":"2026-12-01T10:00:00Z"}\n' "$2" > "$BE/i.jsonl"
+    ap where --node alpha --cwd "$1" --index "$BE/i.jsonl" --naming-map "$BE/map.yaml" > "$BE/out.json"; jq -r '[.verdict, (.candidates[0]|.kind,.confidence,.project_path)]|map(.//"-")|join(" ")' "$BE/out.json" | sed "s,$BE,B,g"; }
+eq "where BE1: the home is in the clone from before: it stays here" "$(bew "$BE/new/web" "$BE/old/web")" "here stay-standalone low B/new/web"
+if has "$(cat "$BE/out.json")" "home folder (cluster): $BE/old/web, not proposed: it is not in the repository you are in"; then ok "where BE1: ... and it says which home it left out"; else ko "where BE1: evidence: $(cat "$BE/out.json")"; fi
+eq "where BE1: control, another folder of the same repository is proposed" "$(bew "$BE/old/web" "$BE/old/web/docs")" "elsewhere relocate-folder medium B/old/web/docs"
+eq "where BE1: from a repository, a home that is in none is left out too" "$(bew "$BE/new/web" "$BE/plain/web")" "here stay-standalone low B/new/web"
+eq "where BE1: from a folder that is in no repository the home is proposed" "$(bew "$BE/plain/web" "$BE/old/web")" "elsewhere relocate-folder medium B/old/web"
+eq "where BE1: a GIT_DIR in the environment does not make them one repository" "$(export GIT_DIR="$BE/old/web/.git"; bew "$BE/new/web" "$BE/old/web")" "here stay-standalone low B/new/web"
+# BE2: a clone and its worktree are one repository, and who opens a worktree means to be there
+eq "where BE2: from the worktree, and from the clone" "$(bew "$BE/web-story" "$BE/old/web")|$(bew "$BE/old/web" "$BE/web-story")" "here - - -|here - - -"
+git clone -q --bare "$BE/old/web" "$BE/bare/.git" 2>/dev/null; beg "$BE/bare" worktree add "$BE/bare/web-a"; beg "$BE/bare" worktree add "$BE/bare/web-b"
+eq "where BE2: the worktrees of a bare repository, and its folder" "$(bew "$BE/bare/web-a" "$BE/bare/web-b")|$(bew "$BE/bare/web-a" "$BE/bare")" "here - - -|here - - -"
+# bei <cwd>: the same from a folder whose subject is known from the intent alone
+bei(){ printf 'contexts:\n  web: real-target\n' > "$BE/real.yaml"; sed 's/web-x-fix/search-x-fix/' "$BE/i.jsonl" > "$BE/i2.jsonl"; ap where --node alpha --cwd "$1" --index "$BE/i2.jsonl" --naming-map "$BE/real.yaml" --intent "go on with the search" | jq -r '[.verdict, .candidates[0].kind]|join(" ")'; }
+bew "$BE/new/web" "$BE/old/web" >/dev/null; eq "where BE2: the home of an intent is under the same rule: from another repository, from no repository" "$(bei "$BE/new/web")|$(bei "$BE/plain/web")" "unknown stay-standalone|elsewhere relocate-folder"
+# BE3: the check cannot run: a folder that is not on this disk, no git
+eq "where BE3: a home, or a cwd, that is not here: low confidence" "$(bew "$BE/new/web" /gone/web)|$(bew /gone/web "$BE/old/web")" "elsewhere relocate-folder low /gone/web|elsewhere relocate-folder low B/old/web"
+if has "$(cat "$BE/out.json")" "they may be in different repositories"; then ok "where BE3: ... and it says why"; else ko "where BE3: evidence: $(cat "$BE/out.json")"; fi
+mkdir -p "$BE/bin"; printf '#!/bin/sh\necho "fatal: detected dubious ownership" >&2; exit 128\n' > "$BE/bin/git"; chmod +x "$BE/bin/git"
+eq "where BE3: git refuses to answer: low, not another repository" "$(PATH="$BE/bin:$PATH"; bew "$BE/new/web" "$BE/old/web")" "elsewhere relocate-folder low B/old/web"
+mkdir -p "$BE/was"; git clone -q "$BE/old/web" "$BE/was/web" 2>/dev/null; beg "$BE/was/web" worktree add "$BE/web-orphan"; mv "$BE/was" "$BE/moved"
+eq "where BE3: a worktree whose clone was moved is a repository that git cannot read" "$(bew "$BE/web-orphan" "$BE/old/web")" "elsewhere relocate-folder low B/old/web"
+# the words for it change with the version of git: beo has those of 2.43
+mkdir -p "$BE/bin2"; printf '#!/bin/sh\necho "fatal: not a git repository: /x/.git/worktrees/w" >&2; exit 128\n' > "$BE/bin2/git"; chmod +x "$BE/bin2/git"
+beo(){ (PATH="$BE/bin2:$PATH"; bew "$BE/new/web" "$BE/old/web"); }
+eq "where BE3: ... with the words of one version" "$(beo)" "elsewhere relocate-folder low B/old/web"
+# BE4: the ownership block. beb <folder of the CLAUDE.md> <primary path>
+beb(){ printf '## Node ownership\n- Primary: alpha (`%s`)\n- Secondaries: none\n' "$2" > "$1/CLAUDE.md"; }
+beb "$BE/new/web" "$BE/old/web"; eq "where BE4: the block of this very repository names another clone: proposed" "$(bew "$BE/new/web" /x)" "elsewhere relocate-folder high B/old/web"
+beb "$BE/web-story" "$BE/old/web"; eq "where BE4: ... but not from a worktree of that clone" "$(bew "$BE/web-story" /x)" "here - - -"
+beg "$BE/new/web" worktree add "$BE/new/web/.claude/worktrees/w"
+eq "where BE4: the block of the clone holds in a worktree inside it, that does not have the file" "$(bew "$BE/new/web/.claude/worktrees/w" /x)" "elsewhere relocate-folder high B/old/web"
+ln -s "$BE/new" "$BE/link"; beb "$BE/new/web" "$BE/link/web"; eq "where BE4: a path through a symbolic link is this folder too" "$(bew "$BE/new/web" /x)" "here - - -"
+rm -f "$BE/new/web/CLAUDE.md"; beb "$BE/new" "$BE/new"; eq "where BE4: the block of a folder above speaks of another repository" "$(bew "$BE/new/web" /x)" "here stay-standalone low B/new/web"
+mkdir -p "$BE/new/docs"; eq "where BE4: control, from a folder that is in no repository it holds" "$(bew "$BE/new/docs" /x)" "elsewhere relocate-folder high B/new"
+beb "$BE/new/web" "~/new/web"; eq "where BE4: a path with ~ is this folder" "$(HOME="$BE"; bew "$BE/new/web" /x)" "here - - -"
+apmut be5 helpers/where.py 's/home_path = os.path.expanduser(home_path) .*/pass/'; eq "mutation BE4: ~ as it is written is another folder" "$(HOME="$BE"; bew "$BE/new/web" /x)" "elsewhere relocate-folder low ~/new/web"; unset APSTK
+rm -f "$BE/new/CLAUDE.md" "$BE/new/web/CLAUDE.md" "$BE/web-story/CLAUDE.md"
+apmut be1 helpers/where.py 's/^        return "stay"$/        return "ok"/;s/ else "other-repo"$/ else "ok"/'
+eq "mutation BE1: without the check it sends to the clone from before, and out of the worktree" "$(bew "$BE/new/web" "$BE/old/web")|$(bew "$BE/web-story" "$BE/old/web")" "elsewhere relocate-folder medium B/old/web|elsewhere relocate-folder medium B/old/web"
+eq "mutation BE1: control, the same repository does not change" "$(bew "$BE/old/web" "$BE/old/web/docs")" "elsewhere relocate-folder medium B/old/web/docs"; unset APSTK
+apmut be6 helpers/where.py 's/ (or any" in p/" in p/'; eq "mutation BE3: any 'not a git repository' is taken for a folder in no repository" "$(beo)" "elsewhere relocate-folder medium B/old/web"; unset APSTK
+apmut be2 helpers/where.py 's/ if not k.startswith("GIT_")}/}/'; eq "mutation BE1: with its GIT_DIR git answers the same for both" "$(export GIT_DIR="$BE/old/web/.git"; bew "$BE/new/web" "$BE/old/web")" "here - - -"; unset APSTK
+apmut be3 helpers/where.py 's/ if move == "ok" else "low"$//'; eq "mutation BE3: without the look at the check the confidence stays" "$(bew "$BE/new/web" /gone/web)" "elsewhere relocate-folder medium /gone/web"; unset APSTK
+apmut be4 helpers/where.py 's/ if declared_in and (repo_of(declared_in) .*\[1\] else/ if declared_in else/'; beb "$BE/new" "$BE/new"; eq "mutation BE4: any block sends out of the repository" "$(bew "$BE/new/web" /x)" "elsewhere relocate-folder high B/new"; rm -f "$BE/new/CLAUDE.md"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

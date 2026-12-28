@@ -253,7 +253,7 @@ propose.
   missing, or malformed, is an error (exit 2, `naming_map_error`), not a map with no entries.
 - **Policy** (Claude): propose **only** if `verdict=elsewhere` with `confidence` medium or
   high. Kinds: `relocate-node` (`ssh <node>` + `cd`), `relocate-folder` (`cd <path>` on the same
-  node), `branch-from-trunk` (resume the live trunk and `/branch` instead of starting over),
+  node, never out of the repo you are in unless its block says so), `branch-from-trunk` (resume the live trunk and `/branch` instead of starting over),
   `stay-standalone` (here is fine). If `verdict` is `here` or `unknown`, **propose nothing**.
 - **When it fires**: (a) **proactively at birth**: the hook (with `hook_placement=on` in the
   config, fresh sessions only, after the intent if asked) injects the clause that runs

@@ -101,6 +101,12 @@ All notable changes to this project are documented here. The format follows
   Whatever that shell is, a text that starts with `~` no longer gets the home of the other node (from bash 3.2), nor one that starts
   with `=` an error (from zsh there). The texts already recorded stay as they are.
 - `stk link` works with `jq` 1.6, the one of Debian 12 (#85): it stopped with a syntax error, exit 3, and recorded nothing.
+- `where` no longer proposes to `cd` to a folder of another repository (#21). The home of a project comes from its sessions, and after a move or
+  a new clone it was the old folder until enough sessions came in from the new one. From a worktree it no longer proposes the main clone, nor the other
+  way round. The ownership block of the repository you are in still sends to another clone, because it says so on purpose. The rule holds
+  also for a home found from the words of the intent, in a `real-target` repository: on this node it is no longer proposed. When a folder cannot be checked
+  (it is not on this disk, git does not answer) the confidence is low. A `Primary` path written with `~`, or through a symbolic link, is now read as that folder:
+  at the primary itself `where` could say `elsewhere`, to the same folder.
 
 ## [2.4.0] - 2026-12-28
 
