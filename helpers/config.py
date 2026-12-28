@@ -148,6 +148,47 @@ def split_body(body):
     return tuple(p[1].rstrip("\n") if len(p) > 1 else "" for p in (head, parts))
 
 
+def stringify_datetimes(o):
+    """the same value with every datetime as ISO 8601 text, `Z` for UTC: YAML reads a bare date as one"""
+    from datetime import datetime
+    if isinstance(o, dict):
+        return {k: stringify_datetimes(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [stringify_datetimes(v) for v in o]
+    if isinstance(o, datetime):
+        s = o.isoformat()
+        return s[:-6] + "Z" if s.endswith("+00:00") else s
+    return o
+
+
+def read_record(md_path):
+    """-> (frontmatter dict, extracted, user_notes) of a record that exists. ValueError, with its path,
+    when the frontmatter cannot be read: a writer must stop there, because the record it would start
+    instead replaces everything the damaged one still holds."""
+    import yaml
+    try:
+        with open(md_path, encoding="utf-8") as fh:
+            raw = fh.read()
+        parts = split_frontmatter(raw) if raw.startswith("---") else None
+        fm = yaml.safe_load(parts[0]) if parts else None
+        why = "no frontmatter between two `---` lines" if not isinstance(fm, dict) else ""
+    except (ValueError, yaml.YAMLError) as e:   # ValueError: not UTF-8, or a date like 2026-13-45
+        why = " ".join(str(e).split())
+    if why:
+        raise ValueError(f"{md_path}: unreadable record, left as it is ({why}): repair it by hand, then run this again")
+    return (stringify_datetimes(fm), *split_body(parts[1]))
+
+
+def record_text(fm, extracted, user_notes):
+    """the text of a record, from what read_record gives"""
+    import yaml
+    # one key per line also when no value is a list, where None would give one `{...}` line: bin/stk reads lines
+    flow = None if any(isinstance(v, (list, dict)) for v in fm.values()) else False
+    text = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, default_flow_style=flow, width=1000)
+    return (f"---\n{text}---\n" + (f"## extracted\n{extracted}\n\n" if extracted else "## extracted\n\n")
+            + (f"## user_notes\n{user_notes}\n" if user_notes else "## user_notes\n"))
+
+
 def lock_staging():
     """The lock that every writer of a record of the staging holds from its read to its write, or the
     last of two would drop what the other wrote. Closing the returned file releases it, and so does the

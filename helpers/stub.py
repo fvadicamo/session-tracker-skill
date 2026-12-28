@@ -10,7 +10,6 @@
 # Output: one JSON line with created / forked_from / name.
 import sys, os, json, argparse
 import re
-import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
@@ -38,14 +37,10 @@ except TimeoutError as e:
     sys.exit(f"stub.py: {e}")
 stkconfig.restore_record(a.md_path, a.node)
 if os.path.exists(a.md_path):
-    raw = open(a.md_path, encoding="utf-8").read()
-    parts = stkconfig.split_frontmatter(raw) or []   # delimiter LINES: a --- inside a value is data
-    parts = ["", parts[0], parts[1]] if parts else []
-    if len(parts) >= 3:
-        fm = yaml.safe_load(parts[1]) or {}
-        extracted, user_notes = stkconfig.split_body(parts[2])
-    else:
-        created = True
+    try:
+        fm, extracted, user_notes = stkconfig.read_record(a.md_path)
+    except ValueError as e:
+        sys.exit(f"stub.py: {e}")
 else:
     created = True
 
@@ -83,14 +78,7 @@ if a.started_at:
 if a.last_activity_at:
     fm["last_activity_at"] = a.last_activity_at
 
-fm_yaml = yaml.safe_dump(
-    fm, allow_unicode=True, sort_keys=False, default_flow_style=None, width=1000
-)
-out_md = "---\n" + fm_yaml + "---\n"
-out_md += f"## extracted\n{extracted}\n\n" if extracted else "## extracted\n\n"
-out_md += f"## user_notes\n{user_notes}\n" if user_notes else "## user_notes\n"
-
-stkconfig.write_record(a.md_path, out_md)
+stkconfig.write_record(a.md_path, stkconfig.record_text(fm, extracted, user_notes))
 
 print(json.dumps({
     "created": created,
