@@ -11,7 +11,7 @@ hooks/hooks.json  SessionStart -> "${CLAUDE_PLUGIN_ROOT}"/bin/stk hook
 SKILL.md          the Claude Code skill (frontmatter + procedures), at the root: loads as the single skill
 references/       material the skill loads on demand
 helpers/          Python helpers invoked by stk (close, merge, stub, where, doctor, ...)
-bin/stk           bash dispatcher (scan|note|link|sync|index|close|branch|hook|shim|doctor|...)
+bin/stk           bash dispatcher (scan|note|link|sync|index|close|edit|branch|hook|shim|doctor|...)
 shim/stk          the shim that `stk shim install` writes in ~/.local/bin/stk (resolves the current installation)
 tests/run.sh      deterministic black-box suite
 README.md         extended documentation (architecture, schema, config)

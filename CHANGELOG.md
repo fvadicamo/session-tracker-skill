@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   resumed nor scanned. It counts the sessions within 7 days of the limit that are not closed, except those where a pass
   found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. If a settings file cannot be read
   or has a value that is not valid, it says so instead of assuming 30.
+- `stk edit (--current | --session <id>)` with `--name`, `--add-tag`, `--add-link` gives a session its name, tags and links and
+  leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
+  The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
+  through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
 
 ### Changed
 

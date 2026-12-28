@@ -17,7 +17,7 @@
 #                 Default: only new|changed. --since limits by mtime (e.g. 30d,7d,24h).
 #   note  (--current | --session <id>) --kind <k> [--allow-unknown] "<text>"
 #                 appends a note to the local shard + md stub. k: intent|past|present|future|placement.
-#                 --session here, in close, branch (trunk side) and link --pilot takes the id of a
+#                 --session here, in close, edit, branch (trunk side) and link --pilot takes the id of a
 #                 transcript or of a record (staging or canon), or a prefix of exactly one of
 #                 them; an ambiguous prefix or an id that matches nothing is refused (exit 1, nothing
 #                 written), and so is a session that only the canon has, under another node. A stub
@@ -103,6 +103,13 @@
 #                 repo when the map marks it real-target). The refusal line
 #                 names the rule; --force passes the subject and action rules, never
 #                 wip- or the lexicon (and also forces the live tab).
+#   edit  (--current|--session <id>) [--name <s>] [--add-tag <t>]... [--add-link <url>]... [--force]
+#                 changes the record of a session and leaves its status as it is, status_source
+#                 included: for a session that goes on, open in a tab or not, and for a closed one
+#                 too. At least one of the three. --name passes the guard of close --name (no
+#                 wip-, which is for the title; --force passes the subject and action rules) and
+#                 sets name_source=user: a later /rename or pass does not change it, the
+#                 --name of another edit, of close or of branch does. --session: see note; an id that matches nothing is refused.
 #   branch (--current|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]
 #                 TRUNK side (before /branch): checkpoint at status=branched +
 #                 name, then prints /rename and /branch to run by hand, both with wip-
@@ -163,8 +170,8 @@
 #
 # Global flags (before the subcommand):
 #   -u, --user <ssh-alias>   runs the subcommand on a remote node via ssh
-#                            (default: local). Allowlist: scan close note publish
-#                            dashboard repo-status. Open tab/resumability/shard
+#                            (default: local). Allowlist: scan close edit note
+#                            publish dashboard repo-status. Open tab/resumability/shard
 #                            are local to the remote node: they run there (each argument
 #                            quoted for its shell). primary-check is deliberately
 #                            excluded (it would use -u to check the primary OF
@@ -199,14 +206,14 @@
 #   doctor_remotes  STK_DOCTOR_REMOTES   (empty) the hosts where `doctor --remote` looks for stk
 #                                        (empty = remote_aliases and known_nodes): with it, an
 #                                        alias that is only a pilot target gives no warning
-#   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names, `close --name`
-#                                        and `branch` do not check; warn: the hook proposes the name
+#   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names, `close --name`,
+#                                        `edit` and `branch` do not check; warn: the hook proposes the name
 #                                        and they report an out-of-rule name but accept
 #                                        it, except wip- and characters outside the lexicon,
 #                                        refused anyway, --force included; error: they
 #                                        refuse it, --force passes except those two)
 #   naming_map      STK_NAMING_MAP       <data_dir>/naming-map.yaml (where `sync pull` copies
-#                                        the canon's map; hook, close, branch, where read it)
+#                                        the canon's map; hook, close, edit, branch, where read it)
 #   hook_ask_intent STK_HOOK_ASK_INTENT  off     clauses of the SessionStart hook, on|off:
 #   hook_placement  STK_HOOK_PLACEMENT   off       ask for the intent; `stk where --current`;
 #   hook_primary_check STK_HOOK_PRIMARY_CHECK off  `stk primary-check`; name of the tmux
@@ -219,17 +226,17 @@
 # expands only in local paths (data_dir, naming_map, hook_extra_context_file;
 # canon_path with canon_mode=local), and those paths are ONLY absolute or with `~/`: a relative one
 # is a config error (doctor reports it; sync, index, publish, dashboard and every shard
-# writer, close, note, link, branch, hygiene, and primary-check refuse it; the hook says so
+# writer, close, edit, note, link, branch, hygiene, and primary-check refuse it; the hook says so
 # in the context and logs it, and neither reads nor writes a relative path). A declared naming_map
 # (file or env) must exist: if it is missing,
-# the name guard of close and branch does not run (exit 2) and the hook says so; the missing default means "no map".
+# the name guard of close, edit and branch does not run (exit 2) and the hook says so; the missing default means "no map".
 #
 # Other env (override only):
 #   STK_NODE        see `node` above. WARNING: deriving it from the hostname is unreliable
 #                   (the machine name is not the slug): set `node` in the config (`stk init --node`).
 #   STK_CANON_LOCK  lockfile to serialize concurrent index/publish from several
 #                   sessions. Default: $STK_CANON_PATH/.stk.lock (on the canon)
-#   STK_LOCK_WAIT   seconds a writer of a record (close, note, branch, merge, hygiene) waits for
+#   STK_LOCK_WAIT   seconds a writer of a record (close, edit, note, branch, merge, hygiene) waits for
 #                   another one before giving up, exit 1, without writing it. Default: 10. publish
 #                   waits as long, then goes on and leaves the token usage to the next one. A sync
 #                   waits for another sync too: default 60, then exit 1.
@@ -507,7 +514,7 @@ _sid_here() {
         [[ -f "$f" ]] || continue
         f="${f%/*}"; f="${f%/*}"; f="${f##*/}"
         SID_ERR="'$sid' is a session of node $f (canon), not of $node: run the command on that node"
-        SID_HINT=" (close and note also work from here: stk -u $f close|note, where $f is your ssh alias for that node)"
+        SID_HINT=" (close, edit and note also work from here: stk -u $f close|edit|note, where $f is your ssh alias for that node)"
         return 1
     done
     return 0
@@ -848,7 +855,7 @@ cmd_link() {
 # the other nodes. With canon_mode=ssh the canon is $STK_CANON_HOST:$STK_CANON_PATH.
 # The SHARD pull does not copy files over the shard, which is per-node and SHARED among concurrent
 # sessions: the node's slice of the canon goes to its place in the mirror, by content (rsync -c), and
-# helpers/sync.py merges it into the shard, so that a change not yet published (close/note/branch)
+# helpers/sync.py merges it into the shard, so that a change not yet published (close/edit/note/branch)
 # is not lost to the canon's copy, whatever the dates of the two. $STK_LOCAL/base holds what the last
 # exchange left on both sides. One pull or publish at a time per data dir (sync.lock): a slice read
 # before another one's publish and merged after it would bring the old copy back.
@@ -1461,7 +1468,7 @@ _helpers_dir() {
 # because `env`, `flock` and the canon host run it too; no single quotes in it, the ssh commands put it between them.
 RUN_PY='if [ -z "${UV_OFFLINE:-}" ] && uv run --offline --no-project --with pyyaml --python 3.12 -q true </dev/null >/dev/null 2>&1; then export UV_OFFLINE=1; fi; exec uv run --no-project --with pyyaml --python 3.12 -q python "$@"'
 _py() { sh -c "$RUN_PY" stk "$@"; }
-# _name_guard <close|branch> <flag> <name> <task|distill|auto>: does not return if the name is refused. It reads
+# _name_guard <close|edit|branch> <flag> <name> <task|distill|auto>: does not return if the name is refused. It reads
 # $cwd, $force and $helpers of the caller (dynamic scoping, as _close_one), and comes before any write.
 _name_guard() {
     local cmd="$1" flag="$2" name="$3" class="$4"
@@ -1613,6 +1620,49 @@ cmd_close() {
         _close_one "$sid" || rc=1
     done
     return "$rc"
+}
+
+# ---- subcommand: edit -------------------------------------------------------
+# Name, tags and links of a session that goes on: what close writes, through the same helper, without the status. No
+# open-tab guard, because a live session is what it is for, and no event, because the log has the changes of status.
+cmd_edit() {
+    _paths_check   # no write with a relative path in config
+    local sid="" name="" current="" force=""
+    local tags=() links=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --current)   [[ -z "$sid" ]] || die "edit: one session at a time"; sid=$(_resolve_current_sid) || die "edit: cannot identify the current session (no \$CLAUDE_CODE_SESSION_ID and no PID match in ~/.claude/sessions); use --session <id>"; current=1; shift;;
+            --session)   require_arg "${2:-}" --session; [[ -z "$sid" ]] || die "edit: one session at a time"; sid="$2"; shift 2;;
+            --name)      require_arg "${2:-}" --name; name="$2"; shift 2;;
+            --add-tag)   require_arg "${2:-}" --add-tag; tags+=("$2"); shift 2;;
+            --add-link)  require_arg "${2:-}" --add-link; links+=("$2"); shift 2;;
+            --force)     force=1; shift;;
+            *) die "edit: unknown flag '$1'";;
+        esac
+    done
+    [[ -n "$sid" ]] || die "edit: no session specified (use --current or --session <id>)"
+    [[ -n "$name" || ${#tags[@]} -gt 0 || ${#links[@]} -gt 0 ]] || die "edit: nothing to change (--name, --add-tag or --add-link)"
+    if [[ -z "$current" ]]; then
+        # of the two hints only the one about -u: there is no --allow-unknown here
+        _resolve_sid "$sid" || { [[ "$SID_HINT" == *" -u "* ]] || SID_HINT=""; die "edit: $SID_ERR$SID_HINT"; }
+        sid="$RESOLVED_SID"
+    fi
+
+    local node; node=$(resolve_node)
+    local encoded cwd
+    _resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
+    local helpers; helpers=$(_helpers_dir)
+    [[ -z "$name" ]] || _name_guard edit --name "$name" auto   # no --class: as in branch, the name says it
+
+    local args=("$SHARD/$encoded/$sid.md" --session="$sid" --node="$node" --project-path="${cwd:-}" --started-at="$RESOLVED_STARTED" --last-activity-at="$RESOLVED_LAST")
+    [[ -z "$name" ]] || args+=(--name="$name")
+    local v
+    for v in ${tags[@]+"${tags[@]}"}; do args+=(--add-tag="$v"); done
+    for v in ${links[@]+"${links[@]}"}; do args+=(--add-link="$v"); done
+    local result
+    result=$(_py "$helpers/close.py" "${args[@]}") || die "edit: helper failed ($sid)"
+    echo "[stk] edit: $sid (status $(jq -r .new_status <<<"$result"), unchanged)"
+    echo "$result"
 }
 
 # ---- subcommand: branch -----------------------------------------------------
@@ -2251,7 +2301,7 @@ cmd_shim() {
 # -u <alias>: runs the subcommand on the remote node via ssh. Open tab, resumability
 # and the shard are LOCAL concepts of the node: they run there (e.g. `dashboard --triage`
 # detects the live tabs of THAT node; `close` respects its open-tab guard).
-# Allowlist: scan|close|note|publish|dashboard|repo-status. primary-check is
+# Allowlist: scan|close|edit|note|publish|dashboard|repo-status. primary-check is
 # deliberately excluded (see comment at the top of the file): it would use -u to
 # check the primary of ANOTHER remote node, a pointless double hop.
 # Safe quoting of the arguments with _rq1 (holds spaces/special characters in --summary/--name
@@ -2259,8 +2309,8 @@ cmd_shim() {
 # prompts.
 if [[ -n "$REMOTE_USER" ]]; then
     case "$cmd" in
-        scan|close|note|publish|dashboard|repo-status) ;;
-        *) die "-u/--user supported only with: scan close note publish dashboard repo-status (not '$cmd')";;
+        scan|close|edit|note|publish|dashboard|repo-status) ;;
+        *) die "-u/--user supported only with: scan close edit note publish dashboard repo-status (not '$cmd')";;
     esac
     # colour: the remote stdout via ssh is not a tty, so we propagate FORCE_COLOR
     # if we are on a tty HERE (or FORCE_COLOR is already set) and NO_COLOR does not forbid it.
@@ -2287,6 +2337,7 @@ case "$cmd" in
     repo-status) cmd_repo_status "$@";;
     primary-check) cmd_primary_check "$@";;
     close) cmd_close "$@";;
+    edit)  cmd_edit "$@";;
     branch) cmd_branch "$@";;
     hygiene) cmd_hygiene "$@";;
     hook)  cmd_hook "$@";;

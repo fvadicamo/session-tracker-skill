@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# stk close helper: edits the YAML frontmatter of the session record in a
+# stk close, edit and branch (trunk side) helper: edits the YAML frontmatter of the session record in a
 # yaml-safe way (keeps `## user_notes` sacred). Invoked via:
 #   uv run --with pyyaml --python 3.12 -q python close.py <md> [opts]
 # Output: one JSON line with prev_status / new_status / tags_added / links_added / created.
@@ -11,7 +11,7 @@ import config as stkconfig  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("md_path")
-ap.add_argument("--status", required=True, choices=["done", "dropped", "superseded", "branched"])
+ap.add_argument("--status", default=None, choices=["done", "dropped", "superseded", "branched"])   # none: left as it is
 ap.add_argument("--session", required=True)
 ap.add_argument("--node", required=True)
 ap.add_argument("--project-path", default="", dest="project_path")
@@ -88,9 +88,10 @@ for path, created, fm, extracted, user_notes in records:
             new_links.append(l)
             links_added.append(l)
 
-    fm["status"] = a.status
-    fm["status_source"] = "user"
-    fm["dormancy_risk"] = "low"  # closed = low
+    if a.status:
+        fm["status"] = a.status
+        fm["status_source"] = "user"
+        fm["dormancy_risk"] = "low"  # closed = low
     fm["tags"] = new_tags
     if new_links:
         fm["links"] = new_links
@@ -131,7 +132,7 @@ for path, created, fm, extracted, user_notes in records:
     stkconfig.write_record(path, stkconfig.record_text(fm, extracted, user_notes))
     report = report or {
         "prev_status": prev_status,
-        "new_status": a.status,
+        "new_status": a.status or prev_status,
         "name": fm.get("name", ""),
         "class": fm.get("class", ""),
         "tags_added": tags_added,
@@ -140,5 +141,5 @@ for path, created, fm, extracted, user_notes in records:
     }
 
 if len(paths) > 1:
-    print(f"[stk] {a.session} has {len(paths)} records, all closed: {', '.join(paths)}", file=sys.stderr)
+    print(f"[stk] {a.session} has {len(paths)} records, all {'closed' if a.status else 'edited'}: {', '.join(paths)}", file=sys.stderr)
 print(json.dumps(report, ensure_ascii=False))

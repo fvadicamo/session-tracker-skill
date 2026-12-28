@@ -81,6 +81,12 @@ Neither session is closed, so the `/rename` and `/branch` it prints carry `wip-`
 `naming_policy=off` the names are printed as given). A record that takes its name from the title of the session,
 at `branch --register` or in a pass, takes it without `wip-`.
 
+**`stk edit --name` gives the record of a session that goes on its name**, through the same guard, and leaves its status as it
+is. It is refused with `wip-`, like every name of a record: the marker goes in the title, `/rename wip-<name>`. From then on the
+name of the record is the user's (`name_source: user`): a later `/rename` changes the title alone, and a pass
+does not carry it over. To change the name again: `stk edit --name`, or `stk close --name` at the end.
+`edit` has no `--class`: as in `branch`, a name that ends like a `distill` is checked as one, and the class of the record stays as it is.
+
 ## Lexicon
 lowercase, separator `-`, ascii, no spaces or prepositions. Closed set of actions:
 `setup | fix | update | migration | refactor | integration | planning | check | issue | investigation | distill`.

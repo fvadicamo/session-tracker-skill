@@ -24,7 +24,7 @@ description: |-
   Mark tracker content with "(tracker, last pass <date>)": records are
   snapshots, not live state.
 
-  Dispatcher `stk` (scan|note|link|sync|index|publish|dashboard|close|branch|where|
+  Dispatcher `stk` (scan|note|link|sync|index|publish|dashboard|close|edit|branch|where|
   primary-check|repo-status|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
@@ -67,7 +67,7 @@ reports by day or plan (a record carries its session's `usage`, see `references/
 ## Architecture (summary)
 
 - **`stk`** (dispatcher, deterministic, no LLM): `scan | note | link | sync | index | close |
-  branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
+  edit | branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
 - **Extraction** (LLM, scoped): from JSONL to a sanitized digest. Driver-side (subagent,
   **a small model at low effort**) for nodes whose transcripts the driver can read; on-node for
   nodes it cannot (the node's own Claude session runs the extraction and returns only the
@@ -107,7 +107,7 @@ ssh on `doctor_remotes` (default: `remote_aliases` and `known_nodes`). To try th
 
 1. **Align**: `stk sync pull` brings the canon's mirror for this node to the local staging
    (watermark = `last_indexed_uuid` in the md files). It merges, record by record: local changes
-   not yet published (close, note, branch) stay, because the shard is per node and **shared**
+   not yet published (close, edit, note, branch) stay, because the shard is per node and **shared**
    among concurrent sessions.
 2. **Scan** (no LLM): `stk scan --since <dur>` emits a JSONL manifest of the new/changed sessions
    on stdout (unchanged ones do not appear): write it to `<data_dir>/manifest.jsonl`, where the
@@ -161,8 +161,8 @@ the record. Run by hand or on a schedule for a dormancy sweep.
 
 ### Notes between passes (no LLM)
 `stk note --current --kind <intent|past|present|future> "<text>"` (or `--session <id|unique prefix>`).
-Immediate append to the shard plus a stub md, without waiting for a pass. Capture the intent
-while it is fresh.
+Immediate append to the shard plus a stub md, without waiting for a pass. Capture the intent while it is fresh.
+Name and tags of a session that goes on: `stk edit --current --name <name, no wip-> --add-tag X` (status untouched).
 
 ### Cross-node coverage
 Add the remote legs: `stk -u <alias> scan` (delta pull plus central extraction for a readable
@@ -170,8 +170,8 @@ node) or on-node extraction for a node you cannot read (sanitized digest). Resol
 forward-reference pilot links of the bootstrap. Requires the ssh aliases configured on the
 driver.
 
-`-u <alias>` is not only for `scan`: the allowlist is `scan close note publish dashboard
-repo-status`. Everything runs **on the remote node** (open tab, resumability and the shard are
+`-u <alias>` is not only for `scan`: the allowlist is `scan close edit note publish
+dashboard repo-status`. Everything runs **on the remote node** (open tab, resumability and the shard are
 local concepts of that node), with safe argument quoting. Useful cases: `stk -u <alias>
 dashboard --triage` (the **live tabs of that node**), `stk -u <alias> close --session <sid>
 --status done` (close a session that lives there), then `stk -u <alias> publish` to propagate to
