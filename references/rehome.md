@@ -137,19 +137,28 @@ the new fields. Chaining step 2 reduces the window; it does not close it.
   in the output; and this form is util-linux, while on macOS `script` is BSD and has neither `-c` nor
   `-e` (it rejects them as `illegal option`), where the proven form is `script -q /dev/null <command>`.
 
-## Two measured traps
+## The record left in the old folder
 
-- **`sync publish` does not propagate deletions.** It uses `rsync -a` without `--delete`
-  (`cmd_sync` in `bin/stk`, both the local and the ssh branch; the `--delete` is only on the
-  read-only mirror `canon/`), so the old record in the canon **survives** even after you have removed it from the
-  shard: it must be deleted by hand *in the canon*. `stk publish` (with `canon_git=auto`) then commits the removal, because it does
-  `git add -- <canon>` on the directory (`cmd_publish`), and `git add` on a directory also stages
-  the deletions.
-- **Two records for the same `{node, session_id}` become two lines in the index**, with a contradictory
-  `project`: `stk index` globs the md files (`cmd_index`) and **does not deduplicate** by session id.
-  Every downstream query (dashboard, `where`, `related_sessions`) sees the session twice.
-  Measured on a throwaway canon: two records -> `index.jsonl: 2 sessions` and two lines for
-  that id; old one removed -> one.
+**`publish` does not propagate deletions**: the old record stays in the canon after you have removed it
+from the staging, and the next `sync pull` brings it back. Delete it in both, `$SHARD/<enc>/<sid>.md`
+and `<canon>/<node>/<enc>/<sid>.md` with the `<enc>` it was in, then `stk publish` (with `canon_git=auto` it commits the removal
+too). Another session's `publish` or `pull` between the two deletions puts the file back: check that both
+are still gone.
+
+As long as the old record is there, `stk index` keeps one row for the session and names the other record
+on stderr and in the `duplicates` field of the row (`references/schema.md`, "`index.jsonl` (derived)").
+
+## Two records for one session
+
+Up to 2.4.0 a session that changed folder got a second record. To list them:
+
+```bash
+jq -r 'select(.duplicates) | [.node, .session_id, (.duplicates | join(" "))] | @tsv' <canon>/index.jsonl
+```
+
+For each one, on its node: `stk sync pull`; copy what only the record in `duplicates` has (the lines of
+`## user_notes`, tags, links, dates, a digest) into the other one, in `$SHARD`; then delete it in both
+places as above and `stk publish`. The events need nothing: they are filed by session.
 
 ## What is not rewritten
 

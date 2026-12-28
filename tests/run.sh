@@ -2407,9 +2407,9 @@ eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id=="not
 eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "5"
 aif(){ jq -r 'select(.session_id=="dup") | "\(.goal) \(.summary)"' "$AI/canon4/index.jsonl"; }
 eq "index AI4: the first goal and summary line of the section wins" "$(aif)" "firstword firstsum"
-sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
+sed 's/^                text.setdefault(k, v.strip())$/                text[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
-sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
+sed 's/^                text.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
 sed -e 's/^        elif section == "extracted":$/        else:/' -e 's/^                break$/                pass/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
@@ -3360,7 +3360,7 @@ eq "mutation AO3: ... and its log" "$(aoev "$AOCL" "note b" "note c")" "0,1"
 aomut again bin/stk 's/rsync -aI "$out/rsync -a "$out/'; aonew; ao close --session ao4 --status done --add-tag t2 >/dev/null; ao sync publish >/dev/null; sedi 's/t2/t3/' "$AOR"; touch -r "$AOC" "$AOR"; ao sync publish >/dev/null; unset AOSTK; eq "mutation AO3: without -I it is not sent" "$(fmget "$AOC" tags)" "['t2']"
 aomut dirs helpers/sync.py 's/^        shutil.copystat(staging.root, out)$/        pass/'; aonew; ao note --session ao4 --kind past "note b" >/dev/null; chmod 750 "$AOS"; ao sync publish >/dev/null; unset AOSTK; if [ "$(fmode "$AOCL")" != 750 ]; then ok "mutation AO3: without the copy of the mode the folder of the node takes the one of outgoing/"; else ko "mutation AO3: mode kept"; fi
 
-echo "== AP: one session, one record (issue 18): a session that changes folder, the records split before =="
+echo "== AP: one session, one record (issues 18 and 19): a session that changes folder, the records split before, one row in the index =="
 AP="$T/ap"; APS="$AP/local/shard"; APC="$AP/canon/testnode"; APW="-x-repo--claude-worktrees-w"; mkdir -p "$AP/claude/sessions"
 APENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AP/local" STK_CANON_PATH="$AP/canon" CLAUDE_DIR="$AP/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
 ap(){ APENV bash "${APSTK:-$STK}" "$@" 2>&1; }
@@ -3421,7 +3421,35 @@ apmut merge helpers/merge.py 's/^    ep = next(iter.*$/    pass/'; apmoved ap1; 
 apmut scan bin/stk 's/^        \[\[ -f "$RECORD" \]\] || _find_record "$sid" "$encoded" || true$//'; apmoved ap1; eq "mutation AP1: without the search in scan the session is new again" "$(apscan ap1)" "new"; unset APSTK
 apmut all helpers/close.py 's/^for path, created, fm, extracted, user_notes in records:$/for path, created, fm, extracted, user_notes in records[:1]:/'; aptwo ap8; ap close --session ap8 --status done --name n >/dev/null; unset APSTK; eq "mutation AP4: a close of one record leaves the other open" "$(apboth ap8)" "unknown::1 done:n:1 "
 apmut path helpers/close.py '/^        fm\["project_path"\] = a.project_path$/d'; rm -rf "$APS"; rm "$AP/claude/projects/-x-repo/ap7.jsonl"; ap note --session ap7 --allow-unknown --kind intent "early" >/dev/null; aptr ap7 -x-repo /x/repo; ap close --session ap7 --status done >/dev/null; unset APSTK; eq "mutation AP3: the record of an early note stays without a path" "$(fmget "$APS/_unindexed/ap7.md" project_path)" ""
-
+# AP5: one row in the index for a session with two records, and nothing hidden
+apix(){ rm -rf "$AP/canon"; mkdir -p "$APC"; }
+aprow(){ jq -c "select(.session_id==\"$1\")|$2" "$AP/canon/index.jsonl"; }
+apix; aprec "$APC" -a ap20 unknown auto $'last_activity_at: "2026-12-05T08:00:00Z"\ntags: [t1, t2]\nname: ""\ngit_branch: b'; sedi 's/^## user_notes$/goal: the goal/' "$APC/-a/ap20.md"
+aprec "$APC" -b ap20 done user $'last_activity_at: "2026-12-04T08:00:00Z"\ntags: [t2, t3]\nname: n'; aprec "$APC" -c ap21 active auto; mkdir -p "$AP/canon/other"; aprec "$AP/canon/other" -a ap20 active auto; sedi 's/^node: .*/node: other/' "$AP/canon/other/-a/ap20.md"
+APO=$(ap index)
+eq "index AP5: one row, the record whose status the user set" "$(aprow ap20 'select(.node=="testnode")|[.status,.name]')" '["done","n"]'
+eq "index AP5: ... with what it lacks from the other, the items of both and the latest date" "$(aprow ap20 'select(.duplicates)|[.git_branch,.goal,(.tags|sort|join(" ")),.last_activity_at]')" '["b","the goal","t1 t2 t3","2026-12-05T08:00:00Z"]'
+eq "index AP5: ... and the path of the one set aside" "$(aprow ap20 'select(.duplicates)|.duplicates')" '["testnode/-a/ap20.md"]'
+if has "$APO" "testnode/ap20 has 2 records: the row is testnode/-b/ap20.md (done), not testnode/-a/ap20.md (unknown)" && has "$APO" "3 sessions"; then ok "index AP5: ... named on stderr too"; else ko "index AP5: $APO"; fi
+eq "index AP5: control, no such field on the others, and the same id on another node is another session" "$(jq -s -c 'map(select(.duplicates|not)|.node+"/"+.session_id)|sort' "$AP/canon/index.jsonl")" '["other/ap20","testnode/ap21"]'
+apix; aprec "$APC" -a ap22 active auto 'last_activity_at: "2026-12-04T08:00:00Z"'; aprec "$APC" -b ap22 paused auto 'last_activity_at: 2026-12-05T01:00:00+02:00'; aprec "$APC" -c ap22 unknown auto; ap index >/dev/null
+eq "index AP5: without a status of the user, the last to work, compared as dates" "$(aprow ap22 '[.status,.last_activity_at,(.duplicates|join(","))]')" '["paused","2026-12-04T23:00:00Z","testnode/-a/ap22.md,testnode/-c/ap22.md"]'
+# a tie: `close` gives both records one status and one date. The row is the last that a pass has read
+apix; for APD in "-a 03 early" "-b 04 full"; do set -- $APD; aprec "$APC" "$1" ap25 done user "last_activity_at: \"2026-12-05T08:00:00Z\"
+last_indexed_at: \"2026-12-$2T08:00:00Z\"
+name: $3
+name_source: auto"; sedi "s/^## user_notes\$/goal: $3/" "$APC/$1/ap25.md"; done; ap index >/dev/null
+eq "index AP5: two records closed together, the last that was read" "$(aprow ap25 '[.goal,.name,.duplicates[0]]')" '["full","full","testnode/-a/ap25.md"]'
+sedi 's/^name_source: .*/name_source: user/' "$APC/-a/ap25.md"; ap index >/dev/null; eq "index AP5: ... with the name of the user, if the other has it" "$(aprow ap25 '[.goal,.name,.name_source]')" '["full","early","user"]'
+apix; aprec "$APC" -a ap26 done user 'name: shop-done'; aprec "$APC" -b ap26 branched user $'last_activity_at: "2026-12-05T08:00:00Z"\nname: shop-trunk'; ap index >/dev/null
+eq "index AP5: a session that the user closed is not open for its older checkpoint" "$(aprow ap26 '[.status,.last_activity_at]')" '["done","2026-12-05T08:00:00Z"]'
+# AP6: back to one record, as references/rehome.md says
+aptwo ap23; ap publish >/dev/null; ap sync pull >/dev/null; rm "$APS/-x-repo/ap23.md" "$APC/-x-repo/ap23.md"; ap publish >/dev/null; ap sync pull >/dev/null
+eq "index AP6: a record deleted in the staging and in the canon stays deleted" "$(apwhere ap23)|$(aprow ap23 '[.status,.duplicates]')" "$APW|[\"active\",null]"
+apmut one bin/stk 's/^    records.setdefault((md.split(os.sep)\[-3\], os.path.basename(md)\[:-3\]), \[\])/    records.setdefault(md.split(os.sep)[-3:], [])/;s/records.setdefault(md.split(os.sep)\[-3:\], \[\])/records.setdefault((md.split(os.sep)[-3], os.path.basename(md)[:-3], md), [])/;s/^for (node, sid), found in/for (node, sid, _), found in/'
+apix; aprec "$APC" -a ap24 unknown auto; aprec "$APC" -b ap24 done user; ap index >/dev/null; eq "mutation AP5: a row per record shows a closed session among the open ones" "$(aprow ap24 .status | LC_ALL=C sort | paste -sd, -)" '"done","unknown"'
+apmut rule bin/stk 's/^    found.sort(key=lambda r: (r\[1\].get("status_source") == "user", .*$/    found.sort(key=lambda r: (/'; aprec "$APC" -a ap24 unknown auto 'last_activity_at: "2026-12-05T08:00:00Z"'; ap index >/dev/null; eq "mutation AP5: by date alone the close is hidden" "$(aprow ap24 .status)" '"unknown"'
+apmut path5 bin/stk '/^        row\["duplicates"\] = rel\[1:\]$/d'; ap index >/dev/null; unset APSTK; eq "mutation AP5: without the field the other record is not found from the index" "$(aprow ap24 .duplicates)" "null"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

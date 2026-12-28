@@ -946,8 +946,8 @@ def activity(node, sid, value, status):
     if own is None and (node, sid, "status_change") in last:
         return last[(node, sid, "status_change")], "status_change"
     return own, None
-rows = []
-for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
+records = {}   # (node, session) -> its records: (path, frontmatter fields, goal and summary)
+for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
     try:
         txt = open(md, encoding="utf-8").read()
         if not txt.startswith("---"):
@@ -960,14 +960,9 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     except Exception as e:
         sys.stderr.write(f"[stk index] skip {md}: {e}\n"); continue
     row = {k: data.get(k) for k in fields if k in data}
-    at, source = activity(md.split(os.sep)[-3], os.path.basename(md)[:-3], row.get("last_activity_at"), row.get("status"))
-    if at:   # one format for every row: who reads the index compares these dates as text
-        row["last_activity_at"] = at.isoformat(timespec="seconds").replace("+00:00", "Z")
-    if source:
-        row["last_activity_source"] = source
     # goal and summary are lines of `## extracted` in the body, not frontmatter; the same words in
     # `## user_notes` are not them. No text, no key.
-    section = ""
+    text, section = {}, ""
     for ln in (parts[2] if len(parts) > 2 else "").splitlines():
         if ln.startswith("## "):
             section = ln[3:].strip()
@@ -976,8 +971,41 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
         elif section == "extracted":
             k, sep, v = ln.partition(":")
             if sep and k in ("goal", "summary") and v.strip():
-                row.setdefault(k, v.strip())
-    rows.append((at or datetime.min.replace(tzinfo=timezone.utc), row))
+                text.setdefault(k, v.strip())
+    records.setdefault((md.split(os.sep)[-3], os.path.basename(md)[:-3]), []).append((md, row, text))
+oldest = datetime.min.replace(tzinfo=timezone.utc)
+rows = []
+for (node, sid), found in records.items():
+    # one row per session. Of two records (a session that changed folder got a second one, up to 2.4.0)
+    # the row is the one whose status the user set, a closed one before the others, then the last to work,
+    # then the last that a pass has read; what it lacks comes from the others, and their paths stay in the row.
+    found.sort(key=lambda r: (r[1].get("status_source") == "user", r[1].get("status") in ("done", "dropped", "superseded"),
+                              when(r[1].get("last_activity_at")) or oldest, when(r[1].get("last_indexed_at")) or oldest), reverse=True)
+    (_, row, text), others = found[0], found[1:]
+    if others:
+        rel = [os.path.relpath(md, root) for md, _, _ in found]
+        sys.stderr.write(f"[stk index] {node}/{sid} has {len(found)} records: the row is {rel[0]} ({row.get('status')}), not "
+                         + ", ".join(f"{p} ({r.get('status')})" for p, (_, r, _) in zip(rel[1:], others)) + "\n")
+        named = sorted((r for _, r, _ in found if r.get("name")), key=lambda r: r.get("name_source") != "user")
+        if named:   # with its source: a name of the user before the title of a transcript
+            row = {**row, **{k: named[0].get(k) for k in ("name", "name_source")}}
+        days = [d for d in (when(r.get("last_activity_at")) for _, r, _ in found) if d]
+        for _, r, t in others:
+            for k, v in r.items():
+                if isinstance(v, list) and isinstance(row.get(k) or [], list):
+                    row[k] = (row.get(k) or []) + [x for x in v if x not in (row.get(k) or [])]
+                elif row.get(k) in (None, ""):
+                    row[k] = v
+            text = {**t, **text}
+        if days:
+            row["last_activity_at"] = max(days)
+        row["duplicates"] = rel[1:]
+    at, source = activity(node, sid, row.get("last_activity_at"), row.get("status"))
+    if at:   # one format for every row: who reads the index compares these dates as text
+        row["last_activity_at"] = at.isoformat(timespec="seconds").replace("+00:00", "Z")
+    if source:
+        row["last_activity_source"] = source
+    rows.append((at or oldest, {**row, **text}))
 rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)

@@ -77,6 +77,13 @@ All notable changes to this project are documented here. The format follows
   second one that left the first open; `scan` compares with that one. In a worktree made by Claude Code the
   record keeps the `project` of its repo. `close` and `branch` write in all the records of a session that
   has more than one from before, and name them.
+- `index` writes one row for a session with two records (#19): the one whose status the user set, a closed
+  one before the others, then the latest, completed with what the other has. The new field `duplicates` has
+  the paths of the records set aside, also named on stderr. `references/rehome.md`, "Two records for one
+  session", says how to go back to one.
+- Upgrading: a session closed in one of its two records is no longer listed among the open ones, also when
+  the other one has open items: `jq 'select(.duplicates)'` on `index.jsonl` finds them. A record may be in
+  another folder than its transcript: look for `<node>/*/<session-id>.md`.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

@@ -18,7 +18,7 @@ The "global log" is the union of the `<node>/events.jsonl`: each node owns only 
 
 Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents; the last section, so all that follows its heading is notes).
 
-A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.4.0 such a session got a second record; for those, `close` and `branch` write in all of them.
+A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.4.0 such a session got a second record; for those, `close` and `branch` write in all of them, and "Two records for one session" in `rehome.md` says how to go back to one.
 
 A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand.
 
@@ -103,6 +103,8 @@ Written by the git step of `stk publish` (`canon_git=auto`) from `<node>/events.
 - absent: the record's own date, read from the transcript;
 - `note`: the session's last `note` event, for a record without a date, or for one that is not closed and has an earlier date (the session went on after the last pass). Notes are nearly always written while the session works, so it was at work at least until then; one added from another session makes it look more recent. On a closed record with a date a later note changes nothing;
 - `status_change`: the last `status_change` event, when there is neither a date nor a note. The work was over by then, possibly days before: sessions are also closed later, many at a time.
+
+A session with two records has one row: the record whose status the user set (a closed one before the others), then the one with the latest date, then the last that a pass has read. A name of the user goes before a title of the transcript. What it lacks comes from the other, the lists hold the items of both, `last_activity_at` is the latest. `duplicates` (the word that Bugzilla uses for the bugs that repeat the one kept) lists the paths of the records set aside, relative to the canon: their notes, status and digest are only there. `stk index` names them on stderr too.
 
 The events are those of `<node>/events.jsonl` in the canon, so the host of the canon needs no transcript. In a fresh clone of a store under git that file is missing until a `stk publish` rebuilds it: the dates are back at the next index.
 
