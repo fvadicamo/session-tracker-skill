@@ -2153,7 +2153,7 @@ if [ "$(sh -c "printf %s \$'a'")" = a ]; then skip "mutation AF1: %q alone (sh r
 mkmut rq82 "" "" ""; sedi 's/^_canon_remote() { .*$/_canon_remote() { printf "%s:%s" "$STK_CANON_HOST" "$1"; }/' "$T/mut-rq82/bin/stk"
 eq "mutation AF1: with the path as it is, an rsync that leaves it to the shell fails" "$(af82 RSYNC_OLD_ARGS=1 "$T/mut-rq82/bin/stk")" "1,1|0|0,0|some"
 mkmut env82 "" "" ""; sedi 's/ RSYNC_OLD_ARGS=1 RSYNC_PROTECT_ARGS=0 "$@"/ "$@"/' "$T/mut-env82/bin/stk"
-if rsync --help 2>&1 | grep -q -e --old-args; then
+if grep -q -e --old-args <<<"$(rsync --help 2>&1)"; then   # not a pipe: with pipefail an rsync that is still writing makes it a no
     eq "mutation AF1: without the two variables an rsync that quotes by itself quotes twice" "$(af82 RSYNC_OLD_ARGS=0 "$T/mut-env82/bin/stk")" "1,1|0|0,0|none"
 else skip "mutation AF1: quoted twice (this rsync does not quote)"; fi
 # AF2: the -u alias is also the remote STK_NODE inside the command string: the slug lexicon keeps it one word
@@ -4434,6 +4434,8 @@ bkno "while another command writes the records" "another stk process holds" --se
 if [ "$(id -u)" = 0 ]; then skip "rehome BK5: root writes everywhere"; else
   bknew; mkdir "$BKB"; chmod 500 "$BKB"; bkno "a project folder where it cannot write" "$BKB is not a folder where this user can write" --session "$BKS" --to "$BKN"
   bkmut helpers/rehome.py 's/if not os.path.isdir(d) or not os.access(d, os.W_OK | os.X_OK):/if False:/' "a folder where it cannot write" --session "$BKS" --to "$BKN"; chmod 700 "$BKB"
+  bknew; chmod 400 "$BKA/$BKS.jsonl"; bkno "a transcript that it cannot write" "$BKS.jsonl cannot be read and written by this user" --session "$BKS" --to "$BKN"
+  bkmut helpers/rehome.py 's/if not os.access(path, os.R_OK | os.W_OK):/if False:/' "a transcript that it cannot write" --session "$BKS" --to "$BKN"; chmod 600 "$BKA/$BKS.jsonl"
 fi
 BKD=$(mktemp -d /dev/shm/stk-bk.XXXXXX 2>/dev/null) || BKD=""
 if [ -z "$BKD" ] || [ "$(df -P "$BKD" | awk 'END{print $6}')" = "$(df -P "$BK" | awk 'END{print $6}')" ]; then skip "rehome BK5: no second disk here"; else

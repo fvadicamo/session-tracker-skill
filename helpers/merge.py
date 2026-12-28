@@ -230,11 +230,7 @@ for sid, dg in digests.items():
         if not any(x.get("node") == NODE and x.get("session_id") == c for x in chld):
             chld.append({"node": NODE, "session_id": c})
 
-    # a worktree that Claude Code made is not a project: the record keeps the one of its repo
-    repo, in_worktree, _ = (m.get("project_path") or "").partition("/.claude/worktrees/")
-    project = m.get("project", "")
-    if in_worktree and existing_fm.get("project") == os.path.basename(repo):
-        project = existing_fm["project"]
+    project = stkconfig.record_project(existing_fm, m.get("project_path") or "", m.get("project", ""))
 
     fm_out = {
         "schema": "v0",

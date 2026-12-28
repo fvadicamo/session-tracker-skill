@@ -40,13 +40,6 @@ def last_folder(path):
     return None
 
 
-def project_of(fm, folder):
-    """the `project` of a record whose session is in that folder. A worktree that Claude Code made is not a project: the
-    record keeps the one of its repo, as in the merge of a pass"""
-    repo, in_worktree, _ = folder.partition("/.claude/worktrees/")
-    return fm["project"] if in_worktree and fm.get("project") == os.path.basename(repo) else os.path.basename(folder)
-
-
 def append(path, line):
     """adds a line to a transcript, whole or not at all. The date of the file stays: Claude Code goes by it when it
     deletes the old transcripts and when it lists them, and a move is not use."""
@@ -96,8 +89,8 @@ def main():
     if a.apply:
         try:
             lock = stkconfig.lock_staging()   # noqa: F841  held to the end: no other writer of the record in between
-        except TimeoutError as e:
-            sys.exit(f"stk: rehome: {e}")
+        except OSError as e:   # busy, or a data folder where this user cannot write
+            refuse(str(e))
     found = glob.glob(os.path.join(glob.escape(a.projects), "*", glob.escape(sid) + ".jsonl"))
     if len(found) != 1:
         refuse(f"{sid} has {len(found)} transcripts, and one is needed{': ' * bool(found)}{', '.join(sorted(found))}")
@@ -126,8 +119,9 @@ def main():
             record = stkconfig.read_record(md if os.path.exists(md) else os.path.join(stkconfig._canon_root(a.node), folder, f"{sid}.md"))
         except (OSError, ValueError) as e:
             refuse(str(e))
-        if (record[0].get("project"), record[0].get("project_path")) != (project_of(record[0], to), to):
-            records.append((md, record))
+        project = stkconfig.record_project(record[0], to, os.path.basename(to))
+        if (record[0].get("project"), record[0].get("project_path")) != (project, to):
+            records.append((md, project, record))
 
     says = last_folder(path)
     steps = []
@@ -136,9 +130,9 @@ def main():
     for d in beside:
         steps.append(f"its folder   {d}/\n            -> {dest}/")
     if says != to:
-        steps.append(f"one line     added to the transcript: the session is in {to}, no longer in {says}")
-    for md, (fm, _, _) in records:
-        steps.append(f"record       {md}\n             project {fm.get('project') or '(none)'} -> {project_of(fm, to)}, project_path {fm.get('project_path') or '(none)'} -> {to}")
+        steps.append(f"one line     added to the transcript: the session is in {to}" + (f", no longer in {says}" if says else ""))
+    for md, project, (fm, _, _) in records:
+        steps.append(f"record       {md}\n             project {fm.get('project') or '(none)'} -> {project}, project_path {fm.get('project_path') or '(none)'} -> {to}")
     if not steps:
         print(f"[stk] rehome: {sid} is already in {to}, nothing to do")
         return
@@ -152,8 +146,8 @@ def main():
         os.makedirs(dest, exist_ok=True)
         if says != to:
             append(path, line)
-        for md, (fm, extracted, notes) in records:
-            fm["project"], fm["project_path"] = project_of(fm, to), to
+        for md, project, (fm, extracted, notes) in records:
+            fm["project"], fm["project_path"] = project, to
             stkconfig.write_record(md, stkconfig.record_text(fm, extracted, notes))
         for d in beside:
             os.rename(d, os.path.join(dest, sid))

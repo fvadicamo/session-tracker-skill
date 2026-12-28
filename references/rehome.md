@@ -37,6 +37,7 @@ worked in more than one folder has more than one. The last line counts, for Clau
 
 **The date of the transcript stays the one it was**, because Claude Code goes by it to delete old transcripts (`cleanupPeriodDays`)
 and to sort the picker. So a move does not give a session more time: if it is about to be deleted, resume it.
+(Killed in the instant between the line and the date, it has the date of that moment: it lives longer.)
 
 The links with other sessions (`children`, `pilots`, `forked_from`) are by node and session id, and do not change.
 
@@ -49,6 +50,9 @@ project folder is over 200 characters (Claude Code then adds a hash of its own);
 The transcript is renamed, never copied: at every moment there is one, with every byte it had. If the command is stopped halfway (killed, disk
 full), **run it again with the same arguments**: it looks at what is there and does what is missing. The same for a transcript that was
 moved by hand without the rest. A session that is already in place gives "nothing to do".
+
+"is OPEN now" and no tab has it: after a crash `<claude>/sessions/<pid>.json` stays, and another program can have got that pid. Check with
+`ps -p <pid>`; if it is not Claude Code, delete that file.
 
 Do not resume the session while the command runs: it looks for an open tab once, at the start. And do not move one between the `stk scan` and the
 merge of a pass that has it: the merge writes the project that the scan saw. If it happened, the same `rehome` again corrects the record.

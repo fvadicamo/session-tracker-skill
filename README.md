@@ -94,7 +94,7 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
 
 ```
 [1] RAW LOGS            ~/.claude/projects/<encoded-cwd>/<sid>.jsonl
-    (per node, source)     written by Claude Code, never modified by the skill
+    (per node, source)     written by Claude Code; of the skill only `stk rehome` touches them
         |  scan + extraction (LLM) + merge      <- one "pass"
         v
 [2] LOCAL STAGING       <data_dir> (default ~/.local/session-tracker/)
