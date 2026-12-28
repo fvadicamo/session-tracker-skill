@@ -409,10 +409,11 @@ _find_record() {
 # does not follow it: it stays where it was first written, or the session would end up with two. So
 # the folder is the one of the record that exists, then the one of the transcript, then _unindexed.
 # RESOLVED_STARTED and RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads
-# them; empty without a transcript or without a timestamp in it.
+# them; empty without a transcript or without a timestamp in it. RESOLVED_PARENT and RESOLVED_TITLE: the
+# session it was forked from and its last /rename, empty if none.
 _resolve_encoded() {
     local sid="$1" f span
-    RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
+    RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""; RESOLVED_STARTED=""; RESOLVED_LAST=""; RESOLVED_PARENT=""; RESOLVED_TITLE=""
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
     if [[ -n "$f" ]]; then
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
@@ -420,9 +421,11 @@ _resolve_encoded() {
         # line by line: the last line of a live session may be half written, and it must not lose the rest
         span=$(jq -Rrn 'reduce (inputs | fromjson? | objects) as $e ({};
                   (if $e.cwd != null then .cwd = $e.cwd else . end)
-                  | (if ($e.timestamp | type) == "string" then (.first //= $e.timestamp | .last = $e.timestamp) else . end))
-                | "\(.first // "")\n\(.last // "")\n\(.cwd // "")"' "$f" 2>/dev/null) || span=""
-        { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
+                  | (if ($e.timestamp | type) == "string" then (.first //= $e.timestamp | .last = $e.timestamp) else . end)
+                  | (if $e.forkedFrom != null then .parent //= ($e.forkedFrom.sessionId? // null) else . end)
+                  | (if $e.type == "custom-title" and $e.customTitle != null then .title = $e.customTitle else . end))
+                | [.first, .last, .parent, .title, .cwd] | map(. // "" | tostring | gsub("\n"; " ")) | join("\n")' "$f" 2>/dev/null) || span=""
+        { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_PARENT; IFS= read -r RESOLVED_TITLE; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
         return 0
     fi
     if _find_record "$sid" _unindexed; then
@@ -576,17 +579,10 @@ cmd_scan() {
     done
     [[ -z "$alt" ]] || pilot_re="(^|[^A-Za-z0-9_-]|\\\\[nrt])($alt)[[:space:]]+(-u|--user)[[:space:]]+[A-Za-z0-9_.-]+"
 
-    shopt -s nullglob
-    local f
-    for f in "$CLAUDE_DIR"/projects/*/*.jsonl; do
-        local mtime; mtime=$(file_mtime "$f")
-        [[ "$mtime" -ge "$cutoff" ]] || continue
-        local sid encoded base pilots stored last_uuid status
-        sid=$(basename "$f" .jsonl)
-        encoded=$(basename "$(dirname "$f")")
-
-        base=$(jq -rn --arg sid "$sid" '
-            reduce inputs as $e (
+    # What a transcript says of its session. The file is read whole, and again line by line (jq -R, a third
+    # slower) only when that fails: a line cut short, by a live session or by a crash, is one line less.
+    local timeline='
+            reduce (inputs | if type == "string" then fromjson? else . end | objects) as $e (
               {first:null,last:null,cwd:null,branch:null,forked:null,uuid:null,n:0,ctitle:null,atitle:null};
               .n += 1
               | (if ($e.timestamp != null) then (.first = (.first // $e.timestamp) | .last = $e.timestamp) else . end)
@@ -599,9 +595,20 @@ cmd_scan() {
             )
             | {session_id:$sid, started_at:.first, last_activity_at:.last, cwd:.cwd,
                git_branch:.branch, forked_from:.forked, last_uuid:.uuid, n_events:.n,
-               custom_title:(.ctitle // .atitle)}
-        ' "$f" 2>/dev/null) || continue
-        [[ -n "$base" ]] || continue
+               custom_title:(.ctitle // .atitle)}'
+
+    shopt -s nullglob
+    local f
+    for f in "$CLAUDE_DIR"/projects/*/*.jsonl; do
+        local mtime; mtime=$(file_mtime "$f")
+        [[ "$mtime" -ge "$cutoff" ]] || continue
+        local sid encoded base pilots stored last_uuid status
+        sid=$(basename "$f" .jsonl)
+        encoded=$(basename "$(dirname "$f")")
+
+        base=$(jq -rn --arg sid "$sid" "$timeline" "$f" 2>/dev/null) \
+            || base=$(jq -Rrn --arg sid "$sid" "$timeline | select(.n_events > 0)" "$f" 2>/dev/null) || base=""
+        [[ -n "$base" ]] || { echo "[stk] scan: $sid left out, its transcript cannot be read: $f" >&2; continue; }
 
         last_uuid=$(jq -r '.last_uuid // ""' <<<"$base")
         pilots="[]"
@@ -1551,13 +1558,11 @@ cmd_branch() {
     if [[ "$register" -eq 1 ]]; then
         # CHILD side: the parent comes from the forkedFrom FIELD (no grep)
         [[ -n "$f" ]] || die "branch --register: transcript not found for $sid"
-        local parent title
-        parent=$(jq -rn 'first(inputs | select(.forkedFrom != null) | .forkedFrom.sessionId)' "$f" 2>/dev/null || true)
-        if [[ -z "$parent" || "$parent" == "null" ]]; then
+        local parent="$RESOLVED_PARENT" title="$RESOLVED_TITLE"
+        if [[ -z "$parent" ]]; then
             echo "[stk] branch --register: $sid is not a branch (no forkedFrom), nothing to register"
             return 0
         fi
-        title=$(jq -rn 'last(inputs | select(.type=="custom-title" and .customTitle!=null) | .customTitle) // empty' "$f" 2>/dev/null || true)
         local args=("$md" --session "$sid" --node "$node" --project-path "${cwd:-}" --forked-from "$parent")
         [[ -n "$title" ]] && args+=(--name "$title")
         args+=(--started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
@@ -1621,11 +1626,8 @@ cmd_where() {
     if [[ -n "$sid" ]]; then
         local f; f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
         if [[ -n "$f" ]]; then
-            [[ -z "$cwd" ]] && cwd=$(jq -rn 'reduce inputs as $e (null; if $e.cwd!=null then $e.cwd else . end)' "$f" 2>/dev/null)
-            if [[ -z "$forked" ]]; then
-                forked=$(jq -rn 'first(inputs | select(.forkedFrom != null) | .forkedFrom.sessionId)' "$f" 2>/dev/null || true)
-                [[ "$forked" == "null" ]] && forked=""
-            fi
+            _resolve_encoded "$sid"
+            cwd="${cwd:-$RESOLVED_CWD}"; forked="${forked:-$RESOLVED_PARENT}"
         fi
         if [[ -z "$intent" && -f "$SHARD/events.jsonl" ]]; then
             intent=$(jq -r --arg s "$sid" 'select(.session_id==$s and .event=="note" and .kind=="intent") | .text' "$SHARD/events.jsonl" 2>/dev/null | tail -1) || intent=""

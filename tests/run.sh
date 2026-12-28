@@ -2953,7 +2953,7 @@ almut close helpers/close.py '/^    if a.last_activity_at:$/{N;d;}'; altr al7 20
 eq "mutation AL1: without the write in close the record has no last date" "$(aldates al7)" "2026-12-16T08:00:00.000Z "
 almut stub helpers/stub.py '/^if a.last_activity_at:$/{N;d;}'; rm "$ALS/-al/al5.md"; al branch --register --session al5 >/dev/null
 eq "mutation AL1: ... nor in the stub of a branch" "$(aldates al5)" "2026-12-14T10:00:00.000Z "
-almut tol bin/stk 's/jq -Rrn .reduce (inputs | fromjson? | objects)/jq -rn '"'"'reduce inputs/'; printf '{"type":"assist' >> "$ALP/al7.jsonl"; rm "$ALS/-al/al7.md"; al note --session al7 --kind past x >/dev/null
+almut tol bin/stk 's/span=$(jq -Rrn \(.*\)reduce (inputs | fromjson? | objects)/span=$(jq -rn \1reduce inputs/'; printf '{"type":"assist' >> "$ALP/al7.jsonl"; rm "$ALS/-al/al7.md"; al note --session al7 --kind past x >/dev/null
 eq "mutation AL1: read as one JSON stream the half-written line loses the folder" "$(grep -c '^project_path: "/al"' "$ALS/-al/al7.md")" "0"
 rm -rf "$AL/canon"; mkdir -p "$AL/canon/other/-p"; alrec other noted 'status: done'; alev other noted note 2026-11-02T10:00:00Z; alev other noted status_change 2026-11-20T10:00:00Z
 alrec other resumed $'status: active\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other resumed note 2026-11-12T10:00:00Z
@@ -3484,6 +3484,26 @@ if has "$AQO" "aqnumb-1.md: the frontmatter is not"; then ok "odd record AQ5: ..
 apmut aqtext bin/stk 's/^        odd = \[k for k in texts .*$/        odd = []/'; aq aqname-1 "---\nsession_id: aqname-1\nnode: testnode\nname: 0042\nstatus: active\n$AQE"; eq "mutation AQ2: a number in the index stops both views" "${AQR%%|*}" "0 1 1"
 apmut aqpath bin/stk 's/^            row\[k\] = row.get(k) or v$/            pass/'; aq aqnode-1 "---\nsession_id: aqnode-1\nstatus: active\n$AQE"; eq "mutation AQ3: without the node of the path the dashboard stops" "${AQR%%|*}" "0 1 0"
 apmut aqdict bin/stk 's/^        if not isinstance(data, dict):$/        if False:/'; aq aqnumb-1 "---\n42\n$AQE"; unset APSTK; eq "mutation AQ4: without the check a number still does not stop index, but the reason is lost" "$(printf '%s' "$AQO" | grep -c 'not a list of')" "0"
+echo "== AR: a transcript with a line cut short is read all the same (issue 58) =="
+# arcut <sid> <where: end|middle>: a transcript of three lines and one that a write left half done
+arcut(){ local f="$AP/claude/projects/-x-repo/$1.jsonl"; mkdir -p "$AP/claude/projects/-x-repo"
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T10:00:00Z","uuid":"u1","forkedFrom":{"sessionId":"arparent"}}\n{"type":"custom-title","customTitle":"cut-title"}\n' > "$f"
+    if [ "$2" = middle ]; then printf '{"type":"assist\n' >> "$f"; fi
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T11:00:00Z","uuid":"u2"}\n' >> "$f"
+    if [ "$2" = end ]; then printf '{"type":"assist' >> "$f"; fi; }
+arrow(){ jq -c --arg s "$1" 'select(.session_id==$s)|[.last_uuid,.started_at,.last_activity_at,.forked_from,.custom_title,.n_events,.project_path]'; }
+rm -rf "$APS" "$AP/canon" "$AP/claude/projects"; arcut arend end; arcut armid middle; arcut arwhole none
+ARW='["u2","2026-12-20T10:00:00Z","2026-12-20T11:00:00Z","arparent","cut-title",3,"/x/repo"]'; ARO=$(ap scan --all); ARC=$?
+eq "cut line AR1: control, a whole transcript" "$ARC|$(printf '%s\n' "$ARO" | arrow arwhole)" "0|$ARW"
+eq "cut line AR1: scan has the session whose last line is half written" "$(printf '%s\n' "$ARO" | arrow arend)" "$ARW"
+eq "cut line AR1: ... and the one with such a line in the middle" "$(printf '%s\n' "$ARO" | arrow armid)" "$ARW"
+printf '\000\001 not a transcript\n' > "$AP/claude/projects/-x-repo/arjunk.jsonl"; ARO=$(ap scan --all); ARC=$?
+if [ $ARC -eq 0 ] && has "$ARO" "scan: arjunk left out, its transcript cannot be read: $AP/claude/projects/-x-repo/arjunk.jsonl" && has "$ARO" '"session_id":"arwhole"'; then ok "cut line AR2: a file with no line to read is named, and scan goes on"; else ko "cut line AR2: rc=$ARC $ARO"; fi
+rm "$AP/claude/projects/-x-repo/arjunk.jsonl"
+if has "$(ap scan --all)" "left out"; then ko "cut line AR2: control, nothing to name and something named"; else ok "cut line AR2: control, the other transcripts are not named"; fi
+for ARS in arend armid; do ap branch --register --session $ARS >/dev/null; eq "cut line AR3: branch --register has the parent and the title ($ARS)" "$(fmget_forked "$APS/-x-repo/$ARS.md")|$(fmget "$APS/-x-repo/$ARS.md" name)" "arparent|cut-title"; done
+eq "cut line AR4: where --session has the folder and the parent" "$(ap where --session arend | jq -c '[.current.cwd,.current.forked_from]')" '["/x/repo","arparent"]'
+apmut arscan bin/stk '/|| base=$(jq -Rrn --arg sid/d;s/^\(        base=$(jq -rn --arg sid "$sid" "$timeline" "$f" 2>\/dev\/null)\) \\$/\1 || base=""/'; eq "mutation AR1: without the second reading the session is lost" "$(ap scan --all 2>&1 | grep -v 'left out' | arrow arend)" ""; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
   no closing `---`, is not a list of `key: value` lines or has a value that JSON cannot hold. It and `publish` still exit 0. Before, `dashboard`
   and `dashboard --triage` ended with a traceback, and with a frontmatter that is only a number `index` did
   too. `note` writes the id in quotes. Run `stk index` once after the update if a view stops today.
+- `scan` no longer loses, without a word, a session whose transcript has a line cut short by a live session
+  or by a crash (#58): it reads the other lines. If none can be read, the session is left out and named on
+  stderr. `branch --register` and `where` read such a transcript too; before, the first lost the title,
+  and the second ended with exit 5 and no message.
 
 ## [2.4.0] - 2026-12-28
 
