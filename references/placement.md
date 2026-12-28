@@ -80,6 +80,24 @@ the local git (no network), and only when it has a folder to propose:
 A block found further up, outside the repository of the cwd, speaks of the folder it is in: if its node is
 another one it holds, a folder on this node is not proposed. A path that starts with `~` is read with the home of this node.
 
+### A folder with several subjects
+
+A repo that hosts several skills is declared in the naming map with a list, the same that the guard on the names reads
+(`naming.md`, "Several subjects for one folder"), so `where` and `close --name` agree on what belongs to the folder:
+
+```yaml
+contexts:
+  skills-repo: [skr, search-skill, deploy-skill]   # the root: the subject of the repo first, then its skills
+path_overrides:
+  skills-repo/skills/search: search-skill          # the folder of one skill and everything below it
+```
+
+The cluster is then made of the sessions of every subject in the list. The home stays the one of the first, plus the
+sessions of the others that ran **inside** the folder or a worktree of it, on any node, and these count as run at its root. A skill that also has a
+repo of its own shows up among the `related_sessions`, and does not take the container there. The guard accepts the subjects
+in the list and refuses the others, so list all the skills. Nothing is guessed from a
+`skills/<name>/` in the path: a folder that the map does not name keeps the subject it had.
+
 No `project->home` registry: it would duplicate `index.jsonl` (where the work
 lands) + ownership (who is primary). If the derivation turns out to be noisy, the
 next step is an optional field `home: {node, path}` per subject in
@@ -153,4 +171,4 @@ Default sources: the index (`<canon_path>/index.jsonl` with `canon_mode=local`, 
 - **Sparse ownership blocks**: many repos do not have a structured `## Node ownership` (they use prose or delegate to `CLAUDE.local.md`). v1 relies on the cluster + the block where there is one; a repo without the block is resolved from the cluster alone.
 - **Prose**: from the read-only `CLAUDE.local.md` we get `is_secondary_here` and, if cited, the `primary_node`; **not** the `primary_path` (we recover it from the cluster on that node, if present).
 - **`real-target`**: for heterogeneous repos (`ops`) the subject is not resolvable from the cwd alone; without intent the home stays undetermined (`unknown`). With the intent, a home in another repo of this node is not proposed either: the match is on single words, too little to send someone out of a repository. One on another node is proposed.
-- **Multi-skill repos (container)**: for repos that host several skills under one root (`skills-repo`, ...), `subject_of(cwd)` gives the token of the repo, coarser than the naming subject (one skill). The cluster under-matches (it looks for `<repo-token>-*`, misses the `<skill>-*`); the **node** (ownership) holds anyway. A per-skill token resolver is issue #13. Marking such a repo `real-target` is not the remedy: the intent word matching produces noise.
+- **Multi-skill repos (container)**: at the root of a repo that hosts several skills the subject is the one of the repo, and the sessions named `<skill>-*` that ran elsewhere are found only if the map says which skills they are: see "A folder with several subjects". Marking such a repo `real-target` is not the remedy: the intent word matching produces noise.

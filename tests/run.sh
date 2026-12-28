@@ -4084,6 +4084,50 @@ apmut be6 helpers/where.py 's/ (or any" in p/" in p/'; eq "mutation BE3: any 'no
 apmut be2 helpers/where.py 's/ if not k.startswith("GIT_")}/}/'; eq "mutation BE1: with its GIT_DIR git answers the same for both" "$(export GIT_DIR="$BE/old/web/.git"; bew "$BE/new/web" "$BE/old/web")" "here - - -"; unset APSTK
 apmut be3 helpers/where.py 's/ if move == "ok" else "low"$//'; eq "mutation BE3: without the look at the check the confidence stays" "$(bew "$BE/new/web" /gone/web)" "elsewhere relocate-folder medium /gone/web"; unset APSTK
 apmut be4 helpers/where.py 's/ if declared_in and (repo_of(declared_in) .*\[1\] else/ if declared_in else/'; beb "$BE/new" "$BE/new"; eq "mutation BE4: any block sends out of the repository" "$(bew "$BE/new/web" /x)" "elsewhere relocate-folder high B/new"; rm -f "$BE/new/CLAUDE.md"; unset APSTK
+echo "== BF: where looks up the sessions of every subject that the map gives a folder (issue 13) =="
+BF="$T/bf"; mkdir -p "$BF"; printf 'contexts:\n  skills-repo: [sr, alfa, beta]\n  beta-repo: beta\npath_overrides:\n  skills-repo/skills/beta: beta\n' > "$BF/map.yaml"; sed 's/\[sr, alfa, beta\]/sr/' "$BF/map.yaml" > "$BF/one.yaml"
+# bfr <id> <node> <folder> <name> <status> <day>: a row of the index
+bfr(){ printf '{"session_id":"%s","node":"%s","project_path":"%s","name":"%s","name_source":"user","class":"task","status":"%s","last_activity_at":"2026-12-%sT10:00:00Z"}\n' "$@"; }
+# bfg <cwd> <name> [map]: exit of the guard on the names
+bfg(){ $PY "$H/naming.py" check --cwd "$1" --name "$2" --naming-map "$BF/${3:-map}.yaml" >/dev/null; echo $?; }
+# bfw <cwd> [map]: verdict, first candidate with node and folder | the sessions related to it
+bfw(){ ap where --node alpha --cwd "$1" --index "$BF/i.jsonl" --naming-map "$BF/${2:-map}.yaml" > "$BF/out.json"; jq -r '([.verdict, (.candidates[0]|.kind,.node,.project_path)]|map(.//"-")|join(" ")) + "|" + ([.candidates[0].related_sessions[]?.session_id]|join(","))' "$BF/out.json"; }
+bfr f1 bravo /h/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF1: the work on a skill, in its folder on the other node: the home is the repo there" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f1"
+if has "$(cat "$BF/out.json")" "subject=sr | alfa | beta, 1 sessions in the cluster"; then ok "where BF1: ... and it names the subjects it looked for"; else ko "where BF1: evidence: $(cat "$BF/out.json")"; fi
+eq "where BF1: control, with one subject in the map it is not found" "$(bfw /g/skills-repo one)" "here stay-standalone alpha /g/skills-repo|"
+bfr f1 alpha /g/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF2: on this node too the home is the repo, and one is there: only the open session is offered" "$(bfw /g/skills-repo)" "here branch-from-trunk alpha /g/skills-repo/skills/alfa|f1"
+# BF3: a subject that has a repo of its own does not take the container with it
+{ bfr f2 bravo /h/skills-repo sr-x-fix done 01; bfr f3 charlie /h/beta-repo beta-x-fix active 05; bfr f4 bravo /h/other other-x-fix active 06; } > "$BF/i.jsonl"
+eq "where BF3: the later session of another repo is related, and is not the home" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f3,f2"
+sed -i.bak 1d "$BF/i.jsonl"; eq "where BF3: ... nor if there is nothing else, and here is fine" "$(bfw /g/skills-repo)" "here branch-from-trunk charlie /h/beta-repo|f3"
+eq "where BF3: from its own repo that subject finds its home, the container's others do not come in" "$(bfw /g/beta-repo)" "elsewhere relocate-node charlie /h/beta-repo|f3"
+# BF4: the folder of one skill, at any depth, has its own row in the map; and the name guard reads the same rows
+eq "where BF4: below the folder of a skill the subject is the skill" "$(bfw /g/skills-repo/skills/beta/scripts)|$(jq -r .current.subject "$BF/out.json")" "elsewhere relocate-node charlie /h/beta-repo|f3|beta"
+eq "where BF4: the guard on the names takes the same subjects as where" "$(bfg /g/skills-repo alfa-x-fix) $(bfg /g/skills-repo sr-x-fix) $(bfg /g/skills-repo gamma-x-fix) $(bfg /g/skills-repo alfa-x-fix one) $(bfg /g/skills-repo/skills/beta/scripts beta-x-fix)" "0 0 1 1 0"
+# BF5: inside the folder also means inside a worktree of it, and the repo is the last folder of that name
+{ bfr f5 bravo /h/skills-repo/skills/alfa alfa-old-fix done 01; bfr f6 alpha /g/skills-repo-story/skills/alfa alfa-new-fix active 08; } > "$BF/i.jsonl"
+eq "where BF5: in a worktree the work done there counts" "$(bfw /g/skills-repo-story)" "here branch-from-trunk alpha /g/skills-repo-story/skills/alfa|f6,f5"
+bfr f1 bravo /h/skills-repo/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF5: a repo in a folder with its own name" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo/skills-repo|f1"
+bfr f1 bravo /h/skills-repo/skills/alfa/x other-x-fix active 01 | sed 's/"class"/"tags":["alfa"],"class"/' > "$BF/i.jsonl"; eq "where BF5: a tag is as good as the name" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f1"
+# ... the folder of an organization may have the name of the repo: the repo next to it is not inside
+{ bfr f1 bravo /h/skills-repo/skills-repo sr-x-fix done 01; bfr f3 bravo /h/skills-repo/beta-repo beta-x-fix active 05; } > "$BF/i.jsonl"
+eq "where BF5: the repo of a skill under an organization with the name of the container" "$(bfw /g/skills-repo/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo/skills-repo|f3,f1"
+bfr f3 bravo /h/skills-repo-labs/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "where BF5: ... or with a name that begins like it" "$(bfw /g/skills-repo-labs/skills-repo)" "here branch-from-trunk bravo /h/skills-repo-labs/beta-repo|f3"
+# BF6: a subject with a number in it, as the guard reads it
+printf 'contexts:\n  skills-repo: [sr, "exp{N}"]\n' > "$BF/num.yaml"; { bfr f7 bravo /h/other exp4-x-fix active 01; bfr f8 bravo /h/other expo-x-fix active 02; bfr f9 bravo /h/other exp44x-fix active 03; } > "$BF/i.jsonl"
+eq "where BF6: exp{N} finds exp4, as the guard accepts it, and nothing else" "$(bfw /g/skills-repo num | cut -d'|' -f2) $(bfg /g/skills-repo exp4-x-fix num) $(bfg /g/skills-repo expo-x-fix num)" "f7 0 1"
+apmut bf6 helpers/where.py 's/^            if tops and len(tops) >= .*/            if tops:/'; bfr f3 bravo /h/skills-repo-labs/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "mutation BF5: without the look at the depth the organization is taken for the repo" "$(bfw /g/skills-repo-labs/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo-labs|f3"; unset APSTK
+apmut bf5 helpers/where.py 's/^        if c\["kind"\] in ("map", "prefix") and/        if c["kind"] == "map" and/'; { bfr f5 bravo /h/skills-repo/skills/alfa alfa-old-fix done 01; bfr f6 alpha /g/skills-repo-story/skills/alfa alfa-new-fix active 08; } > "$BF/i.jsonl"
+eq "mutation BF5: without the worktrees it sends to the other node" "$(bfw /g/skills-repo-story)" "elsewhere relocate-node bravo /h/skills-repo|f6,f5"; unset APSTK
+apmut bf1 helpers/where.py 's/^    others = .*/    others = []/'; bfr f1 bravo /h/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "mutation BF1: with the first subject alone it is not found" "$(bfw /g/skills-repo)" "here stay-standalone alpha /g/skills-repo|"; unset APSTK
+apmut bf3 helpers/where.py 's/^            tops = containers(.*/            tops = [r.get("project_path")]/'; bfr f3 charlie /h/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "mutation BF3: without the look at the container it sends to the other repo" "$(bfw /g/skills-repo)" "elsewhere relocate-node charlie /h/beta-repo|f3"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

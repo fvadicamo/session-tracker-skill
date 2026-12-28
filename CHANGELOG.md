@@ -44,6 +44,11 @@ All notable changes to this project are documented here. The format follows
   the merge works on. The copy already on your disk is not deleted and no longer changes: `stk doctor` names it, and you can
   delete the folder. A script of yours that reads `canon/index.jsonl` must read the one in `canon_path`. With `ssh` nothing changes.
 
+- `where` looks up the sessions of every subject that the naming map gives a folder, not of the first alone (#13). A repo that hosts several
+  skills is declared with a list, `<repo>: [<subject>, <skill>, ...]`, as the guard on the names already reads it: the sessions of a
+  skill are then found from the root of the repo. The home does not follow a skill into a repo of its own. A map without lists changes
+  nothing, except that `{N}` in a subject is now a number here too: `exp{N}` finds the sessions `exp4-...`.
+
 ### Fixed
 
 - A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an

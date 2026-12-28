@@ -9,7 +9,7 @@ local mode, the cached mirror with ssh)
 the cwd. Emits a JSON object with `verdict` + `candidates` with evidence and score;
 Claude (policy) decides whether and how to propose. See references/placement.md.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, functools, json, os, re, subprocess, sys
 
 CLOSED = {"done", "dropped", "superseded"}
 DROPPED = {"dropped", "superseded"}   # excluded from the cluster (done stays: it marks a real home)
@@ -17,7 +17,7 @@ ACTIONS = None
 
 # ---- naming-map: subject from a path (resolver shared with hook and close) ----
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from naming import load_naming_map, subject_of  # noqa: E402
+from naming import _subject_re, load_naming_map, resolve_context, subject_of  # noqa: E402
 import config as stkconfig  # noqa: E402
 
 # ---- ownership: CLAUDE.md / CLAUDE.local.md ------------------------------
@@ -145,23 +145,32 @@ def load_index(path):
 def words(text):
     return {w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if len(w) >= 4}
 
+def named_after(row, subj):
+    name = row.get("name") or ""
+    tags = [str(t).lower() for t in (row.get("tags") or [])]
+    return bool(re.match(_subject_re(subj) + r"(-|$)", name)) or subj.lower() in tags
+
 def in_cluster(row, subj, nm, intent_words):
     name = row.get("name") or ""
     tags = [str(t).lower() for t in (row.get("tags") or [])]
     if subj:
-        rs = subject_of(row.get("project_path") or "", nm)
-        if rs == subj:
-            return True
-        if name.startswith(subj + "-") or name == subj:
-            return True
-        if subj.lower() in tags:
-            return True
-        return False
+        return subject_of(row.get("project_path") or "", nm) == subj or named_after(row, subj)
     # subject not resolvable: use textual overlap with the intent
     if not intent_words:
         return False
     bag = words(name) | set(tags)
     return bool(intent_words & bag)
+
+def containers_of(path, ctx, nm):
+    """The folders of `path`, from the outermost, that take the same `contexts` entry as the cwd: the repo itself,
+    a worktree of it, and sometimes the folder of an organization with the same name."""
+    parts = norm_path(path).split("/")
+    out = []
+    for i in range(1, len(parts) + 1) if ctx["section"] == "contexts" else ():
+        c = resolve_context("/".join(parts[:i]), nm)
+        if c["kind"] in ("map", "prefix") and (c["section"], c["key"]) == ("contexts", ctx["key"]):
+            out.append("/".join(parts[:i]))
+    return out
 
 def norm_path(p):
     return (p or "").rstrip("/")
@@ -185,13 +194,17 @@ def build(args):
     if node:
         known_nodes.add(node)   # the node you run on exists by definition
     cwd = norm_path(args.cwd)
-    subj = subject_of(cwd, nm)
+    ctx = resolve_context(cwd, nm)
+    subj = ctx["subject"]
+    # an entry of the map with a list: a folder that holds the work of several subjects (a repo of skills)
+    others = (ctx["subjects"] or [])[1:]
     intent_words = words(args.intent)
 
     own, own_dir = read_ownership(cwd, node, known_nodes)
 
     # cluster (exclude self + dropped/superseded)
-    cluster = []
+    cluster, homes = [], []
+    containers = functools.lru_cache(None)(lambda p: containers_of(p, ctx, nm))
     for r in rows:
         if r.get("session_id") == args.session:
             continue
@@ -199,11 +212,20 @@ def build(args):
             continue
         if in_cluster(r, subj, nm, intent_words):
             cluster.append(r)
+            homes.append(r)
+        elif any(named_after(r, s) for s in others):
+            cluster.append(r)
+            # one of the other subjects says where the home is only from inside the container, and then the
+            # home is the container: run elsewhere, it may be in a repo of its own
+            # (as deep as the cwd at least: in acme/acme the repo is the second one, and acme/web is not in it)
+            tops = containers(r.get("project_path") or "")
+            if tops and len(tops) >= len(containers(cwd)):
+                homes.append({**r, "project_path": tops[-1]})
 
     def anchor_key(r):
         non_closed = 0 if (r.get("status") or "") in CLOSED else 1
         return (non_closed, str(r.get("last_activity_at") or ""))
-    anchors = [r for r in cluster
+    anchors = [r for r in homes
                if r.get("name_source") == "user" and r.get("class") == "task"]
     anchors.sort(key=anchor_key, reverse=True)
 
@@ -224,8 +246,8 @@ def build(args):
     elif anchors:
         a = anchors[0]
         home_node, home_path, home_src = str(a.get("node")).lower(), a.get("project_path"), "cluster"
-    elif cluster:
-        c = sorted(cluster, key=anchor_key, reverse=True)[0]
+    elif homes:
+        c = sorted(homes, key=anchor_key, reverse=True)[0]
         home_node, home_path, home_src = str(c.get("node")).lower(), c.get("project_path"), "cluster-weak"
 
     if home_path and home_node == node:
@@ -260,7 +282,7 @@ def build(args):
                            "project_path": cwd, "subject": subj, "score": 0,
                            "confidence": "low",
                            "evidence": [f"home folder ({home_src}): {home_path}, not proposed: it is not in the repository you are in"
-                                        if move else "no known home: empty cluster and no ownership"],
+                                        if move else "no known home: no ownership, and no session that gives one"],
                            "trunk": None, "related_sessions": related()})
     elif home_node != node:
         ev = []
@@ -277,7 +299,7 @@ def build(args):
         if own["is_secondary_here"]:
             ev.append("current node declared secondary/read-only")
         if subj:
-            ev.append(f"subject={subj}, {len(cluster)} sessions in the cluster")
+            ev.append(f"subject={' | '.join([subj, *others])}, {len(cluster)} sessions in the cluster")
         conf = conf_of[home_src]
         score = {"high": 88, "medium": 65, "low": 40}[conf]
         if own["is_secondary_here"] and conf == "low" and home_src != "block-unknown":
