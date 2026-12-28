@@ -227,7 +227,7 @@ eq "hook: skip if intent already present (startup)" "$OUTH" ""
 OUTH=$(printf '{"session_id":"%s","source":"resume"}' "$HSID2" | bash "$STK" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty')
 if [[ "$OUTH" == *"stk branch --register --current"* && "$OUTH" != *"stk note"* ]]; then ok "hook: with an intent, resume injects the branch clause alone"; else ko "hook: resume with intent: [$OUTH]"; fi
 
-echo "== K: sync pull does not clobber more recent local changes (rsync -au) =="
+echo "== K: sync pull does not clobber local changes =="
 EPK="-pullprot"; SIDK=cafe0000-0000-0000-0000-000000000010
 mkdir -p "$STK_CANON_PATH/testnode/$EPK" "$STK_LOCAL/shard/$EPK"
 # canon: old version (no forked_from), old mtime
@@ -237,7 +237,7 @@ touch -t 202601010000 "$STK_CANON_PATH/testnode/$EPK/$SIDK.md"
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nstatus: unknown\nstatus_source: auto\nforked_from: {node: testnode, session_id: parentsid}\n---\n## extracted\n\n## user_notes\n' "$SIDK" > "$STK_LOCAL/shard/$EPK/$SIDK.md"
 touch -t 202612310000 "$STK_LOCAL/shard/$EPK/$SIDK.md"
 bash "$STK" sync pull >/dev/null 2>&1
-if grep -q 'forked_from' "$STK_LOCAL/shard/$EPK/$SIDK.md"; then ok "sync pull: more recent local change preserved (rsync -au)"; else ko "sync pull: local change clobbered"; fi
+if grep -q 'forked_from' "$STK_LOCAL/shard/$EPK/$SIDK.md"; then ok "sync pull: more recent local change preserved"; else ko "sync pull: local change clobbered"; fi
 # counter-proof: a MORE RECENT canon is still pulled
 printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nstatus: done\nstatus_source: user\n---\n## extracted\n\n## user_notes\n' "$SIDK" > "$STK_CANON_PATH/testnode/$EPK/$SIDK.md"
 touch -t 202601010000 "$STK_LOCAL/shard/$EPK/$SIDK.md"          # old local
@@ -1139,7 +1139,7 @@ if grep -q '^ssh hubx flock ~/sessions/.stk.lock uv run .* python - ~/sessions$'
 : > "$SSHLOG"; t2 dashboard >/dev/null 2>&1
 if grep -q '^ssh hubx .*python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
 : > "$SSHLOG"; t2 sync pull >/dev/null 2>&1
-if grep -q '^rsync -au --exclude=/events/ hubx:/srv/sessions/testnode/ ' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
+if grep -qE '^rsync -ac --delete --exclude=/events/ --exclude=[*].tmp hubx:/srv/sessions/testnode/ .*/t2/canon/testnode/$' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
 if [ ! -e "$T/t2/store" ] && [ ! -e "/srv/sessions/testnode" ]; then ok "config AA8: in ssh no local store"; else ko "config AA8: local store created in ssh mode"; fi
 OUTT=$(t2 dashboard --triage 2>&1)
 if printf '%s' "$OUTT" | grep -q 'run first: stk sync pull'; then ok "config AA8: triage without a mirror recommends stk sync pull"; else ko "config AA8: triage in ssh recommends something else: $OUTT"; fi
@@ -2233,14 +2233,14 @@ EOF
 }
 agmut index 'export GIT_INDEX_FILE="$gitdir/stk-index.$$"' ':'; agold m1; AGSTK="$T/ag-mut-index/bin/stk" ag m1 publish --no-push >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ] && [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  other.txt" ]; then ok "mutation AG6: without the private index the staged work is touched (AG6 measures it)"; else ko "mutation AG6: the mutant passes"; fi
-agmut date 'os.utime(log, ns=(date, date))' 'pass'; agrepo m4; ag m4 note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag m4 publish --no-push >/dev/null 2>&1; ag m4 note --allow-unknown --session "$AG1" --kind future unpublished >/dev/null
-rm "$T/ag-m4/repo/store/testnode/events.jsonl"; touch -t 202601010000 "$T/ag-m4/local/shard/events.jsonl"; AGENV AGSTK= STK_NODE=bravo STK_LOCAL="$T/ag-bravo4" STK_CANON_PATH="$T/ag-m4/repo/store" bash "$T/ag-mut-date/bin/stk" publish --no-push >/dev/null 2>&1; ag m4 sync pull >/dev/null 2>&1
-if ! grep -q unpublished "$T/ag-m4/local/shard/events.jsonl"; then ok "mutation AG3: with a log dated now the pull drops the unpublished event (AG3 measures the date)"; else ko "mutation AG3: the mutant keeps it"; fi
+agrebuilt(){ agrepo "$1"; ag "$1" note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag "$1" publish --no-push >/dev/null 2>&1; rm "$T/ag-$1/repo/store/testnode/events.jsonl"
+    AGENV STK_NODE=bravo STK_LOCAL="$T/ag-bravo-$1" STK_CANON_PATH="$T/ag-$1/repo/store" bash "${AGSTK:-$STK}" publish --no-push >/dev/null 2>&1
+    python3 -c 'import datetime,json,os,sys; log=sys.argv[1]; at=json.loads(open(log).readlines()[-1])["ts"]; print(round(datetime.datetime.fromisoformat(at.replace("Z","+00:00")).timestamp()-os.stat(log).st_mtime))' "$T/ag-$1/repo/store/testnode/events.jsonl"; }
+eq "events AG3: a rebuilt log is dated before its last event, for a node whose pull still goes by the date (up to 2.4.0)" "$(agrebuilt m4)" "1"
+agmut date 'os.utime(log, ns=(date, date))' 'pass'; if [ "$(AGSTK="$T/ag-mut-date/bin/stk" agrebuilt m5)" -lt 1 ]; then ok "mutation AG3: without that line it is dated now"; else ko "mutation AG3: the mutant keeps the date"; fi
 agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --allow-unknown --session "$AG1" --kind intent x >/dev/null
 printf '{"event":"note","session_id":"../../../evil"}\n' >> "$T/ag-m2/local/shard/events.jsonl"; AGSTK="$T/ag-mut-path/bin/stk" ag m2 publish --no-push >/dev/null 2>&1
 if [ -n "$(find "$T/ag-m2" -name 'evil*')" ]; then ok "mutation AG4: without the cleanup the id escapes the folder (AG4 measures it)"; else ko "mutation AG4: the mutant stays inside"; fi
-agmut excl ' --exclude=/events/' ''; agrepo m3; ag m3 note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag m3 publish --no-push >/dev/null 2>&1; AGSTK="$T/ag-mut-excl/bin/stk" ag m3 sync pull >/dev/null 2>&1
-if [ -e "$T/ag-m3/local/shard/events" ]; then ok "mutation AG5: without the exclude the shards reach the staging (AG5 measures it)"; else ko "mutation AG5: the mutant does not carry them"; fi
 
 echo "== AH: usage (tokens from the transcript, cost from cost-state, written by publish, kept by merge and close, projected by index) =="
 AHP="$T/ah/claude/projects/-ah"; AHS="$T/ah/local/shard/-ah"; mkdir -p "$AHP" "$AHS"
@@ -3189,9 +3189,9 @@ rm -f "$AN/repo/store"/index.jsonl.*.tmp; STK_TEST_FAIL=1 anidx 0; wait "$ANPID"
 anmut place bin/stk 's/^tmp = f"{out}.{os.getpid()}.tmp"$/tmp = out/'; anidx 1; ANO=$(ansee); wait "$ANPID"; unset ANSTK
 if [ "$ANO" != "an-i1 an-i2 an-i3 an-i4 " ]; then ok "mutation AN6: written in place, the reader sees part of it"; else ko "mutation AN6: $ANO"; fi
 
-echo "== AO: a damaged record is refused (issue 62) =="
+echo "== AO: a damaged record is refused (issue 62); pull and publish keep what only one side has (issue 61) =="
 AO="$T/ao"; AOS="$AO/local/shard"; mkdir -p "$AO/claude/projects/-ao" "$AO/claude/sessions"
-AOENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AO/local" STK_CANON_PATH="$AO/canon" CLAUDE_DIR="$AO/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+AOENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="${AOL:-$AO/local}" STK_CANON_PATH="$AO/canon" CLAUDE_DIR="$AO/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
 ao(){ AOENV bash "${AOSTK:-$STK}" "$@" 2>&1; }
 # aomut <name> <file under the copy> <sed script>: the copy is used until `unset AOSTK`
 aomut(){ mkdir -p "$AO/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AO/m-$1/helpers"; cp "$STK" "$AO/m-$1/bin/stk"; cp "$AO/m-$1/$2" "$AO/before"; sedi "$3" "$AO/m-$1/$2"
@@ -3222,6 +3222,78 @@ ao note --session ao2 --kind past "added" >/dev/null; eq "damaged AO1: a note is
 rm "$AOS/-ao/ao2.md" "$AOR"; ao close --session ao1 --status done >/dev/null; eq "damaged AO1: control, with no record close starts one" "$(fmget "$AOR" status)" "done"
 aomut read helpers/config.py 's/^        raise ValueError(f"{md_path}: unreadable.*$/        return {}, "", ""/'; aobad ao1 open; ao close --session ao1 --status done >/dev/null; unset AOSTK
 if cmp -s "$AO/bad" "$AOR"; then ko "mutation AO1: without the check the record is still whole"; else eq "mutation AO1: without the check close puts an empty record over the damaged one" "$(grep -c 'keep me' "$AOR")" "0"; fi
+
+# AO2: pull merges the canon's slice into the staging. aonew: empty copies, with one published record that the
+# staging, the canon and the base share; aob: the same command from a second data dir, with the same node slug
+aob(){ AOL="$AO/localb" ao "$@"; }
+AOC="$AO/canon/testnode/-ao/ao4.md"; AOR="$AOS/-ao/ao4.md"
+aonew(){ rm -rf "$AO/local" "$AO/localb" "$AO/canon"; aotr ao4; ao note --session ao4 --kind past "note a" >/dev/null; ao sync both >/dev/null; ao sync pull >/dev/null; aob sync pull >/dev/null; }
+aohas(){ local n; for n in "${@:2}"; do grep -cF "): $n  <" "$1"; done | paste -sd, -; }                              # <record> <note>...: how many times each is there
+aoev(){ local n; for n in "${@:2}"; do jq -r --arg t "$n" 'select(.text==$t).id' "$1/events.jsonl" | wc -l | tr -d ' '; done | paste -sd, -; }   # the same in a log
+aonew; ao note --session ao4 --kind past "note b" >/dev/null; touch -r "$AOC" "$AOR"; touch -r "$AO/canon/testnode/events.jsonl" "$AOS/events.jsonl"; AOO=$(ao sync pull)
+eq "pull AO2: a note with the date of the last publish stays, in the record and in the log, and nothing is said" "$(aohas "$AOR" "note a" "note b")|$(aoev "$AOS" "note a" "note b")|$AOO" "1,1|1,1|"
+aonew; ao close --session ao4 --status done --name "ao-x-fix" >/dev/null; touch -t 202001010000 "$AOR"; ao sync pull >/dev/null
+eq "pull AO2: a close older by date than the canon's copy stays" "$(fmget "$AOR" status)|$(fmget "$AOR" name)" "done|ao-x-fix"
+aonew; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null; touch -t 202001010000 "$AOC"; AOO=$(ao sync pull)
+if cmp -s "$AOC" "$AOR" && [ -z "$AOO" ]; then ok "pull AO2: what only the canon changed is taken as it is, whatever its date"; else ko "pull AO2: canon only: $AOO $(aohas "$AOR" "note a" "note b")"; fi
+eq "pull AO2: ... its event too" "$(aoev "$AOS" "note a" "note b")" "1,1"
+# both sides changed the record since the last sync
+aoboth(){ aonew; aob close --session ao4 --status dropped --name "ao-b-fix" --add-tag tb --summary "sum b" >/dev/null; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null
+    ao note --session ao4 --kind past "note c" >/dev/null; [ $# = 0 ] || ao close --session ao4 "$@" >/dev/null; }
+aoboth; AOO=$(ao sync pull)
+eq "pull AO2: both changed, the notes of both stay" "$(aohas "$AOR" "note a" "note b" "note c")|$(aoev "$AOS" "note a" "note b" "note c")" "1,1,1|1,1,1"
+eq "pull AO2: ... with the close that only the canon has, even if the note here is newer" "$(fmget "$AOR" status)|$(fmget "$AOR" status_source)|$(fmget "$AOR" name)|$(grep -c '^summary: sum b$' "$AOR")" "dropped|user|ao-b-fix|1"
+eq "pull AO2: ... and it is said, once" "$(printf '%s\n' "$AOO" | grep -c 'sync: ao4: changed here and in the canon since the last sync, merged$')|$(ao sync pull)" "1|"
+cp "$AOR" "$AO/before"; ao sync pull >/dev/null; if cmp -s "$AO/before" "$AOR"; then ok "pull AO2: a second pull changes nothing"; else ko "pull AO2: a second pull rewrote the record"; fi
+aoboth --status superseded --add-tag tc; AOO=$(ao sync pull)
+eq "pull AO2: two closes, the newer record's wins, the tags of both stay" "$(fmget "$AOR" status)|$(fmget "$AOR" name)|$(fmget "$AOR" tags)" "superseded|ao-b-fix|['tb', 'tc']"
+if has "$AOO" "merged (left out: status 'dropped')"; then ok "pull AO2: ... and the status left out is named"; else ko "pull AO2: left out: $AOO"; fi
+aonew; ao close --session ao4 --status done >/dev/null; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null; touch "$AOC"; ao sync pull >/dev/null
+eq "pull AO2: a close here is not undone by a newer copy that never saw it" "$(fmget "$AOR" status)|$(aohas "$AOR" "note a" "note b")" "done|1,1"
+# without a base (the first sync after an update, or a base/ removed) the same holds
+aoboth; rm -rf "$AO/local/base"; ao sync pull >/dev/null; eq "pull AO2: without a base the notes of both and the close stay" "$(aohas "$AOR" "note a" "note b" "note c")|$(fmget "$AOR" status)" "1,1,1|dropped"
+# a canon that went back (a checkout, a backup): what is here stays
+aonew; ao close --session ao4 --status done >/dev/null; ao note --session ao4 --kind past "note b" >/dev/null; cp "$AOC" "$AO/old.md"; cp "$AO/canon/testnode/events.jsonl" "$AO/old.jsonl"; ao sync both >/dev/null; ao sync pull >/dev/null
+cp "$AO/old.md" "$AOC"; cp "$AO/old.jsonl" "$AO/canon/testnode/events.jsonl"; touch -t 203001010000 "$AOC" "$AO/canon/testnode/events.jsonl"; ao sync pull >/dev/null
+eq "pull AO2: a canon that went back takes neither the notes nor the close away" "$(aohas "$AOR" "note a" "note b")|$(fmget "$AOR" status)|$(aoev "$AOS" "note a" "note b")" "1,1|done|1,1"
+# a line removed here on purpose is not brought back by a change of the canon elsewhere in the record
+aonew; grep -v 'note a' "$AOR" > "$AO/cut"; cat "$AO/cut" > "$AOR"; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null; ao sync pull >/dev/null
+eq "pull AO2: a note removed here stays removed" "$(aohas "$AOR" "note a" "note b")" "0,1"
+# the log: a half-written last line on either side, and lines that are not events
+aonew; printf '{"half":' >> "$AO/canon/testnode/events.jsonl"; printf '<<<<<<< HEAD\n' > "$AO/ev"; jq -nc '{ts:"2026-01-01T00:00:00Z",id:"x",event:"note",session_id:"ao4",text:"note b"}' >> "$AO/ev"; cat "$AO/canon/testnode/events.jsonl" >> "$AO/ev"; cat "$AO/ev" > "$AO/canon/testnode/events.jsonl"
+printf '{"mine":1}' >> "$AOS/events.jsonl"; ao sync pull >/dev/null; eq "pull AO2: the log gains whole events only, each on its line" "$(jq -Rc 'fromjson | if .mine then "mine" else .text end' "$AOS/events.jsonl" | paste -sd, -)" '"note a","mine","note b"'
+aonew; aobad ao4 open; cat "$AO/bad" > "$AOC"; printf -- '---\nsession_id: ao4\nstatus: unknown\n---\n## extracted\n\n## user_notes\n- mine\n' > "$AOR"; cp "$AOR" "$AO/before"; aotr ao5; aob note --session ao5 --kind past "note e" >/dev/null; mkdir -p "$AO/canon/testnode/-ao"; cp "$AO/localb/shard/-ao/ao5.md" "$AO/canon/testnode/-ao/"; AOO=$(ao sync pull); AORC=$?
+if [ "$AORC" = 0 ] && has "$AOO" "canon/testnode/-ao/ao4.md: unreadable record" && cmp -s "$AO/before" "$AOR" && [ -f "$AOS/-ao/ao5.md" ]; then ok "pull AO2: a damaged record in the canon is said and left out, the others arrive"; else ko "pull AO2: damaged canon: rc=$AORC $AOO"; fi
+# a writer that holds the staging: nothing is half done, and the pull says so
+aoboth; cp "$AOR" "$AO/before"; rm -f "$AO/held"
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f,2); open(sys.argv[2],"w").close(); time.sleep(60)' "$AO/local/shard.lock" "$AO/held" & AOPID=$!
+while [ ! -e "$AO/held" ] && kill -0 "$AOPID" 2>/dev/null; do sleep 0.02; done
+AOO=$(STK_LOCK_WAIT=0.2 ao sync pull); AORC=$?; { kill -9 "$AOPID"; wait "$AOPID"; } 2>/dev/null
+if [ "$AORC" = 1 ] && has "$AOO" "another stk process holds" && has "$AOO" "are not all in the staging" && cmp -s "$AO/before" "$AOR"; then ok "pull AO2: with the staging held by a writer the pull exits 1 and says it"; else ko "pull AO2: held: rc=$AORC $AOO"; fi
+ao sync pull >/dev/null; eq "pull AO2: ... and the next one takes what was left" "$(aohas "$AOR" "note a" "note b" "note c")|$(fmget "$AOR" status)" "1,1,1|dropped"
+aonew; aob note --session ao4 --kind past "note b" >/dev/null; { cat "$AO/canon/testnode/events.jsonl"; tail -1 "$AO/localb/shard/events.jsonl" | tr -d '\n'; } > "$AO/ev"; cat "$AO/ev" > "$AO/canon/testnode/events.jsonl"; ao sync both >/dev/null; ao sync both >/dev/null
+eq "pull AO2: a whole last event without its newline arrives, once" "$(aoev "$AOS" "note a" "note b")|$(aoev "$AO/canon/testnode" "note a" "note b")" "1,1|1,1"
+# a canon that went back again, with what a user added to a close; the older status is a second close, and it is said
+aoback(){ aonew; ao close --session ao4 --status dropped >/dev/null; ao sync both >/dev/null; cp "$AOC" "$AO/old.md"; ao close --session ao4 --status done --add-tag t1 --add-link https://x.example/1 >/dev/null; ao sync both >/dev/null; cat "$AO/old.md" > "$AOC"; }
+aoback; AOO=$(ao sync pull); eq "pull AO2: a canon that went back does not take tags and links away" "$(fmget "$AOR" tags)|$(fmget "$AOR" links)" "['t1']|['https://x.example/1']"
+# the staging put back from a backup, older than the last sync
+aoput(){ aonew; cp -Rp "$AOS" "$AO/bak"; ao note --session ao4 --kind past "note b" >/dev/null; ao close --session ao4 --status done --add-tag t1 >/dev/null; ao sync both >/dev/null; rm -rf "$AOS"; mv "$AO/bak" "$AOS"; ao sync "$1" >/dev/null; }
+for AOM in both; do aoput "$AOM"; eq "pull AO2: a staging put back from a backup takes nothing away from the canon ($AOM)" "$(aohas "$AOC" "note a" "note b")|$(fmget "$AOC" status)|$(fmget "$AOR" tags)" "1,1|done|['t1']"; done
+# notes of several lines, from older versions or written by hand
+aonew; AOML=$'- plan:\n\n```\nmake a\n```\n- plan two:\n\n```\nmake a\nmake b\n```'; printf '%s\n' "$AOML" >> "$AOR"; ao sync both >/dev/null; aob sync pull >/dev/null; printf -- '- plan three:\n\n```\nmake b\n```\n' >> "$AOR"; ao sync publish >/dev/null; aob sync pull >/dev/null; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null
+eq "pull AO2: notes of several lines stay whole" "$(sed -n '/^- plan:/,/note b/p' "$AOC" | sed '$d')" "$AOML"$'\n- plan three:\n\n```\nmake b\n```'
+# the digest and the mark of what it was read up to travel together, or `scan` would take the session for read
+aonew; sedi 's/^status: .*/&\nlast_indexed_uuid: u2/;s/^## extracted$/&\ngoal: new/' "$AO/localb/shard/-ao/ao4.md"; aob sync publish >/dev/null; ao close --session ao4 --status done --summary "mine" >/dev/null; ao sync both >/dev/null
+eq "pull AO2: a digest older than the mark does not take the mark" "$(grep -c '^goal: new$' "$AOC")|$(grep -c '^last_indexed_uuid: u2$' "$AOC")" "0|0"
+aoboth --status done; touch -t 203001010000 "$AOC"; ao sync pull >/dev/null; eq "pull AO2: two closes, the newer record is the canon's" "$(fmget "$AOR" status)" "dropped"
+aonew; aobad ao4 open; cp "$AOC" "$AO/good"; cat "$AO/bad" > "$AOC"; rm "$AOR"; ao sync pull >/dev/null; cat "$AO/good" > "$AOC"; ao sync pull >/dev/null; if cmp -s "$AOC" "$AOR"; then ok "pull AO2: a damaged record that came from the canon follows its repair"; else ko "pull AO2: repair: $(head -3 "$AOR")"; fi
+aoboth; ln -s nowhere "$AOS/-ao/gone.md"; ao sync pull >/dev/null; eq "pull AO2: a record written by note alone keeps a key per line, and a link to nothing stops no one" "$(aohas "$AOR" "note b" "note c")|$(grep -c '^status: ' "$AOR")" "1,1|1"
+aonew; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null; ao note --session ao4 --kind past "note c" >/dev/null; ao sync pull >/dev/null; eq "pull AO2: ... the same without a list in it" "$(aohas "$AOR" "note b" "note c")|$(grep -c '^status: ' "$AOR")" "1,1|1"
+aomut mark helpers/sync.py 's/^    grouped.update(zip(INDEXED, read_to))$/    pass/'; aonew; sedi 's/^status: .*/&\nlast_indexed_uuid: u2/;s/^## extracted$/&\ngoal: new/' "$AO/localb/shard/-ao/ao4.md"; aob sync publish >/dev/null; ao close --session ao4 --status done --summary "mine" >/dev/null; ao sync both >/dev/null; unset AOSTK; eq "mutation AO2: apart, the mark of one goes on the digest of the other" "$(grep -c '^last_indexed_uuid: u2$' "$AOC")" "1"
+aomut take helpers/sync.py 's/^            if merged == theirs:$/            if True:/'; aoboth; ao sync pull >/dev/null; unset AOSTK; eq "mutation AO2: with the canon's copy taken as it is, the note is lost" "$(aohas "$AOR" "note b" "note c")" "1,0"
+aomut base helpers/sync.py 's/ if rel in base and not put_back(rel, staging, base) else None$/ if False else None/'; aonew; ao close --session ao4 --status done >/dev/null; ao sync both >/dev/null; ao sync pull >/dev/null; aob sync pull >/dev/null; aob close --session ao4 --status dropped >/dev/null; aob sync publish >/dev/null; ao note --session ao4 --kind past "note c" >/dev/null; ao sync pull >/dev/null; unset AOSTK
+eq "mutation AO2: without the base the newer file undoes the canon's close" "$(fmget "$AOR" status)" "done"
+aomut events helpers/sync.py 's/^    take_events(staging.root, canon.root)$/    pass/'; aonew; aob note --session ao4 --kind past "note b" >/dev/null; aob sync publish >/dev/null; ao sync pull >/dev/null; unset AOSTK; eq "mutation AO2: without the union the canon's event does not arrive" "$(aoev "$AOS" "note b")" "0"
 
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

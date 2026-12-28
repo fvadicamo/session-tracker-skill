@@ -612,10 +612,10 @@ cmd_scan() {
 # the staging holds from its read to its write. The subshell keeps it until it ends, however it ends.
 # Exit 1, with the reason, when another process keeps it for STK_LOCK_WAIT seconds. Same lock as
 # lock_staging() in helpers/config.py; python3 and not flock(1), which macOS does not have.
-_staging_lock() {
+_staging_lock() {   # with <file> <seconds>: the same on another lock
     python3 -ISc '
 import fcntl, os, sys, time
-wait = float(os.environ.get("STK_LOCK_WAIT") or 10)
+wait = float(sys.argv[2] or os.environ.get("STK_LOCK_WAIT") or 10)
 end = time.monotonic() + wait
 while True:
     try:
@@ -626,7 +626,7 @@ while True:
         time.sleep(0.01)
     except OSError:
         break
-' "$STK_LOCAL/shard.lock"
+' "${1:-$STK_LOCAL/shard.lock}" "${2:-}"
 }
 
 # _restore_record <md> <node>: a record that the staging lost and the canon has goes back in its place
@@ -746,9 +746,12 @@ cmd_link() {
 # With canon_mode=local the canon is on-host: local rsync instead of
 # ssh-loopback. The local SHARD stays separate from the canon for symmetry with
 # the other nodes. With canon_mode=ssh the canon is $STK_CANON_HOST:$STK_CANON_PATH.
-# The SHARD pull uses rsync -au (--update): the shard is per-node and SHARED
-# among concurrent sessions, and -au protects the more recent local changes
-# not yet published (close/note/branch) from the clobber of the older canon.
+# The SHARD pull does not copy files over the shard, which is per-node and SHARED among concurrent
+# sessions: the node's slice of the canon goes to its place in the mirror, by content (rsync -c), and
+# helpers/sync.py merges it into the shard, so that a change not yet published (close/note/branch)
+# is not lost to the canon's copy, whatever the dates of the two. $STK_LOCAL/base holds what the last
+# exchange left on both sides. One pull or publish at a time per data dir (sync.lock): a slice read
+# before another one's publish and merged after it would bring the old copy back.
 # (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
 # nobody edits it locally. Without the temporary file of a reindex: renamed during the
 # transfer, it would make rsync exit 24.)
@@ -770,62 +773,81 @@ _rsync_or_die() { local what="$1"; shift; local rc=0; "$@" || rc=$?; [[ $rc -eq 
 # ssh in BatchMode so that a missing key fails instead of asking.
 _canon_probe() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$STK_CANON_HOST" "p=$(_rq "$1"); [ -e \"\$p\" ] && exit 0; d=\$(dirname \"\$p\"); while [ \"\$d\" != / ] && [ \"\$d\" != . ]; do if [ -e \"\$d\" ]; then [ -x \"\$d\" ] && exit 1 || exit 3; fi; d=\$(dirname \"\$d\"); done; exit 1"; }
 
+# _slice_fetch <pull|publish> <from>: the node's slice of the canon ($node, of the caller) into the mirror.
+# By content (-c): two versions of a record can have the same size and be written in the same second.
+_slice_fetch() {
+    mkdir -p "$STK_LOCAL/canon/$node"
+    _rsync_or_die "$1: the node's slice" rsync -ac --delete --exclude=/events/ --exclude='*.tmp' "$2" "$STK_LOCAL/canon/$node/"
+}
+_slice_merge() {
+    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/sync.py" pull "$SHARD" "$STK_LOCAL/canon/$node" "$STK_LOCAL/base" \
+        || die "pull: the canon's changes are not all in the staging (see above)"
+}
+
 cmd_sync() {
-    local mode="${1:-both}"
-    local node; node=$(resolve_node)
+    local mode="${1:-both}" node rc=0
     _canon_check   # before the mkdir: with a relative path nothing must be created in the cwd
+    case "$mode" in
+        pull|publish) ;;
+        both) cmd_sync pull; cmd_sync publish; return;;
+        *) die "sync: invalid mode '$mode' (pull|publish|both)";;
+    esac
+    node=$(resolve_node)
     mkdir -p "$SHARD"
+    ( _staging_lock "$STK_LOCAL/sync.lock" 60 || exit 1; "_sync_$mode" ) 9>>"$STK_LOCAL/sync.lock"
+    rc=$?; [[ $rc -eq 0 ]] || exit "$rc"   # `set -e` of bash 3.2 does not stop on a failed subshell
+}
+_sync_pull() {
+    if [[ "$STK_CANON_MODE" == local ]]; then
+        mkdir -p "$STK_CANON_PATH/$node"
+        _slice_fetch pull "$STK_CANON_PATH/$node/"
+        _slice_merge
+        _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+        if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
+            mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
+        fi
+        return
+    fi
+    # the first round is the only failure that is not one: the canon, or the node's
+    # slice, does not exist on the host yet. Anything else (host unreachable, partial
+    # transfer) is an error and `sync both` must not publish after it.
+    local probe=0
+    _canon_probe "$STK_CANON_PATH" || probe=$?
+    case "$probe" in
+        0) ;;
+        1) echo "[stk] pull: no canon at $STK_CANON_HOST:$STK_CANON_PATH yet (first round, nothing to pull)"; return 0;;
+        3) die "pull: $STK_CANON_PATH on $STK_CANON_HOST sits under a folder this account cannot traverse (not a first round: fix the permissions on the host)";;
+        *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
+    esac
+    probe=0; _canon_probe "$STK_CANON_PATH/$node" || probe=$?
+    case "$probe" in
+        0) _slice_fetch pull "$STK_CANON_HOST:$STK_CANON_PATH/$node/"
+           _slice_merge;;
+        1) echo "[stk] pull: no slice for $node on the canon yet (first round for this node)";;
+        3) die "pull: $STK_CANON_PATH/$node on $STK_CANON_HOST sits under a folder this account cannot traverse";;
+        *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
+    esac
+    mkdir -p "$STK_LOCAL/canon"
+    _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+    mkdir -p "$(dirname "$STK_NAMING_MAP")"
+    # the map is optional on the canon: a missing one is not an error, a failed transfer is
+    probe=0; _canon_probe "$STK_CANON_PATH/naming-map.yaml" || probe=$?
+    case "$probe" in
+        0) _rsync_or_die "pull: naming-map.yaml" rsync -a "$STK_CANON_HOST:$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP";;
+        1) ;;
+        3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
+        *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
+    esac
+}
+_sync_publish() {
     if [[ "$STK_CANON_MODE" == local ]]; then
         local canon="$STK_CANON_PATH/$node/"
         mkdir -p "$canon"
-        case "$mode" in
-            pull)    _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$canon" "$SHARD/"
-                     mkdir -p "$STK_LOCAL/canon"
-                     _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
-                     if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
-                         mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
-                     fi;;
-            publish) _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)";;
-            both)    cmd_sync pull; cmd_sync publish;;
-            *) die "sync: invalid mode '$mode' (pull|publish|both)";;
-        esac
+        _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)"
         return
     fi
     local remote="$STK_CANON_HOST:$STK_CANON_PATH/$node/"
-    case "$mode" in
-        pull)    # the first round is the only failure that is not one: the canon, or the node's
-                 # slice, does not exist on the host yet. Anything else (host unreachable, partial
-                 # transfer) is an error and `sync both` must not publish after it.
-                 local probe=0
-                 _canon_probe "$STK_CANON_PATH" || probe=$?
-                 case "$probe" in
-                     0) ;;
-                     1) echo "[stk] pull: no canon at $STK_CANON_HOST:$STK_CANON_PATH yet (first round, nothing to pull)"; return 0;;
-                     3) die "pull: $STK_CANON_PATH on $STK_CANON_HOST sits under a folder this account cannot traverse (not a first round: fix the permissions on the host)";;
-                     *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
-                 esac
-                 probe=0; _canon_probe "$STK_CANON_PATH/$node" || probe=$?
-                 case "$probe" in
-                     0) _rsync_or_die "pull: the node's slice" rsync -au --exclude=/events/ "$remote" "$SHARD/";;
-                     1) echo "[stk] pull: no slice for $node on the canon yet (first round for this node)";;
-                     3) die "pull: $STK_CANON_PATH/$node on $STK_CANON_HOST sits under a folder this account cannot traverse";;
-                     *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
-                 esac
-                 mkdir -p "$STK_LOCAL/canon"
-                 _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
-                 mkdir -p "$(dirname "$STK_NAMING_MAP")"
-                 # the map is optional on the canon: a missing one is not an error, a failed transfer is
-                 probe=0; _canon_probe "$STK_CANON_PATH/naming-map.yaml" || probe=$?
-                 case "$probe" in
-                     0) _rsync_or_die "pull: naming-map.yaml" rsync -a "$STK_CANON_HOST:$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP";;
-                     1) ;;
-                     3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
-                     *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
-                 esac;;
-        publish) ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$remote"; echo "[stk] publish -> $remote";;
-        both)    cmd_sync pull; cmd_sync publish;;
-        *) die "sync: invalid mode '$mode' (pull|publish|both)";;
-    esac
+    ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$remote"; echo "[stk] publish -> $remote"
 }
 
 # ---- subcommand: index ------------------------------------------------------
@@ -1027,8 +1049,9 @@ uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[s
 # (a flat folder would rewrite a tree object with thousands of entries at every commit). A shard
 # only gains lines: a log that went backwards does not remove what is already there. Lines that only
 # the shards have (fresh clone of the store, new staging) go back into the log. The log then keeps
-# its date, or takes the one of its last event if it was missing: `sync pull` is `rsync -u`, and a
-# log dated now would replace a staging log that holds events not yet published. Only events go
+# its date, or takes the one of its last event if it was missing: up to 2.4.0 `sync pull` was
+# `rsync -u`, and a log dated now would replace the staging log of a node still on one of those, with
+# the events it has not published yet. Only events go
 # back: a shard can hold the markers of a git conflict, and the readers of the log stop at them.
 import datetime, glob, json, os, re, sys
 root = glob.escape(sys.argv[1])

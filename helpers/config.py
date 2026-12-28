@@ -179,6 +179,16 @@ def read_record(md_path):
     return (stringify_datetimes(fm), *split_body(parts[1]))
 
 
+def record_text(fm, extracted, user_notes):
+    """the text of a record, from what read_record gives"""
+    import yaml
+    # one key per line also when no value is a list, where None would give one `{...}` line: bin/stk reads lines
+    flow = None if any(isinstance(v, (list, dict)) for v in fm.values()) else False
+    text = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, default_flow_style=flow, width=1000)
+    return (f"---\n{text}---\n" + (f"## extracted\n{extracted}\n\n" if extracted else "## extracted\n\n")
+            + (f"## user_notes\n{user_notes}\n" if user_notes else "## user_notes\n"))
+
+
 def lock_staging():
     """The lock that every writer of a record of the staging holds from its read to its write, or the
     last of two would drop what the other wrote. Closing the returned file releases it, and so does the

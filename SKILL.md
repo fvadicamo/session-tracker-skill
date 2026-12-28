@@ -106,9 +106,9 @@ ssh on `remote_aliases` and `known_nodes`. To try the plugin without touching th
 ## Anatomy of a pass
 
 1. **Align**: `stk sync pull` brings the canon's mirror for this node to the local staging
-   (watermark = `last_indexed_uuid` in the md files). It uses `rsync -au`: newer local changes
-   not yet published (close, note, branch) are protected from clobbering, because the shard is
-   per node and **shared** among concurrent sessions.
+   (watermark = `last_indexed_uuid` in the md files). It merges, record by record: local changes
+   not yet published (close, note, branch) stay, because the shard is per node and **shared**
+   among concurrent sessions.
 2. **Scan** (no LLM): `stk scan --since <dur>` emits a JSONL manifest of the new/changed sessions
    on stdout (unchanged ones do not appear): write it to `<data_dir>/manifest.jsonl`, where the
    merge reads it. For remote nodes: `stk -u <alias> scan`.

@@ -100,7 +100,8 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
 [2] LOCAL STAGING       <data_dir> (default ~/.local/session-tracker/)
     (per node, not git)    node, shard/<encoded>/<sid>.md, manifest.jsonl,
                            naming-map.yaml (copy), hook.log, shard.lock (held by
-                           a command while it writes a record)
+                           a command while it writes a record), sync.lock,
+                           base/ (the records at the last exchange with [3])
         |  stk sync publish    (rsync into the node's subfolder of the canon)
         v
 [3] THE CANON           <data_dir>/store (canon_mode=local, default)
@@ -132,7 +133,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `scan [--since <dur>] [--all]` | enumerates the node's raw `.jsonl` files and emits a JSONL manifest (one line per session: id, path, timeline, last_uuid, fork, pilot candidates, scan_status) | local, or `-u <alias>` |
 | `note (--current\|--session <id>) --kind <intent\|past\|present\|future\|placement> [--allow-unknown] "<text>"` | appends a note event (with its own id) to the staging and writes it into the record's `## user_notes` under that id, on one line; a pass never rewrites that section | local, or `-u <alias>` |
 | `link --pilot <id> --piloted <node>:<sid> [--label <s>] [--confidence low\|medium\|high]` | records a pilot to piloted link event; the merge writes it into the records at the next pass that rewrites them (a session unchanged since the last scan gets it with `scan --all`) | local |
-| `sync (pull\|publish\|both)` | `pull`: canon to staging, plus a read-only global mirror in `canon/`; a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon | local and canon |
+| `sync (pull\|publish\|both)` | `pull`: canon to staging, plus a read-only global mirror in `canon/`; it merges, so a note, a status or an event that only the staging has stays, whatever the dates of the files (`references/schema.md`, "Pull and publish"); a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon | local and canon |
 | `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted`, newest first; a record without a date takes it from its last note, or from its last status change, and `last_activity_source` says which (serialized with flock) | canon |
 | `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force] [--allow-unknown]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]...` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand | staging |
@@ -416,7 +417,7 @@ Other environment variables (overrides only):
 | var | default | note |
 |---|---|---|
 | `STK_CANON_LOCK` | `$STK_CANON_PATH/.stk.lock` | serialization lockfile; absolute only in local mode |
-| `STK_LOCK_WAIT` | 10 | seconds a command that writes a record waits for another one that is writing; then it says so and exits 1 without writing it (`publish` goes on without the usage) |
+| `STK_LOCK_WAIT` | 10 | seconds a command that writes a record waits for another one that is writing; then it says so and exits 1 without writing it (`publish` goes on without the usage). A `sync` waits for another `sync` too: 60 by default |
 | `CLAUDE_DIR` | `CLAUDE_CONFIG_DIR`, then `~/.claude` | the Claude Code home (sessions, projects, `settings.json`, plugin records). `CLAUDE_CONFIG_DIR` is the variable users move it with, and Claude passes it to hooks and Bash (not with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`); an `stk` run from a terminal that does not see it reads `~/.claude`, not the session's home |
 
 ## The hook
