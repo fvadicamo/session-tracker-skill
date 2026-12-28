@@ -149,7 +149,7 @@ for sid, dg in digests.items():
         name = existing_fm.get("name", "")
         name_source = "user"
     else:
-        name = m.get("custom_title") or existing_fm.get("name", "") or ""
+        name = stkconfig.title_name(m.get("custom_title") or existing_fm.get("name", "") or "")
         name_source = "auto"
     # class / distill_target: kept (set at close or derived); default task
     session_class = existing_fm.get("class") or "task"

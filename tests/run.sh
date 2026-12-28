@@ -59,7 +59,8 @@ fmhas(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split
 fmget_forked(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);f=d.get('forked_from') or {};print(f.get('session_id',''))" "$1"; }
 
 echo "== UV: the suite does not depend on the network once it has started (issue 78) =="
-# an index of ours, whose answers expire at once: it serves one package until the cache has it, then it is gone
+# an index of ours, whose answers expire at once: it serves two packages until the cache has them, then it is gone.
+# One is empty, the other is the pure Python part of the real pyyaml, for the commands of stk (UV2)
 UV="$T/uv"; mkdir -p "$UV"; cat > "$UV/index.py" <<'PYX'
 import http.server, io, signal, socketserver, sys, zipfile
 signal.alarm(120)   # it does not outlive a suite that is interrupted
@@ -67,10 +68,11 @@ b = io.BytesIO(); d = "stkprobe-1.0.dist-info/"
 with zipfile.ZipFile(b, "w") as z:
     z.writestr("stkprobe.py", ""); z.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: stkprobe\nVersion: 1.0\n")
     z.writestr(d + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"); z.writestr(d + "RECORD", "")
-page = b'<a href="/stkprobe-1.0-py3-none-any.whl">stkprobe-1.0-py3-none-any.whl</a>'
+files = {"/stkprobe-1.0-py3-none-any.whl": b.getvalue(), "/pyyaml-9.0-py3-none-any.whl": open(sys.argv[2], "rb").read()}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        whl = self.path.endswith(".whl"); body = b.getvalue() if whl else page
+        whl = self.path in files; f = next((f for f in files if self.path.startswith("/simple" + f.split("-")[0])), "")
+        body = files[self.path] if whl else f'<a href="{f}">{f[1:]}</a>'.encode()
         self.send_response(200); self.send_header("Content-Type", "application/octet-stream" if whl else "text/html")
         self.send_header("Cache-Control", "max-age=0"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     do_HEAD = do_GET
@@ -78,15 +80,58 @@ class H(http.server.BaseHTTPRequestHandler):
 # not HTTPServer: before it listens it looks up the name of the host, and where that is slow the port comes too late
 s = socketserver.TCPServer(("127.0.0.1", 0), H); open(sys.argv[1], "w").write(str(s.server_address[1])); s.serve_forever()
 PYX
-python3 "$UV/index.py" "$UV/port" & UVPID=$!
+$PY - "$UV/pyyaml.whl" <<'PYX' || ko "uv UV2: the package of the test was not built"
+import glob, os, sys, yaml, zipfile
+d = "pyyaml-9.0.dist-info/"
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for f in glob.glob(os.path.dirname(yaml.__file__) + "/*.py"): z.write(f, "yaml/" + os.path.basename(f))
+    z.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: pyyaml\nVersion: 9.0\n"); z.writestr(d + "RECORD", "")
+    z.writestr(d + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+PYX
+python3 "$UV/index.py" "$UV/port" "$UV/pyyaml.whl" & UVPID=$!
 for _ in {1..300}; do [ -s "$UV/port" ] && break; sleep 0.1; done
 [ -s "$UV/port" ] || ko "uv UV1: the index of the test did not start in 30 seconds"
 uvprobe(){ env ${1+"$@"} UV_CACHE_DIR="$UV/cache" UV_HTTP_RETRIES=0 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 uv run --no-project --with stkprobe \
   --default-index "http://127.0.0.1:$(cat "$UV/port")/simple" --python 3.12 -q python -c 'import stkprobe' 2>"$UV/err"; }
 if uvprobe -u UV_OFFLINE; then ok "uv UV1: control, with the index up the package arrives"; else ko "uv UV1: control: $(cat "$UV/err")"; fi
+# UV2 (issue 79): the commands of stk use the network only for what the cache of uv does not have. The uv of the test
+# writes down each call, with the retries it was given; $UVC is the cache, $UVSTK the stk under test
+mkdir -p "$UV/bin"; printf '#!/bin/sh\necho "retries=${UV_HTTP_RETRIES:-} $*" >> "%s/calls"\nexec "%s" "$@"\n' "$UV" "$(command -v uv)" > "$UV/bin/uv"; chmod +x "$UV/bin/uv"
+uvstk(){ : > "$UV/calls"; env -u UV_OFFLINE -u UV_HTTP_RETRIES -u UV_INDEX -u UV_EXTRA_INDEX_URL ${UVENV:-UVENV=} PATH="$UV/bin:$PATH" UV_CACHE_DIR="$UV/$UVC" UV_DEFAULT_INDEX="http://127.0.0.1:$(cat "$UV/port")/simple" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 \
+  STK_LOCAL="$UV/local" STK_CANON_PATH="$UV/canon" STK_NAMING_POLICY=warn bash "${UVSTK:-$STK}" "$@" 2>"$UV/err"; }
+uvclose(){ uvstk close --session "$1" --allow-unknown --status done >/dev/null; }
+uvstarts(){ grep -c -- '-q python ' "$UV/calls"; }   # how many times a helper was started
+UVC=c-close; if uvclose uv1 && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: first use, with nothing in the cache the package is downloaded and the helper starts once"; else ko "uv UV2: first use: $(cat "$UV/calls" "$UV/err")"; fi
+# the program of index arrives on stdin: the call that asks uv about the cache must not eat it
+UVC=c-index; uvclose uv1; uvstk sync publish >/dev/null; UVC=c-index2; if uvstk index >/dev/null && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: first use, index gets its program whole"; else ko "uv UV2: first use, index: $(cat "$UV/calls" "$UV/err")"; fi
+eq "uv UV2: first use, index wrote its row" "$(jq -r .session_id "$UV/canon/index.jsonl")" "uv1"
 kill "$UVPID"; wait "$UVPID" 2>/dev/null; sleep 1.5   # max-age counts whole seconds
 if uvprobe; then ok "uv UV1: an expired answer and an index that is down do not stop a command"; else ko "uv UV1: $(cat "$UV/err")"; fi
 if uvprobe -u UV_OFFLINE; then ko "mutation UV1: uv did not ask the index, UV1 measures nothing"; else ok "mutation UV1: without UV_OFFLINE the same command fails"; fi
+uvhook(){ printf '{"session_id":"uvh","source":"startup","cwd":"/x"}' | uvstk hook | jq -r '.hookSpecificOutput.additionalContext // empty'; }
+UVC=c-close
+if uvclose uv2 && [ "$(uvstarts)" = 1 ]; then ok "uv UV2: an expired answer and an index that is down do not stop close"; else ko "uv UV2: close without network: $(cat "$UV/err")"; fi
+if uvstk index >/dev/null && uvstk where --cwd /x --node testnode >/dev/null && uvstk hygiene >/dev/null; then ok "uv UV2: nor index, where and hygiene"; else ko "uv UV2: without network: $(cat "$UV/err")"; fi
+uvstk doctor >"$UV/doctor"; if grep -q '^ok ' "$UV/doctor"; then ok "uv UV2: nor doctor"; else ko "uv UV2: doctor without network: $(cat "$UV/err")"; fi
+UVO=$(uvhook); if [[ "$UVO" == *"Naming context"* && "$UVO" != *"NOT resolved"* ]]; then ok "uv UV2: nor the hook, which reads the naming map"; else ko "uv UV2: hook without network: $UVO"; fi
+# index and dashboard on the canon host: a fake ssh runs here the command it is given, as the shell of the host would
+printf '#!/bin/sh\nshift\nexec sh -c "$*"\n' > "$UV/bin/ssh"; printf '#!/bin/sh\nshift\nexec "$@"\n' > "$UV/bin/flock"; chmod +x "$UV/bin/ssh" "$UV/bin/flock"
+UVENV="STK_CANON_MODE=ssh STK_CANON_HOST=hubx"; rm "$UV/canon/index.jsonl"
+if uvstk index >/dev/null && [ "$(jq -r .session_id "$UV/canon/index.jsonl")" = uv1 ] && uvstk dashboard >/dev/null; then ok "uv UV2: nor index and dashboard on the canon host"; else ko "uv UV2: on the canon host: $(cat "$UV/err")"; fi; unset UVENV
+# a helper that ends with an error is not started again: the error is its own, not a package that is missing
+mkdir -p "$UV/local/shard/_unindexed"; echo 'no frontmatter' > "$UV/local/shard/_unindexed/uv3.md"
+if uvclose uv3; then ko "uv UV2: close accepted a record without frontmatter, the check measures nothing"; else eq "uv UV2: a helper that fails runs once" "$(uvstarts)" 1; fi
+# never downloaded and no network: a command says why, the hook does not hold the session for the retries of uv
+UVC=c-none; if uvclose uv4; then ko "uv UV2: close worked with nothing in the cache and no index"; elif grep -q pyyaml "$UV/err"; then ok "uv UV2: with nothing in the cache close fails, and the error names the package"; else ko "uv UV2: nothing in the cache: $(cat "$UV/err")"; fi
+UVO=$(uvhook); if [[ "$UVO" == *"NOT resolved"* ]] && grep -q '^retries=0 .*-q python ' "$UV/calls"; then ok "uv UV2: there the hook injects the rest, and uv does not retry"; else ko "uv UV2: hook, nothing in the cache: $(cat "$UV/calls")"; fi
+UVENV=UV_HTTP_RETRIES=1; uvhook >/dev/null; if grep -q '^retries=1 .*-q python ' "$UV/calls"; then ok "uv UV2: the hook leaves a UV_HTTP_RETRIES of the user as it is"; else ko "uv UV2: UV_HTTP_RETRIES: $(cat "$UV/calls")"; fi; unset UVENV
+mkdir -p "$UV/mut/bin"; ln -s "$(cd "$H" && pwd)" "$UV/mut/helpers"; sed "s/^RUN_PY='if .*; fi; exec/RUN_PY='exec/" "$STK" > "$UV/mut/bin/stk"
+if cmp -s "$STK" "$UV/mut/bin/stk"; then ko "mutation UV2: sed changed nothing"; fi
+# every command that needs pyyaml goes through RUN_PY: a call to uv of its own would work here and fail without network
+uvown(){ grep -n 'uv run .*--with pyyaml' "$1" | grep -v ":RUN_PY='"; }
+if [ "$(grep -c "^RUN_PY='.*uv run .*--with pyyaml" "$STK")" = 1 ] && ! uvown "$STK"; then ok "uv UV2: no command calls uv on its own"; else ko "uv UV2: calls to uv outside RUN_PY: $(uvown "$STK")"; fi
+sed 's/^    _py "$helpers\/hygiene.py"/    uv run --no-project --with pyyaml python "$helpers\/hygiene.py"/' "$STK" > "$UV/mut/own"; if uvown "$UV/mut/own" >/dev/null; then ok "mutation UV2: such a call is seen"; else ko "mutation UV2: a call to uv outside RUN_PY is not seen"; fi
+UVC=c-close; UVSTK="$UV/mut/bin/stk"; UVENV=UV_HTTP_RETRIES=0; if uvclose uv5; then ko "mutation UV2: without the question to the cache close still works, UV2 measures nothing"; else ok "mutation UV2: without the question to the cache close fails"; fi; unset UVSTK UVENV
 
 echo "== A: scan captures custom_title (custom-title > ai-title > null) =="
 EPA="-pa"; mkdir -p "$CLAUDE_DIR/projects/$EPA"
@@ -121,9 +166,9 @@ mkdigest(){ cat > "$T/dg.jsonl" <<EOF
 {"session_id":"$SID","lang":"it","goal":"g","summary":"$1","done":[],"open":["x"],"decisions":[],"internal_branches":[],"pilot_candidates":[],"proposed_status":"active","tags":["$2"]}
 EOF
 }
-mkmanifest "auto-name-1"; mkdigest "s1" "t-auto"
+mkmanifest "wip-auto-name-1"; mkdigest "s1" "t-auto"
 $PY "$H/merge.py" "$T/dg.jsonl" >/dev/null 2>&1
-eq "merge: auto name from custom_title" "$(fmget "$MD" name)" "auto-name-1"
+eq "merge: auto name from custom_title, without its wip-" "$(fmget "$MD" name)" "auto-name-1"
 eq "merge: name_source auto"          "$(fmget "$MD" name_source)" "auto"
 eq "merge: class default task"        "$(fmget "$MD" class)" "task"
 
@@ -205,13 +250,14 @@ if printf '%s' "$OUTHC" | grep -q $'\033'; then ok "dashboard: FORCE_COLOR propa
 echo "== I: stk branch (trunk checkpoint + child register) =="
 SIDP=44444444-0000-0000-0000-000000000004
 mkdir -p "$CLAUDE_DIR/projects/-trunk"; echo '{"type":"user","cwd":"/trunk","uuid":"u1"}' > "$CLAUDE_DIR/projects/-trunk/$SIDP.jsonl"
-bash "$STK" branch --session "$SIDP" --name "trunk-name" --child "child-name" --add-tag t-branch >/dev/null 2>&1
+bash "$STK" branch --session "$SIDP" --name "trunk-name-fix" --child "wip-trunk-child-check" --add-tag t-branch > "$T/branch.out" 2>&1
 MDP="$STK_LOCAL/shard/-trunk/$SIDP.md"
 if [ -f "$MDP" ]; then ok "branch: checkpoint creates the trunk record"; else ko "branch: trunk record not created"; fi
 eq "branch: trunk status branched"    "$(fmget "$MDP" status)" "branched"
 eq "branch: trunk status_source user" "$(fmget "$MDP" status_source)" "user"
 eq "branch: trunk name_source user"   "$(fmget "$MDP" name_source)" "user"
-eq "branch: trunk name"               "$(fmget "$MDP" name)" "trunk-name"
+eq "branch: trunk name"               "$(fmget "$MDP" name)" "trunk-name-fix"
+eq "branch: the titles it proposes both carry wip-, once" "$(grep -E '^  /(rename|branch) ' "$T/branch.out" | tr '\n' '|')" "  /rename wip-trunk-name-fix|  /branch wip-trunk-child-check|"
 if fmhas "$MDP" tags t-branch; then ok "branch: tag on the trunk"; else ko "branch: tag missing"; fi
 if jq -e --arg s "$SIDP" 'select(.session_id==$s and .event=="status_change" and .to=="branched")' "$STK_LOCAL/shard/events.jsonl" >/dev/null 2>&1; then ok "branch: status_change -> branched in events"; else ko "branch: status_change missing"; fi
 
@@ -220,13 +266,13 @@ SIDF=55555555-0000-0000-0000-000000000005
 PARENT44=44444444-0000-0000-0000-000000000004
 cat > "$CLAUDE_DIR/projects/$EPF/$SIDF.jsonl" <<EOF
 {"type":"user","timestamp":"2026-06-11T08:00:00Z","cwd":"/pf","forkedFrom":{"sessionId":"$PARENT44","messageUuid":"m1"}}
-{"type":"custom-title","customTitle":"child-name","sessionId":"$SIDF"}
+{"type":"custom-title","customTitle":"wip-child-name","sessionId":"$SIDF"}
 EOF
 bash "$STK" branch --register --session "$SIDF" >/dev/null 2>&1
 MDF="$STK_LOCAL/shard/$EPF/$SIDF.md"
 if [ -f "$MDF" ]; then ok "branch --register: creates the child stub"; else ko "branch --register: stub not created"; fi
 eq "branch --register: forked_from session_id" "$(fmget_forked "$MDF")" "$PARENT44"
-eq "branch --register: name from the custom-title"  "$(fmget "$MDF" name)" "child-name"
+eq "branch --register: name from the custom-title, without its wip-"  "$(fmget "$MDF" name)" "child-name"
 eq "branch --register: status auto (active)"   "$(fmget "$MDF" status)" "active"
 eq "branch --register: status_source auto"     "$(fmget "$MDF" status_source)" "auto"
 
@@ -1003,7 +1049,7 @@ echo "== AA: node config (zero-config, file, precedence, canon_mode, canon_git, 
 # is measured on the log and not on a string in the output.
 FAKEBIN="$T/fakebin"; SSHLOG="$T/ssh.log"; mkdir -p "$FAKEBIN"; : > "$SSHLOG"
 REAL_RSYNC=$(command -v rsync)
-printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" python - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
+printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" stk - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
 printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *:*) printf "rsync %%s\\n" "$*" >> "%s"; exit 0;; esac; done\nexec "%s" "$@"\n' "$SSHLOG" "$REAL_RSYNC" > "$FAKEBIN/rsync"
 chmod +x "$FAKEBIN/ssh" "$FAKEBIN/rsync"
 PATH="$FAKEBIN:$PATH" ssh canary-host true
@@ -1166,19 +1212,19 @@ t2 sync publish >/dev/null 2>&1
 if grep -q '^ssh hubx mkdir -p /srv/sessions/testnode$' "$SSHLOG"; then ok "config AA8: sync publish creates the node folder on the host"; else ko "config AA8: remote mkdir missing"; fi
 if grep -q '^rsync -aI .*/t2/outgoing/ hubx:/srv/sessions/testnode/$' "$SSHLOG"; then ok "config AA8: sync publish rsync to the host"; else ko "config AA8: rsync to the host missing"; fi
 : > "$SSHLOG"; t2 index >/dev/null 2>&1
-if grep -q '^ssh hubx flock /srv/sessions/.stk.lock uv run .* python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: index runs on the host under lock"; else ko "config AA8: remote index missing: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock /srv/sessions/.stk.lock sh -c .*uv run .* stk - /srv/sessions$' "$SSHLOG"; then ok "config AA8: index runs on the host under lock"; else ko "config AA8: remote index missing: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 publish --no-push >/dev/null 2>&1
 if grep -q "^ssh hubx flock /srv/sessions/.stk.lock bash -s -- /srv/sessions .* 0$" "$SSHLOG"; then ok "config AA8: publish commits on the host (canon_git=auto) and --no-push reaches the host"; else ko "config AA8: remote commit missing or --no-push lost: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 publish >/dev/null 2>&1
 if grep -q "^ssh hubx flock /srv/sessions/.stk.lock bash -s -- /srv/sessions .* 1$" "$SSHLOG"; then ok "config AA8: without --no-push the host gets the push"; else ko "config AA8: push not requested from the host: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; AAENV STK_LOCAL="$T/t2" STK_CANON_GIT=off XDG_CONFIG_HOME="$T/xdg-t2" bash "$STK" publish >/dev/null 2>&1
-if grep -q '^ssh hubx flock /srv/sessions/.stk.lock uv run' "$SSHLOG" && ! grep -q 'bash -s --' "$SSHLOG"; then ok "config AA8: canon_git=off in ssh: index on the host, no git"; else ko "config AA8: off in ssh touched git or skipped the index: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock /srv/sessions/.stk.lock sh -c .*uv run' "$SSHLOG" && ! grep -q 'bash -s --' "$SSHLOG"; then ok "config AA8: canon_git=off in ssh: index on the host, no git"; else ko "config AA8: off in ssh touched git or skipped the index: $(cat "$SSHLOG")"; fi
 # `~/` in canon_path with ssh stays literal: it is the HOST's home that must expand it
 mkdir -p "$T/xdg-t3/session-tracker"; printf 'canon_mode = ssh\ncanon_host = hubx\ncanon_path = ~/sessions\n' > "$T/xdg-t3/session-tracker/config"
 : > "$SSHLOG"; AAENV STK_LOCAL="$T/t3" XDG_CONFIG_HOME="$T/xdg-t3" bash "$STK" index >/dev/null 2>&1
-if grep -q '^ssh hubx flock ~/sessions/.stk.lock uv run .* python - ~/sessions$' "$SSHLOG"; then ok "config AA8: ~/ in canon_path with ssh is not expanded with the local home"; else ko "config AA8: ~/ expanded locally and sent to the host: $(cat "$SSHLOG")"; fi
+if grep -q '^ssh hubx flock ~/sessions/.stk.lock sh -c .*uv run .* stk - ~/sessions$' "$SSHLOG"; then ok "config AA8: ~/ in canon_path with ssh is not expanded with the local home"; else ko "config AA8: ~/ expanded locally and sent to the host: $(cat "$SSHLOG")"; fi
 : > "$SSHLOG"; t2 dashboard >/dev/null 2>&1
-if grep -q '^ssh hubx .*python - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
+if grep -q '^ssh hubx sh -c .*uv run .* stk - /srv/sessions$' "$SSHLOG"; then ok "config AA8: dashboard runs on the host"; else ko "config AA8: remote dashboard missing"; fi
 : > "$SSHLOG"; t2 sync pull >/dev/null 2>&1
 if grep -qE '^rsync -ac --delete --exclude=/events/ --exclude=[*].tmp hubx:/srv/sessions/testnode/ .*/t2/canon/testnode/$' "$SSHLOG" && grep -q '^rsync -a --delete --exclude=.git --exclude=\*.jsonl.\*.tmp hubx:/srv/sessions/ ' "$SSHLOG"; then ok "config AA8: sync pull downloads the node slice and the mirror from the host"; else ko "config AA8: incomplete remote pull: $(cat "$SSHLOG")"; fi
 if [ ! -e "$T/t2/store" ] && [ ! -e "/srv/sessions/testnode" ]; then ok "config AA8: in ssh no local store"; else ko "config AA8: local store created in ssh mode"; fi
@@ -1338,6 +1384,35 @@ mkw "${AB}74" /x/foo-repo >/dev/null
 if ABENV PATH="$T/uv-noisy:$PATH" STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$T/xdg-none" bash "$T/mut-err/bin/stk" close --session "${AB}74" --status done --name wip-foo-thing-fix >/dev/null 2>&1; then ok "mutation AB6-inv: with 2>&1 the noisy stderr lets wip- through (the check above measures the capture)"; else ko "mutation AB6-inv: the 2>&1 mutant still refuses wip- with the noisy uv"; fi
 mkw "${AB}75" /x/foo-repo >/dev/null
 if ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$T/xdg-none" bash "$T/mut-err/bin/stk" close --session "${AB}75" --status done --name wip-foo-thing-fix >/dev/null 2>&1; then ko "mutation AB6-inv: control, the 2>&1 mutant with a quiet uv ACCEPTED wip-"; else ok "mutation AB6-inv: control, with a quiet uv the 2>&1 mutant still refuses wip-"; fi
+# BR (issue 29): stk branch gives the names of the trunk and of the child the verdicts of close --name, under each policy.
+# brrun <policy folder> <command and flag> <name> [--force]: exit code, record written or not, message without command and flag
+mkdir -p "$T/br"; cp "$STK_LOCAL/naming-map.yaml" "$T/br/"; BRMD="$T/br/shard/$(mkw "${AB}br" /x/foo-repo)/${AB}br.md"
+brrun(){ local p="$1" how="$2" n="$3" sid="${AB}br" rc=0 e; shift 3; rm -rf "$T/br/shard"
+  case "$how" in close) set -- close --session "$sid" --name "$n" "$@";; trunk) set -- branch --session "$sid" --name "$n" "$@";; child) set -- branch --session "$sid" --child "$n" "$@";; esac
+  e=$(ABENV STK_LOCAL="$T/br" XDG_CONFIG_HOME="$T/$p" bash "${BRSTK:-$STK}" "$@" 2>&1 >"$T/br/out") || rc=$?
+  printf '%s %s %s\n' "$rc" "$(if [ -e "$BRMD" ]; then echo written; else echo nothing; fi)" "$(printf '%s' "$e" | sed -E 's/(close|branch): /X: /; s/--(name|child) /F /')"; }
+brsame(){ local c t; c=$(brrun "$1" close "${@:2}"); t=$(brrun "$1" trunk "${@:2}"); if [ "$c" = "$t" ]; then ok "branch BR1: --name '$2' has the verdict of close (${*:1:1}${3:+ $3}: ${c:0:9})"; else ko "branch BR1: --name '$2' ($1 ${3:-}): close [$c] branch [$t]"; fi
+  [[ "$2" != wip-* ]] || return 0; t=$(brrun "$1" child "${@:2}"); if [ "$c" = "$t" ]; then ok "branch BR1: and so has --child '$2'"; else ko "branch BR1: --child '$2' ($1 ${3:-}): close [$c] branch [$t]"; fi; }
+for BRP in xdg-none xdg-error; do for BRX in foo-thing-fix bar-thing-fix foo-thing-thing wip-foo-thing-fix 'Foo Thing'; do brsame "$BRP" "$BRX"; done; done
+for BRX in bar-thing-fix wip-foo-thing-fix 'Foo Thing'; do brsame xdg-error "$BRX" --force; done
+brsame xdg-off bar-thing-fix
+# the verdicts themselves, so that two equal and wrong ones do not pass
+case "$(brrun xdg-error trunk bar-thing-fix)" in "1 nothing "*"refused"*) ok "branch BR2: error refuses a trunk with the wrong subject and writes nothing";; *) ko "branch BR2: error, wrong subject accepted";; esac
+case "$(brrun xdg-none trunk wip-foo-thing-fix)" in "1 nothing "*"starts with 'wip-'"*) ok "branch BR2: warn refuses a trunk with wip- and writes nothing";; *) ko "branch BR2: warn, wip- accepted";; esac
+case "$(brrun xdg-none trunk bar-thing-fix)" in "0 written "*"NOT compliant"*) ok "branch BR2: warn reports the wrong subject and writes";; *) ko "branch BR2: warn, wrong subject";; esac
+# the child: checked without its wip-, proposed with it, a distill recognized from the name
+brline(){ grep '^  /branch ' "$T/br/out"; }
+case "$(brrun xdg-error child wip-foo-thing-fix)" in "0 written "*"name 'foo-thing-fix' compliant"*) eq "branch BR3: --child with its wip- passes, and is proposed with one" "$(brline)" "  /branch wip-foo-thing-fix";; *) ko "branch BR3: --child wip- refused";; esac
+case "$(brrun xdg-error child foo-thing-fix)" in "0 "*) eq "branch BR3: --child without wip- is proposed with it" "$(brline)" "  /branch wip-foo-thing-fix";; *) ko "branch BR3: --child refused";; esac
+case "$(brrun xdg-error child wip-wip-foo-thing-fix)" in "1 nothing "*) ok "branch BR3: one wip- only";; *) ko "branch BR3: --child with two wip- accepted";; esac
+case "$(brrun xdg-error child foo-thing-fix-bot-distill-2026-12-28)" in "0 "*) ok "branch BR3: the name of a distill passes, branch has no --class";; *) ko "branch BR3: distill refused";; esac
+case "$(brrun xdg-error child foo-thing-fix-distill)-$(brrun xdg-error child foo-thing-2026-12-28)" in "0 "*"-1 "*) ok "branch BR3: control, only the suffix of a distill gives its class";; *) ko "branch BR3: distill control";; esac
+brrun xdg-off child wip-Any >/dev/null; eq "branch BR3: off, the child is proposed as given" "$(brline)" "  /branch wip-Any"
+# mutations: a branch without each of the two calls accepts the name, one that does not strip refuses wip-
+brmut(){ mkdir -p "$T/br/mut/bin"; ln -sfn "$(cd "$H" && pwd)" "$T/br/mut/helpers"; sed "$1" "$STK" > "$T/br/mut/bin/stk"; if cmp -s "$STK" "$T/br/mut/bin/stk"; then ko "mutation BR: sed changed nothing"; fi; BRSTK="$T/br/mut/bin/stk"; }
+brmut '/_name_guard branch --name/d'; case "$(brrun xdg-error trunk bar-thing-fix)$(brrun xdg-error child bar-thing-fix)" in "0 "*"1 nothing"*) ok "mutation BR: without the call on --name the trunk passes, the child does not";; *) ko "mutation BR: call on --name";; esac
+brmut '/_name_guard branch --child/d'; case "$(brrun xdg-error child bar-thing-fix)$(brrun xdg-error trunk bar-thing-fix)" in "0 "*"1 nothing"*) ok "mutation BR: without the call on --child the child passes, the trunk does not";; *) ko "mutation BR: call on --child";; esac
+unset BRSTK
 # AB6-inv, map declared but missing: the guard "cannot run" (exit 2) and warn writes the name
 # unchecked, but the invariants need no map: wip- is still refused, a compliant name still passes
 # as "not checked". Mutant: a naming.py whose main() skips the early invariant check lets wip-
@@ -2001,7 +2076,7 @@ host=""; cmd=""; skip=0
 for a in "\$@"; do if [ "\$skip" = 1 ]; then skip=0; continue; fi; case "\$a" in -o) skip=1;; *) if [ -z "\$host" ]; then host="\$a"; else cmd="\$a"; fi;; esac; done
 printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 [ "\$host" = down ] && exit 255
-case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" python - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
+case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" stk - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
 # fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
@@ -2030,7 +2105,7 @@ EPAF1=$(mkw "${AF}01" /x/foo-repo); af bash "$STK" note --session "${AF}01" --ki
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$STK" sync publish >/dev/null 2>&1
 if grep -qF 'ssh hubx mkdir -p /srv/a\ b\;\ id/testnode' "$AFLOG" && ! grep -qF 'mkdir -p /srv/a b; id' "$AFLOG"; then ok "quote AF1: canon_path reaches the host as one word in the publish mkdir"; else ko "quote AF1: mkdir line: $(grep mkdir "$AFLOG")"; fi
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$STK" index >/dev/null 2>&1
-if grep -qF 'flock /srv/a\ b\;\ id/.stk.lock uv run' "$AFLOG" && grep -qF 'python - /srv/a\ b\;\ id' "$AFLOG"; then ok "quote AF1: the lock and the path are quoted in the index command"; else ko "quote AF1: index line: $(grep flock "$AFLOG")"; fi
+if grep -qF 'flock /srv/a\ b\;\ id/.stk.lock sh -c' "$AFLOG" && grep -qF ' stk - /srv/a\ b\;\ id' "$AFLOG"; then ok "quote AF1: the lock and the path are quoted in the index command"; else ko "quote AF1: index line: $(grep flock "$AFLOG")"; fi
 mkdir -p "$T/af-host/srv/a b; id/testnode"   # the fake rsync maps the slice here: it must exist for the git script to be reached
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' STK_CANON_GIT=auto bash "$STK" publish >/dev/null 2>&1
 if grep -qF 'bash -s -- /srv/a\ b\;\ id data' "$AFLOG"; then ok "quote AF1: the git script receives the quoted path"; else ko "quote AF1: publish line: $(grep 'bash -s' "$AFLOG")"; fi
@@ -2572,7 +2647,7 @@ for pair in "$A1:aa11" "$B1:bb11" "$C1:cc11" "$D1:dd11"; do
     if [ "$AKRC" = 0 ] && has "$AKO" "testnode:${pair%%:*}"; then ok "AK: whole id ${pair#*:} as before"; else ko "AK: whole id ${pair#*:}: $AKO"; fi
 done
 if [ -f "$AKS/-x-foo-repo/$A1.md" ] && [ ! -e "$AKS/_unindexed/aa11.md" ] && [ ! -e "$AKS/-x-foo-repo/aa11.md" ]; then ok "AK: a prefix writes the record of the full id"; else ko "AK: $(find "$AKS" -name '*.md')"; fi
-akrun branch --session bb11 --name t; if [ "$AKRC" = 0 ] && has "$AKO" "trunk $B1 "; then ok "AK: branch resolves a prefix"; else ko "AK: branch prefix: $AKO"; fi
+akrun branch --session bb11 --name t-x-fix; if [ "$AKRC" = 0 ] && has "$AKO" "trunk $B1 "; then ok "AK: branch resolves a prefix"; else ko "AK: branch prefix: $AKO"; fi
 akrun link --pilot aa11 --piloted 'other:zz'
 if [ "$AKRC" = 0 ] && [ "$(jq -r 'select(.event=="link")|.pilot.session_id+" "+.piloted.session_id' "$AKS/events.jsonl")" = "$A1 zz" ]; then ok "AK: link resolves the pilot, the piloted one is taken as typed"; else ko "AK: link: $AKO"; fi
 
@@ -2659,14 +2734,14 @@ AKSTK=""; rm -f "$AKS/_unindexed/$O1.md"
 
 # branch writes on the record there is, also when the transcript is gone
 R1=56ef0000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$R1.md"
-akrun branch --session "$R1" --name t
+akrun branch --session "$R1" --name t-x-fix
 eq "AK: branch updates the existing record, no second one" "$AKRC|$(fmget "$AKS/-rec/$R1.md" status)|$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "0|branched|1"
 akmut branch '_resolve_encoded "$sid"; encoded="$RESOLVED_ENCODED"; cwd="$RESOLVED_CWD"
     local md="$SHARD/$encoded/$sid.md"
-    mkdir' 'encoded=_unindexed; cwd=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
+    local helpers' 'encoded=_unindexed; cwd=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     local md="$SHARD/$encoded/$sid.md"
-    mkdir'
-akrun branch --session "$R1" --name t
+    local helpers'
+akrun branch --session "$R1" --name t-x-fix
 eq "mutation AK: without the lookup branch writes a second record" "$(ls "$AKS"/*/"$R1".md | wc -l | tr -d ' ')" "2"
 AKSTK=""; rm -f "$AKS/_unindexed/$R1.md"
 

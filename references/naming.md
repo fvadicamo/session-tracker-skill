@@ -69,8 +69,17 @@ shop-search-index-setup         the same, closed
 against the entry of `contexts` (or of `path_overrides`, or of `kb_orgs`) that `naming-map.yaml` assigns to the cwd, admits the
 issue number as a digits-only token right after the subject, and checks the final action against
 the closed set of the "Lexicon" section, which is **read from this file**: changing the set here changes the guard.
-`stk branch --child` does not apply it (the child is born alive: there the marker lives in the
-proposed title, not in the record).
+
+**`stk branch` applies the same guard to both names**, before it writes anything, with the same verdicts under each
+`naming_policy`, and `--force` passes the same rules:
+
+- `--name`, the trunk, goes in the record: with `wip-` it is refused, as in `close --name`.
+- `--child` is a title to propose: it is checked without its `wip-`, and may be given with or without it.
+- A name that ends like a `distill` is checked as one (`branch` has no `--class`).
+
+Neither session is closed, so the `/rename` and `/branch` it prints carry `wip-` in front of both names (with
+`naming_policy=off` the names are printed as given). A record that takes its name from the title of the session,
+at `branch --register` or in a pass, takes it without `wip-`.
 
 ## Lexicon
 lowercase, separator `-`, ascii, no spaces or prepositions. Closed set of actions:
