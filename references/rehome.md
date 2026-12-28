@@ -28,7 +28,8 @@ It leaves on disk what `/cd` leaves, measured on Claude Code 2.1.355:
 2. **The folder beside it**, `<sid>/`: `custom-title.json`, `subagents/`, `tool-results/`.
 3. **One line more at the end of the transcript**, `{"type":"relocated","sessionId":...,"relocatedCwd":"<folder>"}`. Without it the
    picker that shows every project (Ctrl+A) still gives the old path, and so do `scan`, `note` and `close`.
-4. **The record**: `project` and `project_path`. The rest of it is not touched, and it stays in the folder where it is, in the staging and
+4. **The record**: `project` and `project_path`. In a worktree under `.claude/worktrees/`
+   of the same repo `project` stays the repo's. Status, name, digest, links and notes stay, and so does the folder where the record is, in the staging and
    in the canon (`schema.md`, "Per-session record"): there is nothing to delete in the canon, on this host or on another.
 
 **The lines already in the transcript are not rewritten.** Their `cwd` says where each thing happened, and a session that has
@@ -42,14 +43,15 @@ The links with other sessions (`children`, `pilots`, `forked_from`) are by node 
 ## What it refuses, and what happens if it is stopped
 
 Refused before anything is changed: a session that is open, or that is running the command; one of another node, or without a transcript
-here; two transcripts, or two folders beside them, for one session; a record that cannot be read; a folder that does not exist, or whose path is longer than 200
-characters (Claude Code then adds a hash of its own to the name); a project folder on another disk or without permission to write.
+here; two transcripts, or two folders beside them, for one session; a link in place of one of them; a record that cannot be read; a folder that does not exist, or with a path so long that the name of its
+project folder is over 200 characters (Claude Code then adds a hash of its own); a project folder on another disk or without permission to write.
 
 The transcript is renamed, never copied: at every moment there is one, with every byte it had. If the command is stopped halfway (killed, disk
 full), **run it again with the same arguments**: it looks at what is there and does what is missing. The same for a transcript that was
 moved by hand without the rest. A session that is already in place gives "nothing to do".
 
-Do not resume the session while the command runs: it looks for an open tab once, at the start.
+Do not resume the session while the command runs: it looks for an open tab once, at the start. And do not move one between the `stk scan` and the
+merge of a pass that has it: the merge writes the project that the scan saw. If it happened, the same `rehome` again corrects the record.
 
 ## What stays where it was
 

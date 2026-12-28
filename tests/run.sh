@@ -4379,6 +4379,21 @@ bknew; printf '{"type":"user","cwd":"/cut' >> "$BKA/$BKS.jsonl"; bkr rehome --se
 bknew; mkdir "$BKB"; mv "$BKA/$BKS.jsonl" "$BKB/"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: a transcript moved by hand gets the rest" "$(ls "$BKA")|$(ls "$BKB")|$(fmget "$bkmd" project_path)" "|$BKS
 $BKS.jsonl|$BKN"
 
+bknew; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; sedi "s/^project: .*/project: old.dir/; s|^project_path: .*|project_path: $BKO|" "$bkmd"; BKX=$(bkr rehome --session "$BKS" --to "$BKN" --apply)
+eq "rehome BK4: a pass that had scanned before put the old project back: again, and only the record changes" "$(fmget "$bkmd" project_path)|$(grep -cE '^  (transcript|its folder|one line) ' <<<"$BKX")" "$BKN|0"
+# what /cd leaves: the writers read the line too, not scan alone. bkcd: a session without a record, moved, and a note on it
+bkcd(){ bknew; rm "$bkmd"; printf '{"type":"relocated","relocatedCwd":"%s","sessionId":"%s"}\n' "$BK/other" "$BKS" >> "$BKA/$BKS.jsonl"; bkr note --session "$BKS" --kind present x >/dev/null; fmget "$(ls "$BK"/local/shard/*/"$BKS.md")" project_path; }
+eq "rehome BK4: note on a session moved with /cd has the new project" "$(bkcd)" "$BK/other"
+printf '{"type":"user","cwd":"%s","uuid":"u9","message":{"content":"\377"}}\n' "$BKO" >> "$BKA/$BKS.jsonl"; eq "rehome BK4: a line with a byte that is not UTF-8 counts, for scan and for rehome" "$(bkr scan --all | jq -r .project_path)|$(bkr rehome --session "$BKS" --to "$BK/other" | grep -c "no longer in $BKO$")" "$BKO|1"
+bknew; mkdir -p "$BKO/.claude/worktrees/w" "$BK/w2/.claude/worktrees/w"; bkr rehome --session "$BKS" --to "$BKO/.claude/worktrees/w" --apply >/dev/null; BKX=$(fmget "$bkmd" project); bkr rehome --session "$BKS" --to "$BK/w2/.claude/worktrees/w" --apply >/dev/null
+eq "rehome BK4: into a worktree of the same repo the project stays the repo's, of another one it does not" "$BKX|$(fmget "$bkmd" project)" "old.dir|w"
+bknew; mkdir "$BK/home/projects/mine"; BKENV="CLAUDE_CONFIG_DIR=$BK/home CLAUDE_CODE_PROJECT_DIR_NAME=mine"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; BKX=$(ls "$BK/home/projects/mine")
+BKENV="CLAUDE_CONFIG_DIR=$BK/home CLAUDE_CODE_PROJECT_DIR_NAME=../out"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; unset BKENV
+eq "rehome BK4: CLAUDE_CODE_PROJECT_DIR_NAME, and a value that Claude Code ignores" "$BKX|$(ls "$BKB")|$(ls "$BK/home")" "$BKS
+$BKS.jsonl|$BKS
+$BKS.jsonl|projects
+sessions"
+
 # BK5: what it refuses, with nothing changed, and the same without the check. bkno <what> <words of the reason> <args...>
 bkno(){ local what="$1" words="$2" x c; shift 2; BK0=$(bktree); x=$(bkr rehome "$@" --apply); c=$?; if [ "$c" -ne 0 ] && has "$x" "$words" && ! has "$x" Traceback && [ "$(bktree)" = "$BK0" ]; then ok "rehome BK5: refused, $what"; else ko "rehome BK5: $what (exit $c): $x"; fi; }
 # bkmut <file> <sed> <what> <args...>: with the check taken out the same command goes on, or fails later
@@ -4396,6 +4411,12 @@ bknew; mkdir -p "$BKB/$BKS"; echo mine > "$BKB/$BKS/x"; bkno "two folders beside
 bkmut helpers/rehome.py 's/if len(beside) > 1:/if False:/' "a session with two folders" --session "$BKS" --to "$BKN"
 bknew; echo 'no frontmatter' > "$bkmd"; bkno "a record that cannot be read" "unreadable record, left as it is" --session "$BKS" --to "$BKN"
 bkmut helpers/rehome.py 's/except (OSError, ValueError) as e:/except KeyError as e:/' "a record that cannot be read" --session "$BKS" --to "$BKN"
+bknew; bkr sync publish >/dev/null; mkdir "$BK/canon/testnode/-second"; echo 'no frontmatter' > "$BK/canon/testnode/-second/$BKS.md"; rm "$bkmd"; bkno "a record that cannot be read, and only the canon has" "unreadable record, left as it is" --session "$BKS" --to "$BKN"
+bknew; mv "$BKA/$BKS.jsonl" "$BKA/real"; ln -s real "$BKA/$BKS.jsonl"; bkno "a transcript that is a link" "$BKS.jsonl is a link: put the real file in its place" --session "$BKS" --to "$BKN"
+bkmut helpers/rehome.py 's/if os.path.islink(p) or os.path.isdir(p) == (p == path):/if False:/' "a link" --session "$BKS" --to "$BKN"
+bknew; mv "$BKA/$BKS" "$BKA/real"; ln -s real "$BKA/$BKS"; bkno "a folder beside it that is a link" "$BKS is a link: put the real folder in its place" --session "$BKS" --to "$BKN"
+bknew; rm -r "$BKA/$BKS"; mkdir "$BKB"; echo x > "$BKB/$BKS"; bkno "a file where the folder beside it goes" "is not what Claude Code puts there" --session "$BKS" --to "$BKN"
+if BKL="$BK/$(printf 'n\377')" && mkdir "$BKL" 2>/dev/null; then bknew; bkno "a folder whose name is not UTF-8" "is not UTF-8, and a transcript cannot hold it" --session "$BKS" --to "$BKL"; else skip "rehome BK5: this disk takes only names in UTF-8"; fi
 bknew; BKL="$BK/$(printf 'l%.0s' {1..200})"; mkdir -p "$BKL"; bkno "a path whose project folder is not known" "is too long to know the name" --session "$BKS" --to "$BKL"
 bkmut helpers/limits.py 's/return name if len(name) <= 200 else ""/return name/' "a long path" --session "$BKS" --to "$BKL"
 bknew; rm -r "$BKA"; bkno "a session without its transcript" "has a record and no transcript on this node" --session "$BKS" --to "$BKN"
@@ -4488,6 +4509,7 @@ error $BKW"
 sed 's/^            os.ftruncate(fd, before.st_size)$/            pass/' "$H/rehome.py" > "$BK/m/helpers/rehome.py"; rm -rf "$BK"/home.0 "$BK"/local.0; bknew
 if has "$($PY "$BK/stops.py" "$BK" "$BK/m/helpers/rehome.py" "$BKS" "$BKN" "- a note  <!-- nid:1 -->" 2>&1)" "half a line is left"; then ok "mutation BK6: without the way back a full disk leaves half a line"; else ko "mutation BK6: nothing seen"; fi
 bknew; sed 's/if .type == "relocated" then .relocatedCwd else .cwd end/.cwd/' "$STK" > "$BK/m/bin/stk"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "mutation BK2: scan that does not read the line has the old project" "$(BKSTK="$BK/m/bin/stk" bkr scan --all | jq -r .project_path)" "$BKO/sub"
+awk '/^_resolve_encoded\(\)/ { on = 1 } on && /\(\$e \| folder\)/ { sub(/\(\$e \| folder\)/, "$e.cwd"); on = 0 } { print }' "$STK" > "$BK/m/bin/stk"; eq "mutation BK4: note that does not read the line has the old project" "$(cmp -s "$STK" "$BK/m/bin/stk" || BKSTK="$BK/m/bin/stk" bkcd)" "$BKO/sub"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

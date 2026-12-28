@@ -488,7 +488,7 @@ JQ_FROM_FORK='def from_fork($sid): if .type == "derived-from" then
     ([.sessions[]? | objects | select((.via == "fork" or .via == "branch") and .id != $sid) | .id] | last) else null end;'
 
 # folder: where an entry of a transcript says that the session is, null if it says nothing: its `cwd`, or the new folder in
-# the line that /cd and `rehome` leave. The last one counts. last_folder() in helpers/rehome.py is the same.
+# the line that /cd and `rehome` leave. The last one counts. last_folder() in helpers/rehome.py must read the same.
 JQ_FOLDER='def folder: if .type == "relocated" then .relocatedCwd else .cwd end;'
 
 # `turn`: what an entry of a transcript says, as {at, who, text}; nothing for the entries where nobody speaks:

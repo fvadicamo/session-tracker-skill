@@ -53,6 +53,8 @@ def project_folder(path):
     """the name of the folder of `projects/` where Claude Code keeps what is of `path`, "" when it is not known: over
     200 characters it is cut and gets a hash"""
     own = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", own):   # Claude Code ignores any other value
+        own = ""
     name = own or re.sub(r"[^A-Za-z0-9]", lambda m: "-" * utf16(m[0]), unicodedata.normalize("NFC", path))
     return name if len(name) <= 200 else ""
 

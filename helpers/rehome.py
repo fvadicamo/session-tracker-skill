@@ -19,8 +19,8 @@ def refuse(why):
 
 
 def last_folder(path):
-    """the folder where a transcript says that its session is, as `scan` reads it (JQ_FOLDER in bin/stk): the last `cwd`
-    or `relocated` line. From the end, because a transcript can be of hundreds of megabytes. None if no line says it."""
+    """the folder where a transcript says that its session is: the last `cwd` or `relocated` line, as `scan` reads it
+    (JQ_FOLDER in bin/stk) in the lines that Claude Code writes, one object each. From the end, because a transcript can be of hundreds of megabytes. None if no line says it."""
     if not os.path.getsize(path):
         return None
     with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
@@ -31,13 +31,20 @@ def last_folder(path):
             end = start - 1
             if b'"cwd"' in line or b'"relocatedCwd"' in line:
                 try:
-                    entry = json.loads(line)
-                except ValueError:   # cut short, by a crash
+                    entry = json.loads(line.decode(errors="replace"))
+                except (ValueError, RecursionError):   # cut short, by a crash
                     continue
                 folder = entry.get("relocatedCwd" if entry.get("type") == "relocated" else "cwd") if isinstance(entry, dict) else None
                 if folder is not None:
                     return folder
     return None
+
+
+def project_of(fm, folder):
+    """the `project` of a record whose session is in that folder. A worktree that Claude Code made is not a project: the
+    record keeps the one of its repo, as in the merge of a pass"""
+    repo, in_worktree, _ = folder.partition("/.claude/worktrees/")
+    return fm["project"] if in_worktree and fm.get("project") == os.path.basename(repo) else os.path.basename(folder)
 
 
 def append(path, line):
@@ -70,14 +77,19 @@ def main():
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args()
     sid = a.session
+    sys.stdout.reconfigure(errors="backslashreplace")   # a path in an old line can be anything
 
     # the path without links, as Claude Code has it for a session started there
     to = os.path.realpath(a.to)
     if not os.path.isdir(to):
         refuse(f"--to {a.to} is not a folder on this node")
+    try:
+        to.encode()
+    except UnicodeEncodeError:
+        refuse(f"the name of {os.fsencode(to)!r} is not UTF-8, and a transcript cannot hold it")
     name = limits.project_folder(to)
     if not name:
-        refuse(f"the path of {to} is too long to know the name that Claude Code gives to its project folder")
+        refuse(f"{to} is too long to know the name that Claude Code gives to its project folder")
     dest = os.path.join(a.projects, name)
     line = (json.dumps({"type": "relocated", "sessionId": sid, "relocatedCwd": to}, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
@@ -91,7 +103,10 @@ def main():
         refuse(f"{sid} has {len(found)} transcripts, and one is needed{': ' * bool(found)}{', '.join(sorted(found))}")
     path, = found
     src = os.path.dirname(path)
-    beside = [d for d in glob.glob(os.path.join(glob.escape(a.projects), "*", glob.escape(sid))) if os.path.isdir(d)]
+    beside = glob.glob(os.path.join(glob.escape(a.projects), "*", glob.escape(sid)))
+    for p in (path, *beside):   # a relative link would point nowhere from the new folder
+        if os.path.islink(p) or os.path.isdir(p) == (p == path):
+            refuse(f"{p} is {'a link' if os.path.islink(p) else 'not what Claude Code puts there'}: put the real {'file' if p == path else 'folder'} in its place")
     if len(beside) > 1:
         refuse(f"{sid} has {len(beside)} folders beside its transcript, and only one can go there: {', '.join(sorted(beside))}")
     beside = [d for d in beside if os.path.dirname(d) != dest]
@@ -108,12 +123,10 @@ def main():
     for folder in stkconfig.record_folders(a.shard, a.node, sid, os.path.basename(src)):
         md = os.path.join(a.shard, folder, f"{sid}.md")
         try:
-            if a.apply:
-                stkconfig.restore_record(md, a.node)
             record = stkconfig.read_record(md if os.path.exists(md) else os.path.join(stkconfig._canon_root(a.node), folder, f"{sid}.md"))
         except (OSError, ValueError) as e:
             refuse(str(e))
-        if (record[0].get("project"), record[0].get("project_path")) != (os.path.basename(to), to):
+        if (record[0].get("project"), record[0].get("project_path")) != (project_of(record[0], to), to):
             records.append((md, record))
 
     says = last_folder(path)
@@ -125,7 +138,7 @@ def main():
     if says != to:
         steps.append(f"one line     added to the transcript: the session is in {to}, no longer in {says}")
     for md, (fm, _, _) in records:
-        steps.append(f"record       {md}\n             project {fm.get('project') or '(none)'} -> {os.path.basename(to)}, project_path {fm.get('project_path') or '(none)'} -> {to}")
+        steps.append(f"record       {md}\n             project {fm.get('project') or '(none)'} -> {project_of(fm, to)}, project_path {fm.get('project_path') or '(none)'} -> {to}")
     if not steps:
         print(f"[stk] rehome: {sid} is already in {to}, nothing to do")
         return
@@ -140,7 +153,7 @@ def main():
         if says != to:
             append(path, line)
         for md, (fm, extracted, notes) in records:
-            fm["project"], fm["project_path"] = os.path.basename(to), to
+            fm["project"], fm["project_path"] = project_of(fm, to), to
             stkconfig.write_record(md, stkconfig.record_text(fm, extracted, notes))
         for d in beside:
             os.rename(d, os.path.join(dest, sid))
