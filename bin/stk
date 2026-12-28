@@ -830,13 +830,14 @@ cmd_link() {
     node=$(resolve_node); ts=$(iso_now)
     mkdir -p "$SHARD"
     _end_log
+    # $lbl: `label` is a keyword of jq, and before 1.7 a keyword cannot be the name of a variable
     jq -nc --arg ts "$ts" --arg node "$node" --arg pid "$pilot" \
-           --arg pnode "$pnode" --arg psid "$psid" --arg label "$label" --arg conf "$conf" '
+           --arg pnode "$pnode" --arg psid "$psid" --arg lbl "$label" --arg conf "$conf" '
         {ts:$ts, node:$node, event:"link", rel:"pilots",
          pilot:{node:$node, session_id:$pid},
          piloted:{node:$pnode, session_id:(if $psid=="" then null else $psid end)},
          by:"user", confidence:$conf}
-        + (if $label=="" then {} else {label:$label} end)
+        + (if $lbl=="" then {} else {label:$lbl} end)
     ' >> "$SHARD/events.jsonl"
     echo "[stk] link $node:$pilot -> $pnode:${psid:-?} (confidence=$conf)"
 }

@@ -3976,6 +3976,16 @@ rm -rf "$APS"; APENV PATH="$BB:$PATH" LC_ALL=C bash "$STK" -u other close --sess
 eq "-u BB1: close, its summary and its tag" "$(grep '^summary:' "$APS/_unindexed/bbsid.md")|$(ahf "$APS/_unindexed/bbsid.md" tags)" 'summary: è fatto|["città"]'
 if [ "$("$BBSH" -c "printf %s \$'a'")" = a ]; then skip "mutation BB1: %q alone ($BBSH reads \$'...' here)"; else
   apmut bbq bin/stk 's/^\( *remote_args=""; for arg in .* \)remote_args+="$(_rq1 "$arg") "; done$/\1remote_args+="$(printf %q "$arg") "; done/'; eq "mutation BB1: with %q alone the text is broken" "$(bb LC_ALL=C -- "caffè" | grep -c 'caffè')" "0"; unset APSTK; fi
+echo "== BC: stk link works with jq 1.6 (issue 85) =="
+# before 1.7 a keyword of jq cannot be the name of a variable. The jq of this machine may be newer, so the names are read from the
+# source: bcvars <file> lists the variables that its jq programs declare, bckey the ones that are a keyword (the lexer of jq 1.6, src/lexer.l)
+bcvars(){ grep -oE -e '--(arg|argjson|slurpfile|rawfile) +[A-Za-z_]+|[^A-Za-z]as +\$[A-Za-z_]+|def +[a-z_]+\([^)]*\)' "$1" | grep -oE '(--(arg|argjson|slurpfile|rawfile) +|\$)[A-Za-z_]+' | sed 's/.*[ $]//' | LC_ALL=C sort -u; }
+bckey(){ bcvars "$1" | grep -xE 'def|module|import|include|if|then|else|elif|as|reduce|foreach|end|and|or|not|label|try|catch|__loc__' | paste -sd, -; }
+eq "jq BC1: control, the variables are found: with --arg, with --argjson, with as and in a def" "$(bcvars "$STK" | grep -cxE 'conf|tse|e|sid')" "4"
+eq "jq BC1: none has the name of a keyword of jq" "$(bckey "$STK")" ""
+rm -rf "$APS"; aptr bcsid -p /x; ap link --pilot bcsid --piloted other:x --label "the label" >/dev/null; ap link --pilot bcsid --piloted other:y >/dev/null
+eq "jq BC2: link records the event, with its label if it has one" "$(jq -r '"\(.piloted.session_id) \(.label)"' "$APS/events.jsonl" | paste -sd, -)" "x the label,y null"
+apmut bcl bin/stk 's/--arg lbl /--arg label /;s/\$lbl/$label/g'; eq "mutation BC1: the name that jq 1.6 refuses is seen" "$(bckey "$APSTK")" "label"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

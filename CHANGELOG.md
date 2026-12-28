@@ -94,6 +94,7 @@ All notable changes to this project are documented here. The format follows
   was recorded there as `$caff\303\250`, exit 0, with `LC_ALL=C` here or with bash 3.2, the one of macOS; a text of two lines as `$one\ntwo`, always.
   Whatever that shell is, a text that starts with `~` no longer gets the home of the other node (from bash 3.2), nor one that starts
   with `=` an error (from zsh there). The texts already recorded stay as they are.
+- `stk link` works with `jq` 1.6, the one of Debian 12 (#85): it stopped with a syntax error, exit 3, and recorded nothing.
 
 ## [2.4.0] - 2026-12-28
 
