@@ -22,7 +22,7 @@ export STK_LOCAL="$T/local" STK_NODE=testnode STK_CANON_PATH="$T/canon" CLAUDE_D
 # node config: the suite does not read the host's (XDG in the empty temporary dir) and
 # starts without inherited STK_* beyond the ones above. Section AA proves it with its own file.
 export XDG_CONFIG_HOME="$T/xdg"
-unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES
+unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES STK_DOCTOR_REMOTES
 # sections E, F and V measure the commit and push of publish: it is the behaviour with canon_git=auto
 # (a node whose canon lives in a git repository); the product default is off, proved in AA.
 export STK_CANON_GIT=auto
@@ -1773,6 +1773,21 @@ addoc "$ADPATH2" STK_REMOTE_ALIASES="hubx" STK_KNOWN_NODES="testnode, k2" STK_NO
 if has "$ADOUT" "ok     remotes: 2 hosts (hubx, k2): stk doctor --remote" && ! has "$ADOUT" "hubx: stk"; then ok "doctor AD3: without --remote no ssh, only the list of the hosts (aliases and known nodes minus this one)"; else ko "doctor AD3: without --remote: $(echo "$ADOUT" | grep remotes)"; fi
 ADOUT=$(ABENV -u STK_LOCAL PATH="$T/ad-fakebin:$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" bash "$ADROOT/bin/stk" doctor --remote 2>&1)
 if has "$ADOUT" "ok     remotes: no alias"; then ok "doctor AD3: --remote without hosts says so"; else ko "doctor AD3: empty --remote: $(echo "$ADOUT" | grep remotes)"; fi
+# doctor_remotes (issue 36): the hosts to probe; an alias that is only a pilot target gives no warning, and the output names it.
+# adrem [--remote] [VAR=val...]: the lines about the remotes; nope and down would each give a warning
+adrem(){ local r=""; if [ "${1:-}" = --remote ]; then r=--remote; shift; fi
+    ABENV -u STK_LOCAL PATH="$T/ad-fakebin:$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" STK_NODE=testnode STK_REMOTE_ALIASES="nope, down, hubx" STK_KNOWN_NODES="testnode, hubx" "$@" bash "${ADSTK:-$ADROOT/bin/stk}" doctor $r 2>&1 | grep '^[a-z]*  *remotes:'; }
+eq "doctor AD6: without doctor_remotes every alias is probed, as before" "$(adrem --remote | cut -c1-20 | paste -sd'|' -)" "warn   remotes: nope|warn   remotes: down|ok     remotes: hubx"
+ADREM=$(adrem --remote STK_DOCTOR_REMOTES="hubx, testnode")
+eq "doctor AD6: with it only its hosts, minus this node, and the others are named" "$ADREM" "ok     remotes: not checked, because doctor_remotes does not name them: nope, down
+ok     remotes: hubx: stk in $T/ad-remote/hubx/bin/stk"
+eq "doctor AD6: ... a host of that list which lost stk still gives a warning" "$(adrem --remote STK_DOCTOR_REMOTES="hubx foreign" | grep -c '^warn   remotes: foreign:')" "1"
+eq "doctor AD6: ... also without --remote" "$(adrem STK_DOCTOR_REMOTES=hubx | cut -c1-41 | paste -sd'|' -)" "ok     remotes: not checked, because doct|ok     remotes: 1 hosts (hubx): stk docto"
+eq "doctor AD6: ... and when it names this node alone" "$(adrem --remote STK_DOCTOR_REMOTES=testnode | tail -1)" "ok     remotes: no host in doctor_remotes besides this node: nothing to check"
+mkdir -p "$T/ad-xdg/session-tracker"; printf 'doctor_remotes = hubx\n' > "$T/ad-xdg/session-tracker/config"; ADREM=$(ABENV -u STK_LOCAL PATH="$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/ad-xdg" STK_LOCAL="$T/ad-local" STK_REMOTE_ALIASES=nope bash "$ADROOT/bin/stk" doctor 2>&1)
+if has "$ADREM" "ok     remotes: 1 hosts (hubx)" && ! has "$ADREM" "unknown key"; then ok "doctor AD6: the key is read from the config file"; else ko "doctor AD6: file: $(echo "$ADREM" | grep -E 'remotes|unknown')"; fi
+mkdir -p "$T/ad-mut/bin"; cp "$STK" "$T/ad-mut/bin/"; cp -R "$H" "$T/ad-mut/helpers"; sedi 's/ if cfg\["doctor_remotes"\] else named$/ if False else named/' "$T/ad-mut/helpers/doctor.py"; ADSTK="$T/ad-mut/bin/stk"
+eq "mutation AD6: without the key the two aliases warn again" "$(adrem --remote STK_DOCTOR_REMOTES=hubx | grep -c '^warn')" "2"; unset ADSTK
 if ABENV PATH="$ADPATH2" CLAUDE_DIR="$T/ad-claude" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$T/ad-local" bash "$ADROOT/bin/stk" doctor --bogus >/dev/null 2>&1; then ko "doctor AD3: --bogus accepted"; else ok "doctor AD3: unknown argument rejected"; fi
 
 # AD5: CLAUDE_CONFIG_DIR applies to the whole of stk: scan reads the transcripts of that home, the open-tab guard its sessions/, and

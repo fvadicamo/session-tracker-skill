@@ -139,11 +139,11 @@
 #                 (from the plugin, or in settings.json; both = double injection), shim
 #                 (`stk` in PATH: the shim, a symlink, the plugin's bin/ alone or
 #                 another program), tools. Exit 1 if there is at least one error. No
-#                 network, except --remote: via ssh, for each alias in remote_aliases and each
-#                 slug in known_nodes other than this node (the targets of -u and of the
-#                 primary-check), `command -v stk` and line 2 of the file found: a
-#                 session-tracker bin/stk, the shim (and what it resolves), or another program
-#                 (BatchMode, 5 s to connect, 30 s per host).
+#                 network, except --remote: via ssh, for each host in doctor_remotes or, when
+#                 that is empty, each alias in remote_aliases and each slug in known_nodes (the
+#                 targets of -u and of the primary-check), this node aside, `command -v stk`
+#                 and line 2 of the file found: a session-tracker bin/stk, the shim (and what
+#                 it resolves), or another program (BatchMode, 5 s to connect, 30 s per host).
 #   shim (install [--dest <path>] [--force] | resolve)
 #                 install: writes to <path> (default ~/.local/bin/stk) the shim that on
 #                 every call resolves the current plugin installation (shim/stk:
@@ -192,6 +192,9 @@
 #   remote_aliases  STK_REMOTE_ALIASES   (empty) ssh aliases allowed as pilot (merge)
 #   pilot_commands  STK_PILOT_COMMANDS   (empty) remote piloting commands whose `-u <alias>`
 #                                        scan reads as a pilot candidate (empty = none)
+#   doctor_remotes  STK_DOCTOR_REMOTES   (empty) the hosts where `doctor --remote` looks for stk
+#                                        (empty = remote_aliases and known_nodes): with it, an
+#                                        alias that is only a pilot target gives no warning
 #   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names and `close
 #                                        --name` does not check; warn: the hook proposes the name
 #                                        and `close` reports an out-of-rule name but accepts
@@ -315,6 +318,7 @@ _cfg_resolve STK_CANON_GIT       canon_git       off
 _cfg_resolve STK_KNOWN_NODES     known_nodes     ""
 _cfg_resolve STK_REMOTE_ALIASES  remote_aliases  ""
 _cfg_resolve STK_PILOT_COMMANDS  pilot_commands  ""
+_cfg_resolve STK_DOCTOR_REMOTES  doctor_remotes  ""
 _cfg_resolve STK_NAMING_POLICY   naming_policy   warn
 _cfg_resolve STK_NAMING_MAP      naming_map      ""
 # declared (file or env) or default: if declared, the file must exist (naming.py --require-map)
@@ -333,7 +337,7 @@ _cfg_resolve STK_HOOK_EXTRA_CONTEXT_FILE hook_extra_context_file ""
 [[ "$STK_HOOK_EXTRA_CONTEXT_FILE" == "~/"* ]] && STK_HOOK_EXTRA_CONTEXT_FILE="$HOME/${STK_HOOK_EXTRA_CONTEXT_FILE#\~/}"
 # the map lives where `sync pull` copies it from the canon, next to the mirror
 [[ -n "$STK_NAMING_MAP" ]] || STK_NAMING_MAP="$STK_LOCAL/naming-map.yaml"
-export STK_LOCAL STK_NODE STK_CANON_MODE STK_CANON_HOST STK_CANON_PATH STK_CANON_GIT STK_KNOWN_NODES STK_REMOTE_ALIASES STK_PILOT_COMMANDS
+export STK_LOCAL STK_NODE STK_CANON_MODE STK_CANON_HOST STK_CANON_PATH STK_CANON_GIT STK_KNOWN_NODES STK_REMOTE_ALIASES STK_PILOT_COMMANDS STK_DOCTOR_REMOTES
 export STK_NAMING_POLICY STK_NAMING_MAP STK_NAMING_MAP_DECLARED STK_HOOK_ASK_INTENT STK_HOOK_PLACEMENT STK_HOOK_PRIMARY_CHECK STK_HOOK_TMUX_TAB STK_HOOK_EXTRA_CONTEXT_FILE
 # CLAUDE_CONFIG_DIR moves settings, sessions and plugin records together: scan, the open-tab guard,
 # doctor and the shim must read the same home. CLAUDE_DIR is stk's override and wins;
@@ -2094,6 +2098,7 @@ cmd_init() {
         kv known_nodes "" "<empty>" "slugs of the known nodes, for where (commas or spaces)"
         kv remote_aliases "" "<empty>" "ssh aliases allowed as pilot (merge)"
         kv pilot_commands "" "<empty>" "remote piloting commands whose -u <alias> scan reads as a pilot candidate"
+        kv doctor_remotes "" "<remote_aliases and known_nodes>" "hosts where doctor --remote looks for stk: name them if some remote_aliases are pilot targets only"
         kv naming_policy "$policy" warn "off: no name proposal or check; warn: the hook proposes, close reports and accepts (wip- and the lexicon refused anyway); error: close refuses (--force passes, except those two)"
         kv naming_map "" "<data_dir>/naming-map.yaml" "map of the subjects per folder (references/naming.md); sync pull copies it here from the canon"
         kv hook_ask_intent "" off "the hook asks for the session goal at the first turn (on|off)"

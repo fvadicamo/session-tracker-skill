@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 
 - `stk <subcommand> --help` (or `-h`) prints the lines of `stk -h` about that subcommand and runs nothing (#56).
   It answers before the config is read, so also when the config is broken, and with `-u` without the network.
+- `doctor_remotes` in the config (`STK_DOCTOR_REMOTES`) names the hosts where `stk doctor --remote` looks for `stk` (#36).
+  An alias that you only pilot, or that no longer exists, stays in `remote_aliases` and gives no warning on every run.
+  Without the key nothing changes: the hosts are `remote_aliases` and `known_nodes`.
 
 ### Changed
 

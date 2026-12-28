@@ -29,8 +29,9 @@ Checks:
                   resolves), a symlink (does not follow updates), only the plugin's bin/ (which is
                   in PATH inside Claude and nowhere else: ssh and the terminal do not find it),
                   another program with the same name
-  remotes         the hosts that -u and the primary-check reach: remote_aliases and known_nodes
-                  (minus this node). Without --remote it lists them; with --remote it tries
+  remotes         the hosts that -u and the primary-check reach: doctor_remotes or, when it is empty,
+                  remote_aliases and known_nodes (minus this node). An alias that is only a pilot target
+                  has no stk to find: doctor_remotes leaves it out, and a line names it. Without --remote it lists them; with --remote it tries
                   `command -v stk` over ssh and reads line 2 of the file found: a session-tracker
                   bin/stk (exit 0), the shim (0 if it resolves an installation, 126 if not), another
                   program with the same name (125), nothing (127). ssh in BatchMode, 5 s to connect,
@@ -377,12 +378,13 @@ def run(settings_path, plugins_dir="", remote=False):
                        "terminal run that one; rename it or put the shim earlier in PATH")
 
     # -- remotes: the targets of -u (remote_aliases) and of the primary-check (-u <slug> with the slugs of
-    # known_nodes); canon_host is not there: on the canon's host run rsync, flock, uv and git, not stk --------------
+    # known_nodes), or the ones that doctor_remotes names; canon_host is not there: on the canon's host run rsync, flock, uv and git, not stk --------------
     own_node = cfg["node"] or (open(node_file).read().strip() if os.path.isfile(node_file) else "")
-    hosts = []
-    for h in list(cfg["remote_aliases"]) + list(cfg["known_nodes"]):
-        if h and h != own_node and h not in hosts:
-            hosts.append(h)
+    named = [h for h in dict.fromkeys(cfg["remote_aliases"] + cfg["known_nodes"]) if h != own_node]
+    hosts = [h for h in dict.fromkeys(cfg["doctor_remotes"]) if h != own_node] if cfg["doctor_remotes"] else named
+    left = [h for h in named if h not in hosts]
+    if left:
+        r.ok("remotes", f"not checked, because doctor_remotes does not name them: {', '.join(left)}")
     # `command -v` also finds a shim that resolves nothing or another program with the same name:
     # line 2 of the file found says what it is (sed follows a symlink), and a shim is queried
     # with --stk-shim-resolve. Exit: 0 bin/stk or a shim that resolves, 126 a shim that does not resolve,
@@ -414,7 +416,8 @@ def run(settings_path, plugins_dir="", remote=False):
                                  "towards this node fail; stk shim install there, and its folder in the PATH of the "
                                  "NON-interactive ssh shell (on macOS ~/.local/bin is often missing)")
     elif remote:
-        r.ok("remotes", "no alias in remote_aliases nor slug in known_nodes besides this node: nothing to check")
+        where = "host in doctor_remotes" if cfg["doctor_remotes"] else "alias in remote_aliases nor slug in known_nodes"
+        r.ok("remotes", f"no {where} besides this node: nothing to check")
     elif hosts:
         r.ok("remotes", f"{len(hosts)} hosts ({', '.join(hosts)}): stk doctor --remote checks that stk is there and starts in their ssh PATH")
 

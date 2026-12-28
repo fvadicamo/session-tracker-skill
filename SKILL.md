@@ -99,7 +99,7 @@ installation on every call (`STK_PLUGIN_ROOT`, then the Claude Code plugin recor
 next `stk` in PATH that is not a shim) and goes on every node that is a target of `-u` or the
 primary of a repo, with its folder in the PATH of that node's **non-interactive** ssh shell
 (on macOS `~/.local/bin` is often missing from it); `stk doctor --remote` probes `stk` over
-ssh on `remote_aliases` and `known_nodes`. To try the plugin without touching the node: temporary
+ssh on `doctor_remotes` (default: `remote_aliases` and `known_nodes`). To try the plugin without touching the node: temporary
 `CLAUDE_CONFIG_DIR`, `STK_LOCAL` and `XDG_CONFIG_HOME`, then `claude --init-only --plugin-dir
 <clone>`.
 
