@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
   leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
   The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
   through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
+- `references/naming.md` says why a tmux window is not to be pointed at by its name (#32): two sessions on one issue have windows
+  with the same name, and `tmux -t <name>` may reach the other one, exit 0. The id of the window (`#{window_id}`) is unique.
 
 ### Changed
 

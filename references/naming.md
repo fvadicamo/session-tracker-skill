@@ -183,6 +183,24 @@ The hook reads the current window and decides before the model starts (`helpers/
 
 A new window takes the same form, and the prefix alone is not assigned by any session.
 
+**The name is for the eye, not an address.** Two sessions on the same issue (one that coordinates and one that does the
+work, or two repos of the same story) give their windows the same name, and that is accepted. But `tmux ... -t <name>` may
+then reach the wrong one, with exit 0. Measured with tmux 3.4:
+
+- windows with the same name in two tmux sessions: `send-keys` and `rename-window` take one of them and say nothing;
+- in one tmux session the same commands stop with `can't find window` (or `pane`), but `display-message -p` answers about the first one, exit 0;
+- the beginning of a name is enough: with no window `shop-85`, `-t shop-85` goes to `shop-855`.
+
+So a command takes the id of the window, which is unique and does not change while the window lives:
+
+```
+tmux list-windows -a -F '#{window_id} #{session_name} #{window_name} #{pane_current_path}'   # find it, and look at which one it is
+tmux new-window -d -P -F '#{window_id}' -n shop-85                                           # or keep it from the start
+tmux send-keys -t @12 ...
+```
+
+A session points at its own window with `-t "$TMUX_PANE"`.
+
 ## Examples (invented before/after)
 
 | Before | After |
