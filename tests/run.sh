@@ -3582,6 +3582,36 @@ eq "cut event AV3: merge" "$(avlast avmerge)" '["link","pilots"]'
 eq "cut event AV4: merge has the links on both sides of a damaged line" "$(ahf "$(find "$APS" -name avsid.md)" pilots '[.[].session_id]')" '[null,"avpil","avpil2"]'
 apmut avread bin/stk "s/jq -Rc --arg s \"\$1\" 'fromjson? | objects | /jq -c --arg s \"\$1\" '/"; avlog '{"ts":"2026-12-20T10:00:00Z","session_id":"avsid","te\n'; eq "mutation AV1: read as one stream, the line hides the event" "$AVH $AVW" "asks "
 apmut avend bin/stk 's/^_end_log() {.*$/_end_log() { :; }/'; avlog '{"ts":"2026-12-20T10:00:00Z","eve'; unset APSTK; eq "mutation AV2: without the end of line the next event is lost" "$AVH $AVW" "asks "
+echo "== AW: every subcommand answers --help, and refuses an argument it does not know (issue 56) =="
+# the subcommands are those of the dispatch, whatever they are; the environment is one where nothing works: a config that
+# cannot be read, relative paths, an ssh that says it was called
+AWD="$T/aw"; mkdir -p "$AWD/bin" "$AWD/cwd" "$AWD/x/session-tracker/config"; printf '#!/bin/sh\necho called >> "%s"\n' "$AWD/ssh.log" > "$AWD/bin/ssh"; chmod +x "$AWD/bin/ssh"
+AWC=$(sed -n '/^# ---- dispatch/,$p' "$STK" | sed -n 's/^    \([a-z-]*\)) *cmd_[a-z_]* .*/\1/p')
+awh(){ (cd "$AWD/cwd" && env -u HOME PATH="$AWD/bin:$PATH" STK_LOCAL=rel STK_CANON_MODE=bogus STK_CANON_PATH=rel XDG_CONFIG_HOME="$AWD/x" CLAUDE_CODE_SESSION_ID= bash "${APSTK:-$STK}" "$@" 2>&1 </dev/null); }
+eq "help AW1: the list of the subcommands is there" "$(printf '%s\n' "$AWC" | grep -cxE 'scan|index|close|hook|repo-status|shim')" "6"
+AWB=""; for c in $AWC; do AWO=$(awh "$c" --help); AWR=$?
+    case "$AWR$AWO" in "0  $c "*) ;; *) AWB="$AWB $c:$AWR";; esac
+    if [ "$AWO" != "$(awh "$c" -h)" ] || [ "$AWO" != "$(awh -u alias "$c" --help)" ] || [ "$AWO" != "$(awh "$c" --current x --help)" ]; then AWB="$AWB $c:differs"; fi; done
+eq "help AW1: each one answers with its own lines and exit 0, with -h, with -u and after other arguments too" "$AWB" ""
+eq "help AW1: ... the lines of the usage, all of them, once" "$(for c in $AWC; do awh "$c" --help; done | LC_ALL=C sort | cksum)" "$(awh -h | sed -n '/^Subcommands:/,/^$/p' | sed '1d;$d' | LC_ALL=C sort | cksum)"
+eq "help AW1: ... and nothing is written" "$(find "$AWD/cwd" | wc -l | tr -d ' ')" "1"
+if has "$(awh scan)" "stk: "; then ok "help AW1: control, without --help that environment stops them"; else ko "help AW1: control: $(awh scan)"; fi
+awn(){ rm -f "$AWD/ssh.log"; PATH="$AWD/bin:$PATH" ap -u alias publish "$@" >/dev/null 2>&1; if [ -e "$AWD/ssh.log" ]; then echo ssh; else echo none; fi; }
+eq "help AW1: with -u the network is not used; control, without --help it is" "$(awn --help)|$(awn)" "none|ssh"
+awcl(){ { sleep 0.3; ap index --help; echo $? > "$AWD/rc"; } 2>/dev/null | true; cat "$AWD/rc"; }   # the reader is gone when the help writes
+eq "help AW1: a reader that closes at once does not make it go on with the command" "$(awcl)" "0"
+AWO=$(ap foo --help); eq "help AW1: control, an unknown subcommand has no help" "$?|$(printf '%s' "$AWO" | grep -c "unknown command 'foo'")" "1|1"
+rm -rf "$APS" "$AP/canon"; ap note --session awsid --allow-unknown --kind intent x >/dev/null; ap close --session awsid --status done --rationale --help >/dev/null
+eq "help AW2: the value of a flag is not a request for help" "$(fmget "$APS/_unindexed/awsid.md" status)|$(tail -1 "$APS/events.jsonl" | jq -r .rationale)" "done|--help"
+eq "help AW2: every flag with a value is written the way the help looks for" "$(grep -n 'shift 2' "$STK" | grep -cvE '^[0-9]+: +(-u\|)?--[a-z-]+\) +require_arg ')" "0"
+# awno <args>: refused with exit 1, one line that names the argument, and no index written
+awno(){ rm -rf "$AP/canon"; mkdir -p "$APC"; local o r; o=$(ap "$@"); r=$?; eq "unknown argument AW3: stk $*" "$r|$(printf '%s\n' "$o" | wc -l | tr -d ' ')|$(printf '%s' "$o" | grep -c "^stk: $1: .*'.*bogus")|$(find "$AP/canon" -type f | wc -l | tr -d ' ')" "1|1|1|0"; }
+awno index --bogus; awno index bogus; awno dashboard --bogus; awno dashboard --triage bogus; awno sync pull --bogus; awno scan bogus; awno repo-status / bogus; awno publish --bogus; awno note --session awsid --kind past one bogus
+ap index >/dev/null; eq "unknown argument AW3: control, index alone and dashboard --triage run" "$(ap index | grep -c sessions)|$(ap dashboard --triage | grep -c TRIAGE)" "1|1"
+apmut awval bin/stk 's/^            \[\[ "$prev" =~ .* || return 0$/            return 0/'; rm -rf "$APS"; ap note --session awsid --allow-unknown --kind intent x >/dev/null; ap close --session awsid --status done --rationale --help >/dev/null; eq "mutation AW2: without the look at the flag before, a close is lost" "$(fmget "$APS/_unindexed/awsid.md" status)" "unknown"
+apmut awask bin/stk '/^if _help_asked /d'; eq "mutation AW1: without the question the config stops the help" "$(awh index --help | grep -c 'regenerates')" "0"
+apmut awcls bin/stk 's/ || \[\[ \$? -ne 1 \]\]; }; then exit 0/; }; then exit 0/'; eq "mutation AW1: without the look at the status it goes on" "$(awcl | grep -c '^0$')" "0"
+apmut awidx bin/stk "/|| die \"index: unknown argument/d"; rm -rf "$AP/canon"; ap index --bogus >/dev/null; eq "mutation AW3: without the check a typo writes the index" "$(ls "$AP/canon")" "index.jsonl"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

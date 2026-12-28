@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `stk <subcommand> --help` (or `-h`) prints the lines of `stk -h` about that subcommand and runs nothing (#56).
+  It answers before the config is read, so also when the config is broken, and with `-u` without the network.
+
+### Changed
+
+- `index`, `dashboard`, `sync`, `scan` and `repo-status` refuse an argument they do not know, exit 1, as the other
+  subcommands do (#56): `stk index` with a typo rebuilt the index, `stk sync pull --dry-run` pulled for real. `note`
+  refuses a second text: without quotes around it, only the last word was recorded.
+
 ### Fixed
 
 - A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an

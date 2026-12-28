@@ -165,7 +165,8 @@
 #                            quoting via %q). primary-check is deliberately
 #                            excluded (it would use -u to check the primary OF
 #                            ANOTHER remote node: a pointless double hop).
-#   -h, --help
+#   -h, --help               this text; after a subcommand (also with -u) its lines alone,
+#                            and nothing is run
 #
 # Config: ${XDG_CONFIG_HOME:-~/.config}/session-tracker/config, `key=value` lines,
 # comments with `#`, optional quotes around the value. Precedence: environment
@@ -232,6 +233,43 @@
 #                   and which Claude passes to hooks and Bash (not with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1),
 #                   otherwise ~/.claude. Exported to the helpers (triage.py reads the same folders).
 set -euo pipefail
+
+# ---- global flags and help ----------------------------------------------------
+# Before the config, so that the help answers also when that is broken, and before -u goes to the network.
+usage() { sed -n '2,/^set -euo/p' "$0" | sed 's/^# \{0,1\}//' | sed '$d'; exit "${1:-0}"; }
+die()   { echo "stk: $*" >&2; exit 1; }
+require_arg() { [[ -n "${1:-}" ]] || die "'$2' requires an argument"; }
+# _usage_of <subcommand>: its lines of the usage above; 1 if it has none
+_usage_of() {
+    CMD="$1" awk '/^# Global flags/ { exit } /^#$/ { mine = 0 } on && /^#   [a-z]/ { mine = ($2 == ENVIRON["CMD"]) }
+        /^# Subcommands:/ { on = 1 } mine { sub(/^# /, ""); print; found = 1 } END { exit !found }' "$0"
+}
+# _help_asked <arguments of a subcommand>: 0 if one is -h or --help and not the value of the flag before it
+# (`--rationale --help`). A flag takes a value if its parser, below, calls require_arg.
+_help_asked() {
+    local arg prev=""
+    for arg in "$@"; do
+        if [[ "$arg" == -h || "$arg" == --help ]]; then
+            [[ "$prev" =~ ^--[a-z-]+$ ]] && grep -qE "^ +$prev\) +require_arg " "$0" || return 0
+        fi
+        prev="$arg"
+    done
+    return 1
+}
+REMOTE_USER=""
+while [[ "${1:-}" =~ ^- ]]; do
+    case "$1" in
+        -u|--user) require_arg "${2:-}" "$1"; REMOTE_USER="$2"; shift 2;;
+        -h|--help) usage;;
+        --) shift; break;;
+        *) die "unknown global flag '$1'";;
+    esac
+done
+
+cmd="${1:-}"; [[ -z "$cmd" ]] && usage; shift || true
+
+# 1 alone is a subcommand without lines: awk ends with another status when its reader closes the pipe
+if _help_asked "$@" && { _usage_of "$cmd" || [[ $? -ne 1 ]]; }; then exit 0; fi
 
 # ---- config -----------------------------------------------------------------
 STK_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/session-tracker/config"
@@ -307,9 +345,6 @@ export CLAUDE_DIR
 PLUGINS_DIR="${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$CLAUDE_DIR/plugins}"
 SHARD="$STK_LOCAL/shard"   # mirror of the canon for THIS node (= sessions/<node>/)
 
-usage() { sed -n '2,/^set -euo/p' "$0" | sed 's/^# \{0,1\}//' | sed '$d'; exit "${1:-0}"; }
-die()   { echo "stk: $*" >&2; exit 1; }
-require_arg() { [[ -n "${1:-}" ]] || die "'$2' requires an argument"; }
 # Validates the canon's config; only the subcommands that touch it call it
 # (sync, index, publish, dashboard), so a broken config does not block note or close.
 # Config paths: only absolute or with ~/ (already expanded above). A relative one would
@@ -567,6 +602,7 @@ cmd_scan() {
             *) die "scan: unknown flag '$1'";;
         esac
     done
+    [[ $# -eq 0 ]] || die "scan: unknown argument '$1'"
     [[ -n "$since_secs" ]] && cutoff=$(( $(now_epoch) - since_secs ))
     _paths_check   # with a relative data_dir the shard would be read from the current folder
     local node; node=$(resolve_node)
@@ -704,7 +740,7 @@ cmd_note() {
             --allow-unknown) allow=1; shift;;
             --kind)    require_arg "${2:-}" --kind; kind="$2"; shift 2;;
             -*) die "note: unknown flag '$1'";;
-            *)  text="$1"; shift;;
+            *)  [[ -z "$text" ]] || die "note: a second text '$1' (one, in quotes)"; text="$1"; shift;;
         esac
     done
     [[ -n "$kind" ]] || die "note: --kind required (intent|past|present|future|placement)"
@@ -842,6 +878,7 @@ _slice_merge() {
 
 cmd_sync() {
     local mode="${1:-both}" node rc=0
+    [[ $# -le 1 ]] || die "sync: unknown argument '$2'"
     _canon_check   # before the mkdir: with a relative path nothing must be created in the cwd
     case "$mode" in
         pull|publish) ;;
@@ -922,6 +959,7 @@ _sync_publish() {
 # Serialized with flock on STK_CANON_LOCK: parallel writes of index.jsonl
 # from several sessions would corrupt it.
 cmd_index() {
+    [[ $# -eq 0 ]] || die "index: unknown argument '$1'"
     local PY
     PY=$(cat <<'PY'
 import sys, os, json, glob, re, yaml
@@ -1363,6 +1401,7 @@ GIT
 # canon (not the snapshot of sync pull): runs helpers/dashboard.py on the
 # canon if on-host (canon_mode=local), otherwise pipes the source via ssh.
 cmd_dashboard() {
+    [[ $# -eq 0 || "$*" == --triage ]] || die "dashboard: unknown argument '$*' (only --triage)"
     local helpers; helpers=$(_helpers_dir)
     _canon_check
     if [[ "${1:-}" == "--triage" ]]; then
@@ -1694,6 +1733,7 @@ cmd_where() {
 cmd_repo_status() {
     local path="${1:-}"
     [[ -n "$path" ]] || die "repo-status: path required"
+    [[ $# -le 1 ]] || die "repo-status: unknown argument '$2'"
     if [[ ! -d "$path" ]]; then
         jq -nc --arg p "$path" '{path:$p, error:"path-not-found"}'; return 0
     fi
@@ -2156,18 +2196,6 @@ cmd_shim() {
 }
 
 # ---- dispatch ---------------------------------------------------------------
-REMOTE_USER=""
-while [[ "${1:-}" =~ ^- ]]; do
-    case "$1" in
-        -u|--user) require_arg "${2:-}" "$1"; REMOTE_USER="$2"; shift 2;;
-        -h|--help) usage;;
-        --) shift; break;;
-        *) die "unknown global flag '$1'";;
-    esac
-done
-
-cmd="${1:-}"; [[ -z "$cmd" ]] && usage; shift || true
-
 # -u <alias>: runs the subcommand on the remote node via ssh. Open tab, resumability
 # and the shard are LOCAL concepts of the node: they run there (e.g. `dashboard --triage`
 # detects the live tabs of THAT node; `close` respects its open-tab guard).
