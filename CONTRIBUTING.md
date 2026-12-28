@@ -35,7 +35,8 @@ The suite is hermetic: it uses temporary directories for the data dir, the confi
 home and the store, and never reads or writes your real `~/.claude` or
 `~/.local/session-tracker`. It runs every check, exits non-zero if any failed, and prints a `SKIP` line for
 a check that cannot run on this machine (for example `claude plugin validate` when `claude` is
-not installed): a `SKIP` is never a pass.
+not installed): a `SKIP` is never a pass. `uv` uses the network only at the start, to have pyyaml in its cache;
+from there on `UV_OFFLINE=1` holds, so a network that drops does not fail a check at random.
 
 Run it **before every commit that touches `bin/stk`, `shim/stk` or `helpers/`**. Many tests
 assert on the exact wording of user-visible messages: when you change a message, change its
