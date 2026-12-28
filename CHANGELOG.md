@@ -22,6 +22,14 @@ All notable changes to this project are documented here. The format follows
   leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
   The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
   through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
+- `stk transcript <file>` prints what the user and the assistant said in a transcript, for whoever extracts its digest (#20): without tool
+  calls, their output, subagents and thinking. A long conversation is its beginning and its end, under 30000 characters, where the Bash tool of
+  Claude Code cuts an output. The extraction prompts now read with it. The lines of `scan` have two more fields, `n_turns` and `last_turn_at`.
+- The merge of a pass leaves out a digest that was made without the end of its conversation (#20). Such a digest looks like a good one, and a session
+  left halfway went in as `done`. The digest now reports in `read_up_to` the time of the last turn that it was made from, and in a session of more than 20
+  turns the merge compares it with `last_turn_at`. **`merge.py` then exits 1**, after writing the others, and names the sessions to extract again;
+  their records do not change, so the next `scan` lists them too. A digest without `read_up_to`, from an older node or a prompt of yours, goes in
+  as before, with a line on stderr. See "Digests and the end of the session" in `references/schema.md`.
 - `references/naming.md` says why a tmux window is not to be pointed at by its name (#32): two sessions on one issue have windows
   with the same name, and `tmux -t <name>` may reach the other one, exit 0. The id of the window (`#{window_id}`) is unique.
 

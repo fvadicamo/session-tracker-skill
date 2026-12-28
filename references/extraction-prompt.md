@@ -11,13 +11,18 @@ Prompt for the subagents that extract the digest from one or more Claude session
 
 ## Input
 
-A list of `{session_id, jsonl_path}`. For each one, read the file (user/assistant events in order; the first user prompt and the last turns are the most informative).
+A list of `{session_id, jsonl_path}`. For each one run `stk transcript <jsonl_path>` and read all it prints: what the user and the assistant said, in order, each turn after its time. **One session per command**: the output of two together is over the limit of the Bash tool, which cuts it.
+
+- The text is whole only if it closes with a line `== end, read_up_to: <time>`. If you do not see that line, you have not seen how the session ended: read the rest before you write the digest.
+- `read_up_to` in the digest is the time in that line, copied as it is. If you could not get to it, give the time of the last turn you did read: the session is extracted again, which is better than a wrong status. Never take it from anywhere else.
+- Of a long session it leaves out the middle, and says how many turns. You may look for something there in the file; the beginning and the end come first.
 
 ## Output: one object per session
 
 ```json
 {
   "session_id": "<uuid>",
+  "read_up_to": "<time of the last turn you read, from the line `== end`>",
   "lang": "it",
   "goal": "<initial goal, declared or inferable, in the source language>",
   "summary": "<2-4 short sanitized sentences, source language>",

@@ -11,7 +11,7 @@ For service accounts/instances (for example `bot-alpha`, `bot-beta`, ...) the ra
 
 ## Message to send (summary)
 
-> You are on node `<alias>`. For each listed `.jsonl` file, extract a digest and print it as a single JSON line (JSONL), with no other text. Rules: keys/enum in English, content in the language of the session, **translating is forbidden**. **Sanitize**: no raw commands, paths with secrets, tokens, credentials, instance-specific data (customer numbers, phone numbers, keys). Schema per line: `{session_id, lang, goal, summary, done[], open[], decisions[], internal_branches[], pilot_candidates[], proposed_status, tags[]}`. Allowed statuses: active|dormant|paused|branched|done|dropped|superseded|unknown. Files: `<list>`.
+> You are on node `<alias>`. For each listed `.jsonl` file, run `stk transcript <file>` (one file per command) and read all it prints, up to the line `== end, read_up_to: <time>`; if this `stk` does not have that command, read what the user and the assistant said in the file, the end included. Then extract a digest and print it as a single JSON line (JSONL), with no other text. Rules: keys/enum in English, content in the language of the session, **translating is forbidden**. **Sanitize**: no raw commands, paths with secrets, tokens, credentials, instance-specific data (customer numbers, phone numbers, keys). `read_up_to` is the time in the line `== end`, or the `timestamp` of the last message you read: never one you did not get to. Schema per line: `{session_id, read_up_to, lang, goal, summary, done[], open[], decisions[], internal_branches[], pilot_candidates[], proposed_status, tags[]}`. Allowed statuses: active|dormant|paused|branched|done|dropped|superseded|unknown. Files: `<list>`.
 
 ## Notes
 

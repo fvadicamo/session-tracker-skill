@@ -4143,6 +4143,81 @@ eq "BG3: control, one session is written" "$(bgr note --session bg1 --kind past 
 eq "BG3: control, branch and link" "$(bgr branch --session bg1 --name a-b-fix --child c | cut -d'|' -f1,3) $(bgr link --pilot bg1 --piloted other:x)" "0|2 0|[stk] link testnode:bg1 -> other:x (confidence=low)|1"
 eq "BG3: control, close still takes two" "$(bgr close --session bg1 --session bg2 --status done --force >/dev/null; find "$APS" -name 'bg?.md' | wc -l | tr -d ' ')" "2"
 apmut bg1 bin/stk 's/|| die "[a-z]*: one [^;]*;/|| true;/'; eq "mutation BG1: without the refusal the last one is written and the first one is lost" "$(bgr note --session bg1 --session bg2 --kind past x) $(bgr link --pilot bg1 --pilot bg2 --piloted other:x)" "0|[stk] note (past) recorded on testnode:bg2|2 0|[stk] link testnode:bg2 -> other:x (confidence=low)|1"; unset APSTK
+echo "== BH: a digest made without the end of its conversation does not go in (issue 20) =="
+BH="$T/bh"; BHP="$AP/claude/projects/-x-foo-repo"; mkdir -p "$BH" "$BHP" "$AP/local"; rm -rf "$APS" "$AP/canon"
+# bhtr <sid> <turns> <characters of a turn>: a conversation with tool calls in between; turn N is at minute N and says "tN "
+bhtr(){ jq -nc --argjson n "$2" --argjson len "$3" '
+  def at($i): 1796112000 + $i * 60 | todate | sub("Z$"; ".500Z");
+  range($n) as $i | {type:(if $i % 2 == 0 then "user" else "assistant" end), uuid:"u\($i)", cwd:"/x/foo-repo", timestamp:at($i), message:{content:[{type:"text", text:("t\($i) " + "x" * $len)}]}},
+    {type:"assistant", uuid:"c\($i)", timestamp:at($i), message:{content:[{type:"tool_use", name:"Bash", input:{command:"SECRETCMD"}}]}},
+    {type:"user", uuid:"r\($i)", timestamp:at($i), toolUseResult:{}, message:{content:[{type:"tool_result", content:"SECRETOUT"}]}}' > "$BHP/$1.jsonl"; }
+bhv(){ ap transcript "$BHP/$1.jsonl"; }
+bhsaid(){ bhv "$1" | grep -oE '^\[[^]]*\] (user|assistant): t[0-9]+' | sed 's/.* //' | paste -sd, -; }
+bhscan(){ APENV bash "${APSTK:-$STK}" scan --all 2>/dev/null | grep "\"session_id\":\"$1\""; }
+bhlast(){ bhscan "$1" | jq -r .last_turn_at; }
+# BH1: what is a turn. One line for each kind of entry; only the four with KEEP are said by somebody
+cat > "$BHP/bhkind.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-12-01T08:00:00.000Z","origin":{"kind":"human"},"message":{"content":"KEEP1 the goal"}}
+{"type":"assistant","timestamp":"2026-12-01T08:01:00.000Z","message":{"content":[{"type":"thinking","thinking":"DROP"},{"type":"text","text":"KEEP2 the answer"}]}}
+{"type":"assistant","timestamp":"2026-12-01T08:02:00.000Z","isSidechain":true,"message":{"content":[{"type":"text","text":"DROP subagent"}]}}
+{"type":"user","timestamp":"2026-12-01T08:03:00.000Z","isMeta":true,"message":{"content":"DROP meta"}}
+{"type":"user","timestamp":"2026-12-01T08:04:00.000Z","isCompactSummary":true,"message":{"content":"DROP summary"}}
+{"type":"user","timestamp":"2026-12-01T08:05:00.000Z","origin":{"kind":"task-notification"},"message":{"content":"DROP notification"}}
+{"type":"user","timestamp":"2026-12-01T08:06:00.000Z","message":{"content":"<local-command-stdout>DROP output</local-command-stdout>"}}
+{"type":"user","timestamp":"2026-12-01T08:07:00.000Z","message":{"content":"<bash-input>DROP command</bash-input>"}}
+{"type":"user","timestamp":"2026-12-01T08:08:00.000Z","message":{"content":"<command-message>x</command-message>\n<command-name>/DROP</command-name>\n<command-args>KEEP3 words given to a slash command</command-args>"}}
+{"type":"user","timestamp":"2026-12-01T08:09:00.000Z","message":{"content":"<command-name>/DROP</command-name>\n<command-args></command-args>"}}
+{"type":"attachment","timestamp":"2026-12-01T08:10:00.000Z","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"KEEP4 typed while it works"}}
+{"type":"attachment","timestamp":"2026-12-01T08:11:00.000Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"DROP"}}
+{"type":"assistant","timestamp":"2026-12-01T08:12:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"DROP error"}]}}
+{"type":"assistant","timestamp":"2026-12-01T08:13:00.000Z","message":"DROP odd"}
+{"type":"user","timestamp":7,"message":{"content":"DROP no date"}}
+EOF
+BHO=$(bhv bhkind); eq "transcript BH1: only what the user and the assistant said" "$(grep -c DROP <<<"$BHO")|$(grep -oE '(user|assistant): KEEP[0-9]' <<<"$BHO" | paste -sd, -)" "0|user: KEEP1,assistant: KEEP2,user: KEEP3,user: KEEP4"
+eq "transcript BH1: ... all of it, and the last line has the time of the last turn" "$(head -1 <<<"$BHO" | cut -d. -f1)|$(tail -1 <<<"$BHO")" "== bhkind: 4 turns, all of them|== end, read_up_to: 2026-12-01T08:10:00.000Z"
+eq "scan BH1: counts the same turns" "$(bhscan bhkind | jq -c '[.n_turns, .last_turn_at]')" '[4,"2026-12-01T08:10:00.000Z"]'
+# BH2: a long one is the beginning and the end, under the limit of the Bash tool
+bhtr bhlong 300 3000; BHO=$(bhv bhlong)
+eq "transcript BH2: the first turns, the last ones, and how many are missing" "$(bhsaid bhlong)|$(grep -E '^== [0-9]' <<<"$BHO")|$(tail -1 <<<"$BHO")" "t0,t1,t2,t3,t4,t5,t6,t287,t288,t289,t290,t291,t292,t293,t294,t295,t296,t297,t298,t299|== 280 turns left out here|== end, read_up_to: $(bhlast bhlong)"
+if [ "${#BHO}" -lt 30000 ] && [ "${#BHO}" -gt 20000 ]; then ok "transcript BH2: under 30000 characters"; else ko "transcript BH2: ${#BHO} characters"; fi
+if has "$BHO" SECRET; then ko "transcript BH2: a command or its output is in it"; else ok "transcript BH2: no command and no output"; fi
+bhtr bhmany 2000 1; eq "transcript BH2: many short turns stay under the limit too" "$(bhv bhmany | wc -c | awk '{print ($1 < 30000)}')" "1"
+bhtr bhshort 20 3000; eq "transcript BH2: 20 turns, the longest that the merge does not check, are always whole" "$(bhv bhshort | head -1 | cut -d. -f1)" "== bhshort: 20 turns, all of them"
+# BH3: the last line of a live session, half written
+bhtr bhlive 30 5; printf '{"type":"user","timestamp":"2026-12-02T08:00:00Z","message":{"content":"half' >> "$BHP/bhlive.jsonl"
+eq "transcript BH3: a line cut short is one line less" "$(bhsaid bhlive | tr ',' '\n' | wc -l | tr -d ' ')|$(bhv bhlive | tail -1)|$(bhlast bhlive)" "30|== end, read_up_to: 2026-12-01T08:29:00.500Z|2026-12-01T08:29:00.500Z"
+printf '{"type":"mode"}\n' > "$BHP/bhnone.jsonl"; eq "transcript BH3: a session where nobody speaks" "$(bhv bhnone | tail -1)|$(bhscan bhnone | jq -c '[.n_turns, .last_turn_at]')" "== end, read_up_to: null, nobody speaks in it|[0,null]"
+eq "transcript BH3: a file that is not there, two files, a flag" "$(ap transcript /nope/a.jsonl; echo $?)|$(ap transcript a b; echo $?)|$(ap transcript --all; echo $?)" "stk: transcript: no such file: /nope/a.jsonl
+1|stk: transcript: one argument, the file of a transcript (<sid>.jsonl)
+1|stk: transcript: one argument, the file of a transcript (<sid>.jsonl)
+1"
+# BH4: the merge. bhm <sid> <last turn read, in JSON, or - for a digest without the field> ...: its exit, or `out` if that is because
+# a digest was left out; stderr in $BH/err
+bhm(){ : > "$AP/dg.jsonl"; : > "$AP/local/manifest.jsonl"; while [ $# -gt 0 ]; do bhscan "$1" | jq -c "${BHMAN:-.}" >> "$AP/local/manifest.jsonl"
+    jq -nc --arg s "$1" --arg r "$2" '{session_id:$s, goal:"g", summary:"new", open:[], proposed_status:"done"} + (if $r == "-" then {} else {read_up_to:($r | fromjson)} end)' >> "$AP/dg.jsonl"; shift 2; done
+    APENV $PY "$(if [ -n "${APSTK:-}" ]; then echo "${APSTK%/bin/stk}/helpers"; else echo "$H"; fi)/merge.py" "$AP/dg.jsonl" >/dev/null 2>"$BH/err"; local r=$?; if [ "$r" = 1 ] && grep -q "made without the end" "$BH/err"; then echo out; else echo "$r"; fi; }
+bhst(){ bhscan "$1" | jq -r .scan_status; }
+BHEARLY='"2026-12-01T08:10:00.500Z"'
+eq "merge BH4: a digest that saw the end goes in, one that did not is left out, exit 1" "$(bhm bhlive "$BHEARLY" bhlong "\"$(bhlast bhlong)\"")|$(ls "$APS/-x-foo-repo")" "out|bhlong.md"
+eq "merge BH4: ... it is named, with where it got to" "$(cat "$BH/err")" "merge.py: bhlive: digest left out, read up to 2026-12-01T08:10:00.500Z, and its last turn is at 2026-12-01T08:29:00.500Z: extract it again
+merge.py: 1 digests left out, made without the end of the session (see above)"
+eq "scan BH4: the one left out is listed again, the other is not" "$(bhst bhlive)|$(bhst bhlong)" "new|unchanged"
+eq "merge BH4: control, the same with the time of the end" "$(bhm bhlive '"2026-12-01T08:29:00.500Z"')|$(bhst bhlive)|$(cat "$BH/err")" "0|unchanged|"
+sedi 's/^last_indexed_uuid: .*/last_indexed_uuid: old/;s/^summary: new/summary: old/' "$APS/-x-foo-repo/bhlive.md"; BHW=$(cksum < "$APS/-x-foo-repo/bhlive.md")
+eq "merge BH4: a record that exists stays as it was, and the session in the queue" "$(bhm bhlive "$BHEARLY")|$(cksum < "$APS/-x-foo-repo/bhlive.md")|$(bhst bhlive)" "out|$BHW|changed"
+# BH5: what goes in and what does not
+eq "merge BH5: later than the last turn, because the session went on" "$(bhm bhlive '"2026-12-01T09:00:00Z"')" "0"
+eq "merge BH5: the time without its fraction, with an offset, without a zone" "$(bhm bhlive '"2026-12-01T08:29:00Z"') $(bhm bhlive '"2026-12-01T09:29:00+01:00"') $(bhm bhlive '"2026-12-01T08:29:00"')" "0 0 0"
+eq "merge BH5: null, a text, a number" "$(bhm bhlive null) $(bhm bhlive '"the end"') $(bhm bhlive 7)" "out out out"
+eq "merge BH5: a digest without the field, as before this version: in, and named" "$(bhm bhlive -)|$(cat "$BH/err")" "0|merge.py: 1 digests of long sessions have no read_up_to, so nothing says that they saw the end: bhlive"
+eq "merge BH5: a session of 20 turns is not checked" "$(bhm bhshort null)|$(cat "$BH/err")" "0|"
+eq "merge BH5: nor one from the scan of an older version" "$(BHMAN='del(.n_turns, .last_turn_at)' bhm bhlive "$BHEARLY")|$(cat "$BH/err")" "0|"
+bhtr bhshort 21 5; eq "merge BH5: control, one of 21 is" "$(bhm bhshort null)" "out"
+apmut bh4 helpers/merge.py 's/^    why = blind(dg, m)$/    why = None/'; rm -rf "$APS"; eq "mutation BH4: without the check the blind digest goes in, and the session leaves the queue" "$(bhm bhlive "$BHEARLY")|$(bhst bhlive)" "0|unchanged"; unset APSTK
+apmut bh5 helpers/merge.py 's/^LONG = 20$/LONG = 0/'; bhtr bhshort 20 5; eq "mutation BH5: without the threshold a short session is checked" "$(bhm bhshort null)" "out"; unset APSTK
+apmut bh3 bin/stk 's/ || jq -Rrn --arg sid "$sid" "$view" "$1" || die/ || die/'; eq "mutation BH3: read only as a whole, a live session shows nothing" "$(bhsaid bhlive)" ""; unset APSTK
+apmut bh2 bin/stk 's/(reverse | fit(17000))/0/'; eq "mutation BH2: without the tail the end is not in the text" "$(bhsaid bhlong)" "t0,t1,t2,t3,t4,t5,t6"; unset APSTK
+rm -f "$BHP"/bh*.jsonl
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

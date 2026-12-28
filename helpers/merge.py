@@ -16,6 +16,9 @@
 #   - usage = kept (written only by helpers/usage.py, at publish)
 #   - ## user_notes = sacred (kept byte for byte)
 #   - ## extracted = always rewritten from the digest (it is the "LLM source")
+#
+# A digest that did not see the end of its session is left out (see `blind`): the record and its watermark stay as
+# they are, so the next scan lists the session again.
 import json, os, re, sys
 import yaml
 from datetime import datetime, timezone
@@ -91,6 +94,24 @@ for sid in manifest:
     if fk and fk in indexed:
         children.setdefault(fk, []).append(sid)
 
+# A session with more turns than this is checked: up to here `stk transcript` always shows the whole of it.
+LONG = 20
+
+def blind(dg, m):
+    """why the digest of a long session is not to be trusted on how the session ended, or None. The digest says the time of
+    the last turn it was made from, the manifest the time of the last turn there was; later is fine, the session went on."""
+    if (m.get("n_turns") or 0) <= LONG or not m.get("last_turn_at") or "read_up_to" not in dg:
+        return None
+    def second(iso):
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).replace(microsecond=0)
+    try:
+        if second(dg["read_up_to"]) >= second(m["last_turn_at"]):
+            return None
+    except (AttributeError, ValueError):   # null, or not a date
+        pass
+    return f"read up to {stkconfig.one_line(dg['read_up_to']) or 'nothing'}, and its last turn is at {m['last_turn_at']}"
+
 def ylist(items, indent="  "):
     if not items: return " []"
     return "\n" + "\n".join(f"{indent}- {stkconfig.one_line(x)}" for x in items)
@@ -99,10 +120,17 @@ link_events = []
 written = []
 busy = None
 unreadable = 0
+blinds, unchecked = 0, []
 for sid, dg in digests.items():
     m = manifest.get(sid)
     if not m:
         print(f"WARN: no manifest for {sid}", file=sys.stderr); continue
+    why = blind(dg, m)
+    if why:
+        print(f"merge.py: {sid}: digest left out, {why}: extract it again", file=sys.stderr)
+        blinds += 1; continue
+    if (m.get("n_turns") or 0) > LONG and "read_up_to" not in dg:
+        unchecked.append(sid)
 
     try:
         lock = stkconfig.lock_staging()   # one record at a time, so that a note waits for one and not for the pass
@@ -273,7 +301,10 @@ if link_events:
 for sid, st, rk, no, pl in written:
     print(f"{sid[:8]}  status={st:<9} risk={rk:<6} open={no}  pilots={pl}")
 print(f"-- {len(written)} records written, {len(link_events)} link events")
+if unchecked:
+    print(f"merge.py: {len(unchecked)} digests of long sessions have no read_up_to, so nothing says that they saw the end: {' '.join(unchecked)}", file=sys.stderr)
 if busy:
     sys.exit(f"merge.py: {sum(s in manifest for s in digests) - len(written)} records left out: {busy}")
-if unreadable:
-    sys.exit(f"merge.py: {unreadable} records left out, unreadable (see above)")
+if unreadable or blinds:
+    sys.exit("merge.py: " + ", ".join(([f"{unreadable} records left out, unreadable"] if unreadable else [])
+                                      + ([f"{blinds} digests left out, made without the end of the session"] if blinds else [])) + " (see above)")
