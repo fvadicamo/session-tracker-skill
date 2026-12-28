@@ -136,7 +136,8 @@
 #                 unknown or misspelled keys (silently ignored by everything
 #                 else), out-of-domain values, relative paths, naming_map declared but
 #                 missing or malformed, unreadable overlay, installed plugin and hook
-#                 (from the plugin, or in settings.json; both = double injection), shim
+#                 (from the plugin, or in settings.json; both = double injection), open
+#                 sessions whose transcript Claude Code deletes within 7 days, shim
 #                 (`stk` in PATH: the shim, a symlink, the plugin's bin/ alone or
 #                 another program), tools. Exit 1 if there is at least one error. No
 #                 network, except --remote: via ssh, for each host in doctor_remotes or, when

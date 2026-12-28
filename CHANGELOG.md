@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
 - `doctor_remotes` in the config (`STK_DOCTOR_REMOTES`) names the hosts where `stk doctor --remote` looks for `stk` (#36).
   An alias that you only pilot, or that no longer exists, stays in `remote_aliases` and gives no warning on every run.
   Without the key nothing changes: the hosts are `remote_aliases` and `known_nodes`.
+- `stk doctor` says how many open sessions of this node are about to lose their transcript, and the nearest date (#50):
+  Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), and then the session can be neither
+  resumed nor scanned. It counts the sessions within 7 days of the limit that are not closed, except those where a pass
+  found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. If a settings file cannot be read
+  or has a value that is not valid, it says so instead of assuming 30.
 
 ### Changed
 

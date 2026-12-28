@@ -3711,6 +3711,60 @@ aztitle "--node"; eq "dash AZ3: ... or the name of an option" "$(azreg)" '"--nod
 az; mkdir -p "$APC"; ap index >/dev/null; eq "dash AZ4: where takes such an intent" "$(ap where --cwd /x --intent "-fix" | jq -r .verdict)" "$(ap where --cwd /x --intent "fix" | jq -r .verdict)"
 apmut azold bin/stk 's/="\$title"/ "$title"/;s/="\$summary"/ "$summary"/'; aztitle "-fix"; eq "mutation AZ3: as a word of its own the title loses the link with the parent" "$(azreg)" "no record"
 az; AZO=$(ap close --session azsid --status done --summary "-fix"); unset APSTK; if has "$AZO" "argument --summary: expected one argument" && [ ! -e "$APS/-p/azsid.md" ]; then ok "mutation AZ1: ... and a summary leaves the session open"; else ko "mutation AZ1: $AZO"; fi
+echo "== BA: doctor says which open sessions are about to lose their transcript (issue 50) =="
+BA="$T/b[a]"; BAH="$BA/home"; BAS="$BA/local/shard/-b"; mkdir -p "$BAH" "$BA/work/.claude"
+# bas <sid> <status> <days since the last write> <entrypoints, comma separated> <open: line, or - for a record that no pass has read> [note]
+bas(){ mkdir -p "$BAS" "$BAH/projects/-b"; printf -- '---\nsession_id: %s\nnode: testnode\nstatus: %s\n---\n## extracted\n%s\n\n## user_notes\n%s\n' "$1" "$2" "$([ "$5" = - ] || printf 'goal: g\nopen:%s\ndecisions: []' "$5")" "${6:-}" > "$BAS/$1.md"
+    python3 -c 'import json,os,sys,time
+p, days, points = sys.argv[1], float(sys.argv[2]), sys.argv[3].split(",")
+with open(p, "w") as fh:
+    fh.write("{\"type\":\"summary\"}\n" + "".join(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z", "entrypoint": e, "x": "\"entrypoint\""}) + "\n" for e in points) + "{\"entrypoint\":\"cut")
+t = time.time() - days * 86400; os.utime(p, (t, t))' "$BAH/projects/-b/$1.jsonl" "$3" "$4"; }
+# bacopy <folder>: stk with the managed settings in a folder of the test, not the ones of this machine
+bacopy(){ rm -rf "$BA/$1"; mkdir -p "$BA/$1/bin"; cp "$STK" "$BA/$1/bin/"; cp -R "$H" "$BA/$1/helpers"; printf '\nMANAGED_DIR = os.path.join(os.path.dirname(OWN_ROOT), "managed")\n' > "$BA/line"
+    awk -v f="$BA/line" '/^NOTICE_DAYS = /{while ((getline l < f) > 0) print l} {print}' "$H/doctor.py" > "$BA/$1/helpers/doctor.py"; BASTK="$BA/$1/bin/stk"; }
+bacopy r
+# ba [user settings] [project settings]: the line about the transcripts; bal: how many it warns about, and which
+ba(){ rm -f "$BAH/settings.json" "$BA/work/.claude/settings.json"; [ -z "${1:-}" ] || printf '%s' "$1" > "$BAH/settings.json"; [ -z "${2:-}" ] || printf '%s' "$2" > "$BA/work/.claude/settings.json"
+    (cd "$BA/work" && ABENV PATH="$ADPATH2" CLAUDE_DIR="$BAH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BA/local" STK_NODE=testnode bash "$BASTK" doctor 2>&1) | grep '^[a-z]*  *transcripts:'; }
+bal(){ ba "$@" | sed -n 's/^warn   transcripts: \([0-9]*\) open.*(\([a-z, .]*\)): Claude.*/\1: \2/p'; }
+bas openlist active 10 cli $'\n  - finish it'
+BAO=$(ba); if has "$BAO" "ok     transcripts: no open session loses its transcript within 7 days: Claude Code deletes a transcript 30 days after its last write (cleanupPeriodDays, the default)"; then ok "transcripts BA1: far from the limit, by the date of the file and not by the ones in it"; else ko "transcripts BA1: $BAO"; fi
+bas openlist active 25 cli $'\n  - finish it'
+eq "transcripts BA1: an open session near the limit, with the date" "$(ba | cut -d'(' -f1)" "warn   transcripts: 1 open session about to lose the transcript within 7 days, the first on $(python3 -c 'import time; print(time.strftime("%Y-%m-%d", time.gmtime(time.time()+5*86400)))') "
+bas closeddd done 25 cli $'\n  - finish it'; bas nothingg active 25 cli ' []'; bas futurenn active 24.5 cli ' []' '- 2026-12-01 (future): later'; bas unreaddd unknown 26 cli -; bas norecord active 25 cli -; rm "$BAS/norecord.md"
+eq "transcripts BA2: not a closed one, nor one where a pass found nothing open; yes with a future note, or if no pass has read it" "$(bal)" "3: unreaddd, openlist, futurenn"
+bas deskonly active 40 claude-desktop,claude-desktop -; bas deskcont active 40 cli,local-agent -; bas deskfrom active 40 claude-desktop,cli -
+eq "transcripts BA3: not the ones started or last continued in Desktop or Cowork, which are kept" "$(bal)" "3: unreaddd, openlist, futurenn"
+eq "transcripts BA3: ... unless desktopSessionCleanupPeriodDays gives them a limit" "$(bal '{"desktopSessionCleanupPeriodDays":45}')" "6: unreaddd, openlist, deskonly, deskcont, deskfrom, ..."
+rm "$BAS"/desk*.md; bas deskonce active 40 cli,claude-desktop,cli -; if has "$(ba)" "4 open sessions about to lose the transcript within 7 days, the first at its next cleanup (deskonce,"; then ok "transcripts BA3: ... one in the middle does not keep it; past the limit it goes at the next cleanup"; else ko "transcripts BA3: $(ba)"; fi; rm "$BAS/deskonce.md"
+# babig <first, last>: a session continued elsewhere, with a line longer than the 64 KiB that the cleanup reads on the outer side
+babig(){ bas desklong active 40 "$1" -; python3 -c 'import json,os,sys,time
+p, side = sys.argv[1:]; big = json.dumps({"type": "user", "x": "y" * 66000}) + "\n"; s = open(p).read()
+open(p, "w").write(big + s if side == "head" else s + "\n" + big); t = time.time() - 40 * 86400; os.utime(p, (t, t))' "$BAH/projects/-b/desklong.jsonl" "$2"; }
+babig claude-desktop,cli head; eq "transcripts BA3: ... an entrypoint past the first 64 KiB is not seen by the cleanup, nor here" "$(bal)" "4: desklong, unreaddd, openlist, futurenn"
+babig cli,claude-desktop tail; eq "transcripts BA3: ... nor one before the last 64 KiB" "$(bal)" "4: desklong, unreaddd, openlist, futurenn"; rm "$BAS/desklong.md"
+eq "transcripts BA4: the period of the settings" "$(ba '{"cleanupPeriodDays":365}' | sed 's/^\(ok\) .* transcript \([0-9]* days\) .*(/\1 \2 /')" "ok 365 days cleanupPeriodDays, $BAH/settings.json)"
+eq "transcripts BA4: ... and the ones of the project before the user's" "$(bal '{"cleanupPeriodDays":365}' '{"cleanupPeriodDays":32}')" "2: unreaddd, openlist"
+bawarn(){ local o; o=$(ba "$@"); if has "$o" "warn   transcripts: $BA" && has "$o" "I do not know when Claude Code deletes a transcript"; then echo said; else echo "$o"; fi; }
+eq "transcripts BA5: a settings file that cannot be read is said, the default is not taken for good" "$(bawarn '{broken')" "said"
+eq "transcripts BA5: ... the project's too" "$(bawarn '{}' '[]')" "said"
+eq "transcripts BA5: ... and a value that Claude Code refuses" "$(bawarn '{"cleanupPeriodDays":0}')|$(bawarn '{"cleanupPeriodDays":"60"}')|$(bawarn '{"cleanupPeriodDays":20,"desktopSessionCleanupPeriodDays":-1}')" "said|said|said"
+eq "transcripts BA5: ... but a blank file sets nothing, and 60.0 is 60" "$(bal '
+')|$(ba '{"cleanupPeriodDays":60.0}' | grep -c '^ok .* 60 days after')" "3: unreaddd, openlist, futurenn|1"
+# bam: retention() with the managed settings in a folder of the test
+bam(){ (cd "$BA/work" && $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import doctor; doctor.MANAGED_DIR = sys.argv[2]; print(*doctor.retention(sys.argv[3])[:2])" "$H" "$BA/managed" "$BAH/settings.json"); }
+mkdir -p "$BA/managed/managed-settings.d"; echo '{"cleanupPeriodDays":90}' > "$BA/managed/managed-settings.json"; echo '{broken' > "$BAH/settings.json"; eq "transcripts BA6: a managed period holds, for Desktop too, whatever the other files are" "$(bam)" "90 90"
+echo '{"cleanupPeriodDays":12}' > "$BA/managed/managed-settings.d/10-x.json"; eq "transcripts BA6: ... and a file of managed-settings.d comes after" "$(bam)" "12 12"
+rm "$BA/managed/managed-settings.json" "$BA/managed/managed-settings.d/10-x.json"; echo '{}' > "$BAH/settings.json"; rm -f "$BA/work/.claude/settings.json"; eq "transcripts BA6: control, without them" "$(bam)" "30 None"
+echo '{"desktopSessionCleanupPeriodDays":45}' > "$BAH/settings.json"; echo '{"desktopSessionCleanupPeriodDays":0}' > "$BA/managed/managed-settings.json"; eq "transcripts BA6: ... a managed 0 for Desktop is no limit, whatever the user's is" "$(bam)" "30 None"; rm "$BA/managed/managed-settings.json"
+printf 'not a record\n' > "$BAS/openlist.md"; eq "transcripts BA7: a damaged record counts as open, and does not stop doctor" "$(bal)" "3: unreaddd, openlist, futurenn"
+# bamut <sed>: doctor without that check
+bamut(){ bacopy m; sedi "$1" "$BA/m/helpers/doctor.py"; if cmp -s "$BA/r/helpers/doctor.py" "$BA/m/helpers/doctor.py"; then ko "mutation BA: '$1' changed nothing"; fi; }
+bamut 's/ or not is_open(records\[sid\])//'; eq "mutation BA2: without the look at the record a closed one counts" "$(bal | cut -d: -f1)" "5"
+bas deskonly active 40 claude-desktop,cli -; bamut 's/^    return entrypoint(head.split(b"\\n")) in DESKTOP or /    return /'; eq "mutation BA3: without the first entrypoint a session started in Desktop counts" "$(bal | cut -d: -f1)" "4"
+rm "$BAS/deskonly.md"; babig claude-desktop,cli head; bamut 's/^DESKTOP_WINDOW = .*/DESKTOP_WINDOW = 10**9/'; eq "mutation BA3: with the whole file read, a session that goes is not counted" "$(bal | cut -d: -f1)" "3"; rm "$BAS/desklong.md"
+bamut 's/^        except (OSError, ValueError) as e:$/        except ZeroDivisionError as e:/'; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
