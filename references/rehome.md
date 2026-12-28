@@ -50,14 +50,15 @@ If the session to move is there, close the tab first.
    there were any, `subagents/` and `tool-results/`). If it stays behind the session loses the name given
    with `/rename` and comes back with the auto title.
 3. **The `cwd` field inside the transcript**, on every entry that has it (not all: count them, below).
-   **It does not decide where the record goes**: that is decided by the directory of the transcript (the
-   `encoded_project` of the scan manifest, which `helpers/merge.py` turns into the record's directory): but it is from there that `scan` derives `project` and `project_path`
+   **It does not decide where the record goes**: a session keeps the record it has, and one without a record
+   gets it in the directory of the transcript (the `encoded_project` of the scan manifest). But it is from there that `scan` derives `project` and `project_path`
    (the `jq` of `cmd_scan` in `bin/stk` fills both from `cwd`), the two fields that the index, the dashboard and `where` filter on. If you do not
    rewrite it, the record stays in the right place **with the fields of the old project**, and in every
    query the session appears as belonging to another project. It also applies to `stk note` and `stk close`, which go
-   through `_resolve_encoded` in `bin/stk`: position from the directory, fields from the `cwd`.
+   through `_resolve_encoded` in `bin/stk`: position from the record there is, fields from the `cwd`.
 4. **The tracker record, in two copies**: `$SHARD/<enc>/<sid>.md` and
-   `<canon>/<node>/<enc>/<sid>.md`. `project` (basename of the cwd) and `project_path` change. The
+   `<canon>/<node>/<enc>/<sid>.md`. Its `<enc>` may not be the one of the transcript, if the session changed
+   folder before: `ls "$SHARD"/*/<sid>.md` says where it is. `project` (basename of the cwd) and `project_path` change. The
    `## user_notes` block is carried over **verbatim**: it is sacred (see SKILL.md, "Merge rules (critical)").
 5. **The prompt history**: `<claude>/history.jsonl`, `project` field line by line: it is what
    sweeps the up-arrow recall by folder. It is sorted **by content, not by session
@@ -136,19 +137,28 @@ the new fields. Chaining step 2 reduces the window; it does not close it.
   in the output; and this form is util-linux, while on macOS `script` is BSD and has neither `-c` nor
   `-e` (it rejects them as `illegal option`), where the proven form is `script -q /dev/null <command>`.
 
-## Two measured traps
+## The record left in the old folder
 
-- **`sync publish` does not propagate deletions.** It uses `rsync -a` without `--delete`
-  (`cmd_sync` in `bin/stk`, both the local and the ssh branch; the `--delete` is only on the
-  read-only mirror `canon/`), so the old record in the canon **survives** even after you have removed it from the
-  shard: it must be deleted by hand *in the canon*. `stk publish` (with `canon_git=auto`) then commits the removal, because it does
-  `git add -- <canon>` on the directory (`cmd_publish`), and `git add` on a directory also stages
-  the deletions.
-- **Two records for the same `{node, session_id}` become two lines in the index**, with a contradictory
-  `project`: `stk index` globs the md files (`cmd_index`) and **does not deduplicate** by session id.
-  Every downstream query (dashboard, `where`, `related_sessions`) sees the session twice.
-  Measured on a throwaway canon: two records -> `index.jsonl: 2 sessions` and two lines for
-  that id; old one removed -> one.
+**`publish` does not propagate deletions**: the old record stays in the canon after you have removed it
+from the staging, and the next `sync pull` brings it back. Delete it in both, `$SHARD/<enc>/<sid>.md`
+and `<canon>/<node>/<enc>/<sid>.md` with the `<enc>` it was in, then `stk publish` (with `canon_git=auto` it commits the removal
+too). Another session's `publish` or `pull` between the two deletions puts the file back: check that both
+are still gone.
+
+As long as the old record is there, `stk index` keeps one row for the session and names the other record
+on stderr and in the `duplicates` field of the row (`references/schema.md`, "`index.jsonl` (derived)").
+
+## Two records for one session
+
+Up to 2.3.0 a session that changed folder got a second record. To list them:
+
+```bash
+jq -r 'select(.duplicates) | [.node, .session_id, (.duplicates | join(" "))] | @tsv' <canon>/index.jsonl
+```
+
+For each one, on its node: `stk sync pull`; copy what only the record in `duplicates` has (the lines of
+`## user_notes`, tags, links, dates, a digest) into the other one, in `$SHARD`; then delete it in both
+places as above and `stk publish`. The events need nothing: they are filed by session.
 
 ## What is not rewritten
 

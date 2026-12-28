@@ -65,6 +65,10 @@ if created or not fm:
     }
     created = True
 
+if a.project_path.startswith("/") and not fm.get("project_path"):   # written before the session had a transcript
+    fm["project"] = os.path.basename(a.project_path)
+    fm["project_path"] = a.project_path
+
 # forked_from: authoritative edge, always rewritten (truth comes from the JSONL)
 fm["forked_from"] = {"node": a.node, "session_id": a.forked_from}
 

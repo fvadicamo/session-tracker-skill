@@ -2236,7 +2236,7 @@ if [ "$rc" = 0 ] && [ "$(git -C "$T/ag-m1/repo" status --porcelain)" != "M  othe
 agrebuilt(){ agrepo "$1"; ag "$1" note --allow-unknown --session "$AG1" --kind intent x >/dev/null; ag "$1" publish --no-push >/dev/null 2>&1; rm "$T/ag-$1/repo/store/testnode/events.jsonl"
     AGENV STK_NODE=bravo STK_LOCAL="$T/ag-bravo-$1" STK_CANON_PATH="$T/ag-$1/repo/store" bash "${AGSTK:-$STK}" publish --no-push >/dev/null 2>&1
     python3 -c 'import datetime,json,os,sys; log=sys.argv[1]; at=json.loads(open(log).readlines()[-1])["ts"]; print(round(datetime.datetime.fromisoformat(at.replace("Z","+00:00")).timestamp()-os.stat(log).st_mtime))' "$T/ag-$1/repo/store/testnode/events.jsonl"; }
-eq "events AG3: a rebuilt log is dated before its last event, for a node whose pull still goes by the date (up to 2.4.0)" "$(agrebuilt m4)" "1"
+eq "events AG3: a rebuilt log is dated before its last event, for a node whose pull still goes by the date (up to 2.3.0)" "$(agrebuilt m4)" "1"
 agmut date 'os.utime(log, ns=(date, date))' 'pass'; if [ "$(AGSTK="$T/ag-mut-date/bin/stk" agrebuilt m5)" -lt 1 ]; then ok "mutation AG3: without that line it is dated now"; else ko "mutation AG3: the mutant keeps the date"; fi
 agmut path "re.sub(r\"[^A-Za-z0-9_-]\", \"_\", str(sid or \"\"))" 'str(sid or "")'; agrepo m2; ag m2 note --allow-unknown --session "$AG1" --kind intent x >/dev/null
 printf '{"event":"note","session_id":"../../../evil"}\n' >> "$T/ag-m2/local/shard/events.jsonl"; AGSTK="$T/ag-mut-path/bin/stk" ag m2 publish --no-push >/dev/null 2>&1
@@ -2407,9 +2407,9 @@ eq "index AI4: empty or missing text, no key" "$(jq -c 'select(.session_id=="not
 eq "index AI4: control, every record is indexed" "$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "5"
 aif(){ jq -r 'select(.session_id=="dup") | "\(.goal) \(.summary)"' "$AI/canon4/index.jsonl"; }
 eq "index AI4: the first goal and summary line of the section wins" "$(aif)" "firstword firstsum"
-sed 's/^                row.setdefault(k, v.strip())$/                row[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
+sed 's/^                text.setdefault(k, v.strip())$/                text[k] = v.strip()/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; unset AISTK; eq "mutation AI4: with the last line winning the check sees it" "$(aif)" "lastword lastsum"
-sed 's/^                row.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
+sed 's/^                text.setdefault(k, v.strip())$/                pass/' "$STK" > "$AI/mut/bin/stk"
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
 sed -e 's/^        elif section == "extracted":$/        else:/' -e 's/^                break$/                pass/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
@@ -2573,11 +2573,11 @@ O1=34cd0000-0000-0000-0000-000000000001; akrec "$AKM/other/-m/$O1.md"; AK0=$(aks
 akrefused "another node's session, whole id" "a session of node other" close --session "$O1" --status done
 akrefused "another node's session, prefix and --allow-unknown" "stk -u other" note --session 34cd --allow-unknown --kind intent x
 akrun close --session bb11 --session "$O1" --status dropped
-if [ "$AKRC" = 1 ] && has "$AKO" "SKIP '$O1' is a session of node other" && [ ! -e "$AKS/-m/$O1.md" ]; then ok "AK batch: another node's session counts as unresolved"; else ko "AK batch: other node: rc=$AKRC $AKO"; fi
+if [ "$AKRC" = 1 ] && has "$AKO" "SKIP '$O1' is a session of node other" && [ -z "$(find "$AKS" -name "$O1.md")" ]; then ok "AK batch: another node's session counts as unresolved"; else ko "AK batch: other node: rc=$AKRC $AKO"; fi
 akmut node '_sid_here "$m" "$node" || return 1; ' ''
 akrun close --session "$O1" --status done
-if [ "$AKRC" = 0 ] && [ -f "$AKS/-m/$O1.md" ]; then ok "mutation AK: without the node check a second record appears here"; else ko "mutation AK: node mutant: $AKO"; fi
-AKSTK=""; rm -f "$AKS/-m/$O1.md"
+if [ "$AKRC" = 0 ] && [ -f "$AKS/_unindexed/$O1.md" ]; then ok "mutation AK: without the node check a second record appears here"; else ko "mutation AK: node mutant: $AKO"; fi
+AKSTK=""; rm -f "$AKS/_unindexed/$O1.md"
 
 # branch writes on the record there is, also when the transcript is gone
 R1=56ef0000-0000-0000-0000-000000000001; akrec "$AKS/-rec/$R1.md"
@@ -2597,7 +2597,7 @@ V1=78aa0000-0000-0000-0000-000000000001
 { printf -- '---\nsession_id: %s\nproject_path: /first\n---\n## user_notes\n' "$V1"; awk 'BEGIN { for (i = 0; i < 20000; i++) print "project_path: /later/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }'; } > "$AKS/-rec/$V1.md"
 akrun note --session "$V1" --kind past x
 eq "AK: a long record does not end note in SIGPIPE" "$AKRC" "0"
-akmut pipe "sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' \"\$rec\")" "sed -n 's/^project_path:[[:space:]]*//p' \"\$rec\" | head -1)"
+akmut pipe "sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' \"\$RECORD\")" "sed -n 's/^project_path:[[:space:]]*//p' \"\$RECORD\" | head -1)"
 akrun note --session "$V1" --kind past x
 # 141, or the write error of sed where the caller ignores SIGPIPE (a CI runner)
 if [ "$AKRC" != 0 ]; then ok "mutation AK: with head the long record ends note with an error"; else ko "mutation AK: with head the long record passes"; fi
@@ -2949,7 +2949,7 @@ ALO=$(TZ=America/New_York al index); ALRC=$?   # a date without an offset is UTC
 eq "index AL4: newest first across the forms, the unreadable ones last" "$ALRC|$(alorder | cut -d' ' -f1-6)|$(alorder | cut -d' ' -f7- | tr ' ' '\n' | sort | paste -sd' ' -)" "0|d1 d5 d6 d2 d3 d4|x1 x2 x3 x4"
 eq "index AL4: one form in the index, so that a comparison as text gives the same order" "$(jq -r 'select(.session_id|startswith("d")).last_activity_at' "$AL/canon/index.jsonl" | paste -sd' ' -)" "2026-12-01T23:00:00Z 2026-12-01T12:00:00Z 2026-12-01T10:00:00Z 2026-12-01T10:00:00Z 2026-12-01T09:30:00Z 2026-12-01T00:00:00Z"
 # mutations of AL1-AL4
-almut close helpers/close.py '/^if a.last_activity_at:$/{N;d;}'; altr al7 2026-12-16T08:00:00.000Z; al close --session al7 --status done >/dev/null
+almut close helpers/close.py '/^    if a.last_activity_at:$/{N;d;}'; altr al7 2026-12-16T08:00:00.000Z; al close --session al7 --status done >/dev/null
 eq "mutation AL1: without the write in close the record has no last date" "$(aldates al7)" "2026-12-16T08:00:00.000Z "
 almut stub helpers/stub.py '/^if a.last_activity_at:$/{N;d;}'; rm "$ALS/-al/al5.md"; al branch --register --session al5 >/dev/null
 eq "mutation AL1: ... nor in the stub of a branch" "$(aldates al5)" "2026-12-14T10:00:00.000Z "
@@ -2986,7 +2986,7 @@ for i in goal done open decisions internal_branches; do printf -- '---\nsession_
 eq "summary AL5: every field stops the drop" "$(paste -sd, - < "$AL/fields")" "goal: kept,done: kept,open: kept,decisions: kept,internal_branches: kept"
 printf -- '---\nsession_id: al8\nstatus: done\n---\n## extracted\ngoal: the goal\n\n## user_notes\n- keep me\n' > "$ALM"; al close --session al8 --status done --summary "new" >/dev/null
 eq "summary AL5: control, without a summary line it is added after the fields" "$(albody "$ALM")" $'goal: the goal\nsummary: new'
-almut left helpers/close.py 's/^            replaced = leftover = True$/            replaced = True/'; alold; unset ALSTK
+almut left helpers/close.py 's/^                replaced = leftover = True$/                replaced = True/'; alold; unset ALSTK
 eq "mutation AL5: without the drop the old lines stay" "$(albody "$ALM" | grep -c '^old two$')" "1"
 almut line helpers/config.py 's/^    return " ".join(p.strip().*$/    return str(text)/'; al close --session al8 --status done --summary $'a\n## b' >/dev/null; unset ALSTK
 eq "mutation AL5: without the join the text spills over the line" "$(grep -c '^## b$' "$ALM")" "1"
@@ -3360,6 +3360,96 @@ eq "mutation AO3: ... and its log" "$(aoev "$AOCL" "note b" "note c")" "0,1"
 aomut again bin/stk 's/rsync -aI "$out/rsync -a "$out/'; aonew; ao close --session ao4 --status done --add-tag t2 >/dev/null; ao sync publish >/dev/null; sedi 's/t2/t3/' "$AOR"; touch -r "$AOC" "$AOR"; ao sync publish >/dev/null; unset AOSTK; eq "mutation AO3: without -I it is not sent" "$(fmget "$AOC" tags)" "['t2']"
 aomut dirs helpers/sync.py 's/^        shutil.copystat(staging.root, out)$/        pass/'; aonew; ao note --session ao4 --kind past "note b" >/dev/null; chmod 750 "$AOS"; ao sync publish >/dev/null; unset AOSTK; if [ "$(fmode "$AOCL")" != 750 ]; then ok "mutation AO3: without the copy of the mode the folder of the node takes the one of outgoing/"; else ko "mutation AO3: mode kept"; fi
 
+echo "== AP: one session, one record (issues 18 and 19): a session that changes folder, the records split before, one row in the index =="
+AP="$T/ap"; APS="$AP/local/shard"; APC="$AP/canon/testnode"; APW="-x-repo--claude-worktrees-w"; mkdir -p "$AP/claude/sessions"
+APENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AP/local" STK_CANON_PATH="$AP/canon" CLAUDE_DIR="$AP/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+ap(){ APENV bash "${APSTK:-$STK}" "$@" 2>&1; }
+apmut(){ mkdir -p "$AP/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AP/m-$1/helpers"; cp "$STK" "$AP/m-$1/bin/stk"; cp "$AP/m-$1/$2" "$AP/before"; sedi "$3" "$AP/m-$1/$2"
+    if cmp -s "$AP/before" "$AP/m-$1/$2"; then ko "mutation AP: sed $1 changed nothing"; fi; APSTK="$AP/m-$1/bin/stk"; }
+# aptr <sid> <folder> <cwd> [uuid]: its transcript, there and nowhere else, as Claude Code moves it
+aptr(){ rm -f "$AP"/claude/projects/*/"$1.jsonl"; mkdir -p "$AP/claude/projects/$2"; printf '{"type":"user","cwd":"%s","timestamp":"2026-12-01T08:00:00Z","uuid":"%s"}\n' "$3" "${4:-u1}" > "$AP/claude/projects/$2/$1.jsonl"; }
+# aprec <root> <folder> <sid> <status> <source> [frontmatter lines] [note]
+aprec(){ mkdir -p "$1/$2"; printf -- '---\nsession_id: %s\nnode: testnode\nproject_path: /x\nstatus: %s\nstatus_source: %s\n%s---\n## extracted\n\n## user_notes\n%s\n' "$3" "$4" "$5" "${6:+$6
+}" "- 2026-12-01 (past): ${7:-note in $2}" > "$1/$2/$3.md"; }
+apwhere(){ find "$APS" -name "$1.md" | sed 's,/[^/]*$,,;s,.*/,,' | LC_ALL=C sort | paste -sd, -; }
+apmerge(){ printf '{"session_id":"%s","encoded_project":"%s","project":"w","project_path":"/x/w","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u2","n_events":1}\n' "$1" "$2" > "$AP/local/manifest.jsonl"
+    printf '{"session_id":"%s","goal":"g","summary":"s","open":[],"proposed_status":"active"}\n' "$1" > "$AP/dg.jsonl"; APENV $PY "$(if [ -n "${APSTK:-}" ]; then echo "${APSTK%/bin/stk}/helpers"; else echo "$H"; fi)/merge.py" "$AP/dg.jsonl" 2>&1; }
+# AP1: the transcript moves to the folder of a worktree; every writer stays on the record there is
+apmoved(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon"; aptr "$1" -x-repo /x/repo; ap note --session "$1" --kind intent "before" >/dev/null; aptr "$1" "$APW" /x/repo/.claude/worktrees/w u2; }
+apmoved ap1; ap note --session ap1 --kind past "after" >/dev/null
+eq "one record AP1: a note after the move goes on the same record" "$(apwhere ap1)|$(grep -c '^- .*: \(before\|after\)  <' "$APS/-x-repo/ap1.md")" "-x-repo|2"
+apscan(){ ap scan --all | jq -r --arg s "$1" 'select(.session_id == $s) | .scan_status'; }
+eq "one record AP1: scan compares it with the transcript, it is not new" "$(apscan ap1)" "changed"
+apmerge ap1 "$APW" >/dev/null; eq "one record AP1: merge updates it" "$(apwhere ap1)|$(fmget "$APS/-x-repo/ap1.md" project_path)|$(grep -c '^- .*: \(before\|after\)  <' "$APS/-x-repo/ap1.md")" "-x-repo|/x/w|2"
+eq "one record AP1: ... and scan sees it as read" "$(apscan ap1)" "unchanged"
+ap close --session ap1 --status done --name n >/dev/null; eq "one record AP1: close closes it" "$(apwhere ap1)|$(fmget "$APS/-x-repo/ap1.md" status)" "-x-repo|done"
+apmoved ap2; ap branch --session ap2 --name x >/dev/null; eq "one record AP1: branch writes on it" "$(apwhere ap2)|$(fmget "$APS/-x-repo/ap2.md" status)" "-x-repo|branched"
+aptr ap3 -x-new /x/new; ap note --session ap3 --kind past n >/dev/null; eq "one record AP1: control, a session without a record gets it in the folder of its transcript" "$(apwhere ap3)" "-x-new"
+# AP2: the record is only in the canon, or in the mirror of a remote one, in another folder than the transcript
+apmoved ap4; ap publish >/dev/null; rm "$APS/-x-repo/ap4.md"; ap note --session ap4 --kind past "after" >/dev/null; eq "one record AP2: only in the canon" "$(apwhere ap4)|$(grep -c '^- ' "$APS/-x-repo/ap4.md")" "-x-repo|2"
+apmoved ap5; mkdir -p "$AP/local/canon/testnode"; mv "$APS/-x-repo" "$AP/local/canon/testnode/"; APENV STK_CANON_MODE=ssh STK_CANON_HOST=h.invalid bash "$STK" close --session ap5 --status done >/dev/null 2>&1; eq "one record AP2: only in the mirror" "$(apwhere ap5)|$(grep -c '^- ' "$APS/-x-repo/ap5.md")" "-x-repo|1"
+apmoved ap6; ap publish >/dev/null; rm "$APS/-x-repo/ap6.md"; apmerge ap6 "$APW" >/dev/null; eq "one record AP2: only in the canon, merge" "$(apwhere ap6)|$(grep -c '^- ' "$APS/-x-repo/ap6.md")" "-x-repo|1"
+# AP3: a note written before the session had a transcript
+rm -rf "$APS" "$AP/canon"; ap note --session ap7 --allow-unknown --kind intent "early" >/dev/null; aptr ap7 -x-repo /x/repo; ap note --session ap7 --kind past "late" >/dev/null; ap close --session ap7 --status done >/dev/null
+eq "one record AP3: a note before the transcript, and what follows" "$(apwhere ap7)|$(grep -c '^- ' "$APS/_unindexed/ap7.md")|$(fmget "$APS/_unindexed/ap7.md" project_path)|$(fmget "$APS/_unindexed/ap7.md" project)" "_unindexed|2|/x/repo|repo"
+# AP4: two records from before. close and branch write on both and keep the notes of each
+aptwo(){ rm -rf "$APS" "$AP/canon"; aprec "$APS" -x-repo "$1" unknown auto; aprec "$APS" "$APW" "$1" active auto "tags: [t]"; aptr "$1" "$APW" /x/w; }
+apboth(){ for d in -x-repo "$APW"; do printf '%s:%s:%s ' "$(fmget "$APS/$d/$1.md" status)" "$(fmget "$APS/$d/$1.md" name)" "$(grep -c "note in $d" "$APS/$d/$1.md")"; done; }
+aptwo ap8; APO=$(ap close --session ap8 --status done --name n --summary s); eq "two records AP4: close closes both" "$(apboth ap8)" "done:n:1 done:n:1 "
+if has "$APO" "ap8 has 2 records, all closed: $APS/$APW/ap8.md, $APS/-x-repo/ap8.md"; then ok "two records AP4: ... and names them"; else ko "two records AP4: $APO"; fi
+eq "two records AP4: one status change" "$(grep -c status_change "$APS/events.jsonl")" "1"
+aptwo ap9; ap branch --session ap9 --name n >/dev/null; eq "two records AP4: branch too" "$(apboth ap9)" "branched:n:1 branched:n:1 "
+aptwo ap10; ap publish >/dev/null; rm "$APS/-x-repo/ap10.md"; ap close --session ap10 --status done --name n >/dev/null; eq "two records AP4: one of them only in the canon" "$(apboth ap10)" "done:n:1 done:n:1 "
+aptwo ap11; printf 'no frontmatter\n' > "$APS/-x-repo/ap11.md"; APO=$(ap close --session ap11 --status done); if has "$APO" "-x-repo/ap11.md: unreadable record" && [ "$(fmget "$APS/$APW/ap11.md" status)" = active ]; then ok "two records AP4: one is damaged, neither is written"; else ko "two records AP4: damaged: $APO"; fi
+# AP3 again, without a path to give: nothing that is not one is written as one, or it would never be filled
+rm -rf "$APS"; for APC1 in close branch; do ap note --session "ap12$APC1" --allow-unknown --kind intent "early" >/dev/null; if [ $APC1 = close ]; then ap close --session ap12close --status dropped >/dev/null; else ap branch --session ap12branch --name x >/dev/null; fi; done
+eq "one record AP3: without a transcript the path stays empty" "$(fmget "$APS/_unindexed/ap12close.md" project_path)|$(fmget "$APS/_unindexed/ap12branch.md" project_path)" "|"
+rm -rf "$APS"; ap note --session ap13 --allow-unknown --kind intent "early" >/dev/null; aptr ap13 -x-repo /x/repo; printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-01T09:00:00Z","uuid":"u2","forkedFrom":{"sessionId":"ap1"}}\n' >> "$AP/claude/projects/-x-repo/ap13.jsonl"; ap branch --register --session ap13 >/dev/null
+eq "one record AP3: branch --register fills it too" "$(apwhere ap13)|$(fmget "$APS/_unindexed/ap13.md" project_path)|$(fmget "$APS/_unindexed/ap13.md" project)" "_unindexed|/x/repo|repo"
+# a worktree of the repo is not a project of its own
+apmoved ap14; apmergew(){ printf '{"session_id":"%s","encoded_project":"%s","project":"w","project_path":"%s","last_uuid":"u2","n_events":1}\n' "$1" "$APW" "$2" > "$AP/local/manifest.jsonl"; printf '{"session_id":"%s","goal":"g","open":[],"proposed_status":"active"}\n' "$1" > "$AP/dg.jsonl"; APENV $PY "$H/merge.py" "$AP/dg.jsonl" >/dev/null 2>&1; }
+apmergew ap14 /x/repo/.claude/worktrees/w; apmergew ap14 /x/repo/.claude/worktrees/w; APO=$(fmget "$APS/-x-repo/ap14.md" project); apmergew ap14 /y/other/.claude/worktrees/w
+eq "one record AP1: in a worktree of its repo the record keeps the project, in another one it does not" "$APO|$(fmget "$APS/-x-repo/ap14.md" project)|$(fmget "$APS/-x-repo/ap14.md" project_path)" "repo|w|/y/other/.claude/worktrees/w"
+# the search in bash and the one in Python choose the same of two records, in any locale; both prefer the transcript's folder
+for APL in C en_US.UTF-8; do rm -rf "$APS" "$AP/canon"; aprec "$APS" -x-shop ap15 unknown auto; aprec "$APS" -x-shop--claude-worktrees-w ap15 unknown auto; aprec "$APS" _unindexed ap15 unknown auto; aptr ap15 -z-third /z
+    LC_ALL=$APL ap note --session ap15 --kind past "third" >/dev/null 2>&1; LC_ALL=$APL apmerge ap15 -z-third >/dev/null 2>&1
+    eq "two records AP4: note and merge write in the same one ($APL)" "$(grep -rl '): third  <' "$APS" --include='*.md' | sed 's,.*/shard/,,')|$(grep -rl '^goal: g$' "$APS" | sed 's,.*/shard/,,')" "-x-shop--claude-worktrees-w/ap15.md|-x-shop--claude-worktrees-w/ap15.md"; done
+aptwo ap16; aptr ap16 -x-repo /x/repo; ap note --session ap16 --kind past "here" >/dev/null; apmerge ap16 -x-repo >/dev/null; eq "two records AP4: ... and the one in the folder of the transcript first" "$(grep -c '): here  <' "$APS/-x-repo/ap16.md")|$(grep -c '^goal: g$' "$APS/-x-repo/ap16.md")" "1|1"
+apmut find bin/stk 's/^    RECORD="$stub"; .*$/&; return 1/;s/^            \[\[ "$RECORD" == \*\/_unindexed\/\* \]\] || return 0$/            :/'
+apmoved ap1; ap note --session ap1 --kind past "after" >/dev/null; unset APSTK; eq "mutation AP1: without the search the note starts a second record" "$(apwhere ap1)" "-x-repo,$APW"
+apmut merge helpers/merge.py 's/^    ep = next(iter.*$/    pass/'; apmoved ap1; apmerge ap1 "$APW" >/dev/null; unset APSTK; eq "mutation AP1: the same for merge" "$(apwhere ap1)" "-x-repo,$APW"
+apmut scan bin/stk 's/^        \[\[ -f "$RECORD" \]\] || _find_record "$sid" "$encoded" || true$//'; apmoved ap1; eq "mutation AP1: without the search in scan the session is new again" "$(apscan ap1)" "new"; unset APSTK
+apmut all helpers/close.py 's/^for path, created, fm, extracted, user_notes in records:$/for path, created, fm, extracted, user_notes in records[:1]:/'; aptwo ap8; ap close --session ap8 --status done --name n >/dev/null; unset APSTK; eq "mutation AP4: a close of one record leaves the other open" "$(apboth ap8)" "unknown::1 done:n:1 "
+apmut path helpers/close.py '/^        fm\["project_path"\] = a.project_path$/d'; rm -rf "$APS"; rm "$AP/claude/projects/-x-repo/ap7.jsonl"; ap note --session ap7 --allow-unknown --kind intent "early" >/dev/null; aptr ap7 -x-repo /x/repo; ap close --session ap7 --status done >/dev/null; unset APSTK; eq "mutation AP3: the record of an early note stays without a path" "$(fmget "$APS/_unindexed/ap7.md" project_path)" ""
+# AP5: one row in the index for a session with two records, and nothing hidden
+apix(){ rm -rf "$AP/canon"; mkdir -p "$APC"; }
+aprow(){ jq -c "select(.session_id==\"$1\")|$2" "$AP/canon/index.jsonl"; }
+apix; aprec "$APC" -a ap20 unknown auto $'last_activity_at: "2026-12-05T08:00:00Z"\ntags: [t1, t2]\nname: ""\ngit_branch: b'; sedi 's/^## user_notes$/goal: the goal/' "$APC/-a/ap20.md"
+aprec "$APC" -b ap20 done user $'last_activity_at: "2026-12-04T08:00:00Z"\ntags: [t2, t3]\nname: n'; aprec "$APC" -c ap21 active auto; mkdir -p "$AP/canon/other"; aprec "$AP/canon/other" -a ap20 active auto; sedi 's/^node: .*/node: other/' "$AP/canon/other/-a/ap20.md"
+APO=$(ap index)
+eq "index AP5: one row, the record whose status the user set" "$(aprow ap20 'select(.node=="testnode")|[.status,.name]')" '["done","n"]'
+eq "index AP5: ... with what it lacks from the other, the items of both and the latest date" "$(aprow ap20 'select(.duplicates)|[.git_branch,.goal,(.tags|sort|join(" ")),.last_activity_at]')" '["b","the goal","t1 t2 t3","2026-12-05T08:00:00Z"]'
+eq "index AP5: ... and the path of the one set aside" "$(aprow ap20 'select(.duplicates)|.duplicates')" '["testnode/-a/ap20.md"]'
+if has "$APO" "testnode/ap20 has 2 records: the row is testnode/-b/ap20.md (done), not testnode/-a/ap20.md (unknown)" && has "$APO" "3 sessions"; then ok "index AP5: ... named on stderr too"; else ko "index AP5: $APO"; fi
+eq "index AP5: control, no such field on the others, and the same id on another node is another session" "$(jq -s -c 'map(select(.duplicates|not)|.node+"/"+.session_id)|sort' "$AP/canon/index.jsonl")" '["other/ap20","testnode/ap21"]'
+apix; aprec "$APC" -a ap22 active auto 'last_activity_at: "2026-12-04T08:00:00Z"'; aprec "$APC" -b ap22 paused auto 'last_activity_at: 2026-12-05T01:00:00+02:00'; aprec "$APC" -c ap22 unknown auto; ap index >/dev/null
+eq "index AP5: without a status of the user, the last to work, compared as dates" "$(aprow ap22 '[.status,.last_activity_at,(.duplicates|join(","))]')" '["paused","2026-12-04T23:00:00Z","testnode/-a/ap22.md,testnode/-c/ap22.md"]'
+# a tie: `close` gives both records one status and one date. The row is the last that a pass has read
+apix; for APD in "-a 03 early" "-b 04 full"; do set -- $APD; aprec "$APC" "$1" ap25 done user "last_activity_at: \"2026-12-05T08:00:00Z\"
+last_indexed_at: \"2026-12-$2T08:00:00Z\"
+name: $3
+name_source: auto"; sedi "s/^## user_notes\$/goal: $3/" "$APC/$1/ap25.md"; done; ap index >/dev/null
+eq "index AP5: two records closed together, the last that was read" "$(aprow ap25 '[.goal,.name,.duplicates[0]]')" '["full","full","testnode/-a/ap25.md"]'
+sedi 's/^name_source: .*/name_source: user/' "$APC/-a/ap25.md"; ap index >/dev/null; eq "index AP5: ... with the name of the user, if the other has it" "$(aprow ap25 '[.goal,.name,.name_source]')" '["full","early","user"]'
+apix; aprec "$APC" -a ap26 done user 'name: shop-done'; aprec "$APC" -b ap26 branched user $'last_activity_at: "2026-12-05T08:00:00Z"\nname: shop-trunk'; ap index >/dev/null
+eq "index AP5: a session that the user closed is not open for its older checkpoint" "$(aprow ap26 '[.status,.last_activity_at]')" '["done","2026-12-05T08:00:00Z"]'
+# AP6: back to one record, as references/rehome.md says
+aptwo ap23; ap publish >/dev/null; ap sync pull >/dev/null; rm "$APS/-x-repo/ap23.md" "$APC/-x-repo/ap23.md"; ap publish >/dev/null; ap sync pull >/dev/null
+eq "index AP6: a record deleted in the staging and in the canon stays deleted" "$(apwhere ap23)|$(aprow ap23 '[.status,.duplicates]')" "$APW|[\"active\",null]"
+apmut one bin/stk 's/^    records.setdefault((md.split(os.sep)\[-3\], os.path.basename(md)\[:-3\]), \[\])/    records.setdefault(md.split(os.sep)[-3:], [])/;s/records.setdefault(md.split(os.sep)\[-3:\], \[\])/records.setdefault((md.split(os.sep)[-3], os.path.basename(md)[:-3], md), [])/;s/^for (node, sid), found in/for (node, sid, _), found in/'
+apix; aprec "$APC" -a ap24 unknown auto; aprec "$APC" -b ap24 done user; ap index >/dev/null; eq "mutation AP5: a row per record shows a closed session among the open ones" "$(aprow ap24 .status | LC_ALL=C sort | paste -sd, -)" '"done","unknown"'
+apmut rule bin/stk 's/^    found.sort(key=lambda r: (r\[1\].get("status_source") == "user", .*$/    found.sort(key=lambda r: (/'; aprec "$APC" -a ap24 unknown auto 'last_activity_at: "2026-12-05T08:00:00Z"'; ap index >/dev/null; eq "mutation AP5: by date alone the close is hidden" "$(aprow ap24 .status)" '"unknown"'
+apmut path5 bin/stk '/^        row\["duplicates"\] = rel\[1:\]$/d'; ap index >/dev/null; unset APSTK; eq "mutation AP5: without the field the other record is not found from the index" "$(aprow ap24 .duplicates)" "null"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

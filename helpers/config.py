@@ -233,6 +233,26 @@ def write_record(md_path, text):
     os.replace(tmp, md_path)
 
 
+def _canon_root(node):
+    """the node's slice of the canon as this host sees it: the canon itself, or the mirror of a remote one"""
+    cfg = load()
+    return os.path.join(cfg["canon_path"] if cfg["canon_mode"] == "local" else os.path.join(cfg["data_dir"], "canon"), node)
+
+
+def record_folders(shard, node, sid, folder):
+    """every folder that has a record of the session, the one to write in first: the staging's before the
+    canon's, `folder` (the one of the transcript) before the others, _unindexed last. A session has one
+    record, which stays where it was first written; up to 2.3.0 it could end up with more. `_find_record`
+    in bin/stk is the same for the writers in bash."""
+    found = []
+    for root in (shard, _canon_root(node)):
+        # in the order of the paths in bytes, which is the one of the shell's glob there: `a-b/` before `a/`
+        folders = sorted((d.name for d in os.scandir(root) if d.is_dir() and not d.name.startswith(".")),
+                         key=lambda d: os.fsencode(d + "/")) if os.path.isdir(root) else []
+        found += [d for d in sorted(folders, key=lambda d: d != folder) if d not in found and os.path.isfile(os.path.join(root, d, f"{sid}.md"))]
+    return sorted(found, key=lambda d: d == "_unindexed")
+
+
 def restore_record(md_path, node):
     """a record that the staging lost and the canon has goes back in its place, or the caller would
     start an empty one and the next publish would put it over the full one. From the canon itself when
@@ -241,10 +261,8 @@ def restore_record(md_path, node):
     import shutil, sys
     if os.path.exists(md_path):
         return
-    cfg = load()
     project, name = os.path.split(md_path)
-    root = cfg["canon_path"] if cfg["canon_mode"] == "local" else os.path.join(cfg["data_dir"], "canon")
-    src = os.path.join(root, node, os.path.basename(project), name)
+    src = os.path.join(_canon_root(node), os.path.basename(project), name)
     if os.path.isfile(src):
         os.makedirs(project, exist_ok=True)
         tmp = os.path.join(project, f".{name}.{os.getpid()}.tmp")

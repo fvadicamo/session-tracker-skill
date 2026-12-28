@@ -385,17 +385,38 @@ _resolve_current_sid() {
     return 1
 }
 
+# _find_record <sid> <folder>: the record that the session already has, in RECORD: in the staging, then
+# where _restore_record would take it from; in <folder> (the one of its transcript), then in any other,
+# _unindexed last. 1 if it has none. record_folders() in helpers/config.py is the same for the writers
+# in Python.
+_find_record() {
+    local sid="$1" folder="$2" root canon="$STK_LOCAL/canon" stub=""
+    local LC_ALL=C   # one order of the folders, whatever the locale and in both searches
+    [[ "$STK_CANON_MODE" != local ]] || canon="$STK_CANON_PATH"
+    for root in "$SHARD" "$canon/$(resolve_node)"; do
+        for RECORD in "$root/$folder/$sid.md" "$root"/*/"$sid".md; do
+            [[ -f "$RECORD" ]] || continue
+            [[ "$RECORD" == */_unindexed/* ]] || return 0
+            stub="${stub:-$RECORD}"
+        done
+    done
+    RECORD="$stub"; [[ -n "$RECORD" ]]
+}
+
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
-# RESOLVED_ENCODED / RESOLVED_CWD. Order: live JSONL -> record in the shard -> record in the
-# canon mirror -> _unindexed (avoids dupes/orphans on old sessions). RESOLVED_STARTED and
-# RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads them; empty
-# without a transcript or without a timestamp in it.
+# RESOLVED_ENCODED (the folder of its record) and RESOLVED_CWD. Claude Code moves a transcript to
+# another project folder when the session changes directory (a git worktree, for one), and the record
+# does not follow it: it stays where it was first written, or the session would end up with two. So
+# the folder is the one of the record that exists, then the one of the transcript, then _unindexed.
+# RESOLVED_STARTED and RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads
+# them; empty without a transcript or without a timestamp in it.
 _resolve_encoded() {
-    local sid="$1" f rec span
+    local sid="$1" f span
     RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
     if [[ -n "$f" ]]; then
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
+        if _find_record "$sid" "$RESOLVED_ENCODED"; then RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")"); fi
         # line by line: the last line of a live session may be half written, and it must not lose the rest
         span=$(jq -Rrn 'reduce (inputs | fromjson? | objects) as $e ({};
                   (if $e.cwd != null then .cwd = $e.cwd else . end)
@@ -404,12 +425,10 @@ _resolve_encoded() {
         { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
         return 0
     fi
-    rec=$(ls "$SHARD"/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
-    [[ -z "$rec" ]] && rec=$(ls "$STK_LOCAL"/canon/*/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
-    if [[ -n "$rec" ]]; then
-        RESOLVED_ENCODED=$(basename "$(dirname "$rec")")
+    if _find_record "$sid" _unindexed; then
+        RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")")
         # the first such line, by sed alone: with `| head -1` a long record ends in SIGPIPE
-        RESOLVED_CWD=$(sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' "$rec")
+        RESOLVED_CWD=$(sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' "$RECORD")
     fi
     return 0
 }
@@ -592,8 +611,11 @@ cmd_scan() {
             pilots=${pilots:-[]}
         fi
 
-        stored=$(fm_get "$SHARD/$encoded/$sid.md" last_indexed_uuid)
-        if [[ ! -f "$SHARD/$encoded/$sid.md" ]]; then status=new
+        # the record may be in another folder than the transcript (see _resolve_encoded)
+        RECORD="$SHARD/$encoded/$sid.md"
+        [[ -f "$RECORD" ]] || _find_record "$sid" "$encoded" || true
+        stored=$(fm_get "$RECORD" last_indexed_uuid)
+        if [[ ! -f "$RECORD" ]]; then status=new
         elif [[ "$stored" != "$last_uuid" ]]; then status=changed
         else status=unchanged; fi
         [[ "$only_changed" -eq 1 && "$status" == unchanged ]] && continue
@@ -924,8 +946,8 @@ def activity(node, sid, value, status):
     if own is None and (node, sid, "status_change") in last:
         return last[(node, sid, "status_change")], "status_change"
     return own, None
-rows = []
-for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
+records = {}   # (node, session) -> its records: (path, frontmatter fields, goal and summary)
+for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
     try:
         txt = open(md, encoding="utf-8").read()
         if not txt.startswith("---"):
@@ -938,14 +960,9 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
     except Exception as e:
         sys.stderr.write(f"[stk index] skip {md}: {e}\n"); continue
     row = {k: data.get(k) for k in fields if k in data}
-    at, source = activity(md.split(os.sep)[-3], os.path.basename(md)[:-3], row.get("last_activity_at"), row.get("status"))
-    if at:   # one format for every row: who reads the index compares these dates as text
-        row["last_activity_at"] = at.isoformat(timespec="seconds").replace("+00:00", "Z")
-    if source:
-        row["last_activity_source"] = source
     # goal and summary are lines of `## extracted` in the body, not frontmatter; the same words in
     # `## user_notes` are not them. No text, no key.
-    section = ""
+    text, section = {}, ""
     for ln in (parts[2] if len(parts) > 2 else "").splitlines():
         if ln.startswith("## "):
             section = ln[3:].strip()
@@ -954,8 +971,41 @@ for md in glob.glob(os.path.join(root, "*", "*", "*.md")):
         elif section == "extracted":
             k, sep, v = ln.partition(":")
             if sep and k in ("goal", "summary") and v.strip():
-                row.setdefault(k, v.strip())
-    rows.append((at or datetime.min.replace(tzinfo=timezone.utc), row))
+                text.setdefault(k, v.strip())
+    records.setdefault((md.split(os.sep)[-3], os.path.basename(md)[:-3]), []).append((md, row, text))
+oldest = datetime.min.replace(tzinfo=timezone.utc)
+rows = []
+for (node, sid), found in records.items():
+    # one row per session. Of two records (a session that changed folder got a second one, up to 2.3.0)
+    # the row is the one whose status the user set, a closed one before the others, then the last to work,
+    # then the last that a pass has read; what it lacks comes from the others, and their paths stay in the row.
+    found.sort(key=lambda r: (r[1].get("status_source") == "user", r[1].get("status") in ("done", "dropped", "superseded"),
+                              when(r[1].get("last_activity_at")) or oldest, when(r[1].get("last_indexed_at")) or oldest), reverse=True)
+    (_, row, text), others = found[0], found[1:]
+    if others:
+        rel = [os.path.relpath(md, root) for md, _, _ in found]
+        sys.stderr.write(f"[stk index] {node}/{sid} has {len(found)} records: the row is {rel[0]} ({row.get('status')}), not "
+                         + ", ".join(f"{p} ({r.get('status')})" for p, (_, r, _) in zip(rel[1:], others)) + "\n")
+        named = sorted((r for _, r, _ in found if r.get("name")), key=lambda r: r.get("name_source") != "user")
+        if named:   # with its source: a name of the user before the title of a transcript
+            row = {**row, **{k: named[0].get(k) for k in ("name", "name_source")}}
+        days = [d for d in (when(r.get("last_activity_at")) for _, r, _ in found) if d]
+        for _, r, t in others:
+            for k, v in r.items():
+                if isinstance(v, list) and isinstance(row.get(k) or [], list):
+                    row[k] = (row.get(k) or []) + [x for x in v if x not in (row.get(k) or [])]
+                elif row.get(k) in (None, ""):
+                    row[k] = v
+            text = {**t, **text}
+        if days:
+            row["last_activity_at"] = max(days)
+        row["duplicates"] = rel[1:]
+    at, source = activity(node, sid, row.get("last_activity_at"), row.get("status"))
+    if at:   # one format for every row: who reads the index compares these dates as text
+        row["last_activity_at"] = at.isoformat(timespec="seconds").replace("+00:00", "Z")
+    if source:
+        row["last_activity_source"] = source
+    rows.append((at or oldest, {**row, **text}))
 rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)
@@ -1062,7 +1112,7 @@ uv run --no-project --python 3.12 -q python - "$canon" <<'PYSHARD' || { echo "[s
 # (a flat folder would rewrite a tree object with thousands of entries at every commit). A shard
 # only gains lines: a log that went backwards does not remove what is already there. Lines that only
 # the shards have (fresh clone of the store, new staging) go back into the log. The log then keeps
-# its date, or takes the one of its last event if it was missing: up to 2.4.0 `sync pull` was
+# its date, or takes the one of its last event if it was missing: up to 2.3.0 `sync pull` was
 # `rsync -u`, and a log dated now would replace the staging log of a node still on one of those, with
 # the events it has not published yet. Only events go
 # back: a shard can hold the markers of a git conflict, and the readers of the log stop at them.
