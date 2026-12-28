@@ -137,7 +137,8 @@ The subject is the **real target** of the work, derived from the context (cwd/re
 - **Several subjects for one folder**: an entry of `contexts` can list more than one
   (`<folder>: [<default>, <other>]`) when from the same folder you work on different repos.
   The subject is decided by the repo the session actually works on, the first entry being the
-  default. The guard accepts any of them. A value of `kb_orgs` can be a list too.
+  default. The guard accepts any of them. A value of `kb_orgs` can be a list too. It is also how a repo that hosts
+  several skills is declared: `stk where` looks up the sessions of every subject in the list (`placement.md`, "A folder with several subjects").
 - **A family of targets can have a single token**: a `tokens` entry declares it, and the rest follows from it. For example, if `tokens` declares `bot` for a family of bots, the instances are `bot-<name>` and the `<skilltag>` of the distill is `bot`. This is an example of how a `tokens` entry works, not a rule of the skill: each map declares its own.
 - **`{N}` in a subject stands for a number**: a `contexts` value `exp{N}` accepts `exp3-...` as the subject, and that `3` is part of the subject, not an issue number.
 

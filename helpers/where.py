@@ -9,7 +9,7 @@ local mode, the cached mirror with ssh)
 the cwd. Emits a JSON object with `verdict` + `candidates` with evidence and score;
 Claude (policy) decides whether and how to propose. See references/placement.md.
 """
-import argparse, json, os, re, sys
+import argparse, functools, json, os, re, subprocess, sys
 
 CLOSED = {"done", "dropped", "superseded"}
 DROPPED = {"dropped", "superseded"}   # excluded from the cluster (done stays: it marks a real home)
@@ -17,7 +17,7 @@ ACTIONS = None
 
 # ---- naming-map: subject from a path (resolver shared with hook and close) ----
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from naming import load_naming_map, subject_of  # noqa: E402
+from naming import _subject_re, load_naming_map, resolve_context, subject_of  # noqa: E402
 import config as stkconfig  # noqa: E402
 
 # ---- ownership: CLAUDE.md / CLAUDE.local.md ------------------------------
@@ -53,11 +53,12 @@ def parse_block(text):
 
 def read_ownership(cwd, node, known_nodes):
     """Walk up from the cwd looking for ownership. Priority: structured block
-    (authoritative) > read-only prose (low confidence). The most specific wins."""
+    (authoritative) > read-only prose (low confidence). The most specific wins.
+    -> (ownership, folder of the file that declares it)"""
     out = {"declared": False, "primary_node": None, "primary_path": None,
            "is_secondary_here": False, "source": "none", "primary_known": None}
     if not cwd:
-        return out
+        return out, None
     d = cwd
     while True:
         for fname in ("CLAUDE.local.md", "CLAUDE.md"):
@@ -72,7 +73,7 @@ def read_ownership(cwd, node, known_nodes):
             if pn:
                 return {"declared": True, "primary_node": pn, "primary_path": pp,
                         "is_secondary_here": (pn != node) or (node in secs),
-                        "source": "block", "primary_known": pn in known_nodes}
+                        "source": "block", "primary_known": pn in known_nodes}, d
             low = text.lower()
             if any(m in low for m in RO_MARKERS):
                 # prose: this is a per-node CLAUDE.local.md that declares
@@ -85,12 +86,46 @@ def read_ownership(cwd, node, known_nodes):
                         break
                 return {"declared": True, "primary_node": cand, "primary_path": None,
                         "is_secondary_here": True, "source": "prose",
-                        "primary_known": cand is not None}
+                        "primary_known": cand is not None}, d
         nd = os.path.dirname(d)
         if nd == d:
             break
         d = nd
-    return out
+    return out, None
+
+# ---- repository of a folder ------------------------------------------------
+def repo_of(path):
+    """(root of the working tree, git dir shared by the worktrees) of a folder of this disk. Root "" in a
+    bare repository, both "" outside any; None if it cannot be told: no such folder, no git, git refuses."""
+    if not os.path.isdir(path):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}   # a GIT_DIR would answer for every folder
+    try:
+        p = subprocess.run(["git", "-C", path, "rev-parse", "--git-common-dir", "--show-toplevel"],
+                           env={**env, "LC_ALL": "C"}, capture_output=True, text=True)
+    except (OSError, ValueError):
+        return None
+    out = p.stdout.splitlines()
+    if out:   # the root is missing where there is no working tree, and git exits 128
+        return (out[1] if p.returncode == 0 and len(out) > 1 else "", os.path.realpath(os.path.join(path, out[0])))
+    # with a path in its place ("not a git repository: /x/.git/worktrees/w") it is a worktree whose clone was moved
+    return ("", "") if "not a git repository (or any" in p.stderr.lower() else None
+
+def folder_move(cwd, home, declared_in):
+    """Whether to propose the folder `home` to who works in `cwd`, both on this node:
+    ok | unchecked (propose with low confidence) | stay (the same folder, or a worktree of the same repository) | other-repo.
+    Out of the repository of the cwd only its own ownership block may send: a home derived from the
+    sessions may be where the project was before, and a block found further up speaks of another repository."""
+    here, there = repo_of(cwd), repo_of(home)
+    if here is None or there is None:
+        return "unchecked"
+    if os.path.realpath(cwd) == os.path.realpath(home):   # one of the two goes through a symbolic link
+        return "stay"
+    if here == ("", "") or (here[0] and here[0] == there[0]):
+        return "ok"
+    if here[1] == there[1]:
+        return "stay"
+    return "ok" if declared_in and (repo_of(declared_in) or ("", ""))[1] == here[1] else "other-repo"
 
 # ---- cluster from index.jsonl ---------------------------------------------
 def load_index(path):
@@ -110,23 +145,32 @@ def load_index(path):
 def words(text):
     return {w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if len(w) >= 4}
 
+def named_after(row, subj):
+    name = row.get("name") or ""
+    tags = [str(t).lower() for t in (row.get("tags") or [])]
+    return bool(re.match(_subject_re(subj) + r"(-|$)", name)) or subj.lower() in tags
+
 def in_cluster(row, subj, nm, intent_words):
     name = row.get("name") or ""
     tags = [str(t).lower() for t in (row.get("tags") or [])]
     if subj:
-        rs = subject_of(row.get("project_path") or "", nm)
-        if rs == subj:
-            return True
-        if name.startswith(subj + "-") or name == subj:
-            return True
-        if subj.lower() in tags:
-            return True
-        return False
+        return subject_of(row.get("project_path") or "", nm) == subj or named_after(row, subj)
     # subject not resolvable: use textual overlap with the intent
     if not intent_words:
         return False
     bag = words(name) | set(tags)
     return bool(intent_words & bag)
+
+def containers_of(path, ctx, nm):
+    """The folders of `path`, from the outermost, that take the same `contexts` entry as the cwd: the repo itself,
+    a worktree of it, and sometimes the folder of an organization with the same name."""
+    parts = norm_path(path).split("/")
+    out = []
+    for i in range(1, len(parts) + 1) if ctx["section"] == "contexts" else ():
+        c = resolve_context("/".join(parts[:i]), nm)
+        if c["kind"] in ("map", "prefix") and (c["section"], c["key"]) == ("contexts", ctx["key"]):
+            out.append("/".join(parts[:i]))
+    return out
 
 def norm_path(p):
     return (p or "").rstrip("/")
@@ -150,13 +194,17 @@ def build(args):
     if node:
         known_nodes.add(node)   # the node you run on exists by definition
     cwd = norm_path(args.cwd)
-    subj = subject_of(cwd, nm)
+    ctx = resolve_context(cwd, nm)
+    subj = ctx["subject"]
+    # an entry of the map with a list: a folder that holds the work of several subjects (a repo of skills)
+    others = (ctx["subjects"] or [])[1:]
     intent_words = words(args.intent)
 
-    own = read_ownership(cwd, node, known_nodes)
+    own, own_dir = read_ownership(cwd, node, known_nodes)
 
     # cluster (exclude self + dropped/superseded)
-    cluster = []
+    cluster, homes = [], []
+    containers = functools.lru_cache(None)(lambda p: containers_of(p, ctx, nm))
     for r in rows:
         if r.get("session_id") == args.session:
             continue
@@ -164,11 +212,20 @@ def build(args):
             continue
         if in_cluster(r, subj, nm, intent_words):
             cluster.append(r)
+            homes.append(r)
+        elif any(named_after(r, s) for s in others):
+            cluster.append(r)
+            # one of the other subjects says where the home is only from inside the container, and then the
+            # home is the container: run elsewhere, it may be in a repo of its own
+            # (as deep as the cwd at least: in acme/acme the repo is the second one, and acme/web is not in it)
+            tops = containers(r.get("project_path") or "")
+            if tops and len(tops) >= len(containers(cwd)):
+                homes.append({**r, "project_path": tops[-1]})
 
     def anchor_key(r):
         non_closed = 0 if (r.get("status") or "") in CLOSED else 1
         return (non_closed, str(r.get("last_activity_at") or ""))
-    anchors = [r for r in cluster
+    anchors = [r for r in homes
                if r.get("name_source") == "user" and r.get("class") == "task"]
     anchors.sort(key=anchor_key, reverse=True)
 
@@ -189,9 +246,12 @@ def build(args):
     elif anchors:
         a = anchors[0]
         home_node, home_path, home_src = str(a.get("node")).lower(), a.get("project_path"), "cluster"
-    elif cluster:
-        c = sorted(cluster, key=anchor_key, reverse=True)[0]
+    elif homes:
+        c = sorted(homes, key=anchor_key, reverse=True)[0]
         home_node, home_path, home_src = str(c.get("node")).lower(), c.get("project_path"), "cluster-weak"
+
+    if home_path and home_node == node:
+        home_path = os.path.expanduser(home_path)   # a block may say ~/code/x
 
     # are you already an anchor in this position? -> here
     self_is_anchor = any(
@@ -204,6 +264,9 @@ def build(args):
 
     candidates = []
     verdict = "unknown"
+    move = None
+    if home_node == node and home_path and norm_path(home_path) != cwd and not self_is_anchor:
+        move = folder_move(cwd, home_path, own_dir if own["source"] == "block" else None)
 
     def related(limit=6):
         out = []
@@ -213,12 +276,13 @@ def build(args):
                          "last_activity_at", "dormancy_risk")})
         return out
 
-    if home_node is None:
+    if home_node is None or move == "other-repo":
         verdict = "unknown" if not subj and not own["declared"] else "here"
         candidates.append({"kind": "stay-standalone", "node": node,
                            "project_path": cwd, "subject": subj, "score": 0,
                            "confidence": "low",
-                           "evidence": ["no known home: empty cluster and no ownership"],
+                           "evidence": [f"home folder ({home_src}): {home_path}, not proposed: it is not in the repository you are in"
+                                        if move else "no known home: no ownership, and no session that gives one"],
                            "trunk": None, "related_sessions": related()})
     elif home_node != node:
         ev = []
@@ -235,7 +299,7 @@ def build(args):
         if own["is_secondary_here"]:
             ev.append("current node declared secondary/read-only")
         if subj:
-            ev.append(f"subject={subj}, {len(cluster)} sessions in the cluster")
+            ev.append(f"subject={' | '.join([subj, *others])}, {len(cluster)} sessions in the cluster")
         conf = conf_of[home_src]
         score = {"high": 88, "medium": 65, "low": 40}[conf]
         if own["is_secondary_here"] and conf == "low" and home_src != "block-unknown":
@@ -245,15 +309,17 @@ def build(args):
                            "project_path": home_path, "subject": subj,
                            "score": score, "confidence": conf, "evidence": ev,
                            "trunk": None, "related_sessions": related()})
-    elif home_path and norm_path(home_path) != cwd and not self_is_anchor:
-        conf = conf_of[home_src]
+    elif move in ("ok", "unchecked"):
+        conf = conf_of[home_src] if move == "ok" else "low"
         score = {"high": 82, "medium": 60, "low": 38}[conf]
         verdict = "elsewhere"
         candidates.append({"kind": "relocate-folder", "node": node,
                            "project_path": home_path, "subject": subj,
                            "score": score, "confidence": conf,
                            "evidence": [f"home folder ({home_src}): {home_path}",
-                                        f"you are in {cwd}"],
+                                        f"you are in {cwd}"]
+                           + (["one of the two folders cannot be checked here: they may be in different repositories"]
+                              if move == "unchecked" else []),
                            "trunk": None, "related_sessions": related()})
     else:
         verdict = "here"

@@ -4033,6 +4033,116 @@ eq "edit BD6: a flag of close, an id that nothing has" "$(bdr --session bdsid --
 aptwo bd7; BDO=$(ap edit --session bd7 --name n); eq "edit BD7: two records, both edited" "$(apboth bd7)|$(printf '%s' "$BDO" | grep -c '2 records, all edited:')" "unknown:n:1 active:n:1 |1"
 bd active auto; APENV PATH="$BB:$PATH" bash "$STK" -u testnode edit --session bdsid --add-tag "è due" >/dev/null 2>&1; eq "edit BD7: through -u" "$(ahf "$APS/-p/bdsid.md" tags)" '["è due"]'
 apmut bdst helpers/close.py 's/^    if a.status:$/    if True:/'; bd active auto; ap edit --session bdsid --add-tag b >/dev/null; eq "mutation BD1: without the look at --status the status is lost" "$(bds)" 'null,"user","low"'; unset APSTK
+echo "== BE: where does not propose a folder of another repository (issue 21) =="
+BE="$T/be"; mkdir -p "$BE/old/web/docs" "$BE/new" "$BE/plain/web" "$BE/deep/web/docs" "$BE/mirror"; BE=$(cd "$BE" && pwd -P)
+printf 'contexts:\n  web: web\n' > "$BE/map.yaml"
+beg(){ git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}" >/dev/null 2>&1; }
+beg "$BE/old/web" init; beg "$BE/old/web" commit --allow-empty -m x; git clone -q "$BE/old/web" "$BE/new/web" 2>/dev/null; beg "$BE/old/web" worktree add "$BE/web-story"
+# bew <cwd> <folder of the anchor>: verdict, first candidate, confidence and folder
+bew(){ printf '{"session_id":"be1","node":"alpha","project_path":"%s","name":"web-x-fix","name_source":"user","class":"task","status":"done","last_activity_at":"2026-12-01T10:00:00Z"}\n' "$2" > "$BE/i.jsonl"
+    ap where --node alpha --cwd "$1" --index "$BE/i.jsonl" --naming-map "$BE/map.yaml" > "$BE/out.json"; jq -r '[.verdict, (.candidates[0]|.kind,.confidence,.project_path)]|map(.//"-")|join(" ")' "$BE/out.json" | sed "s,$BE,B,g"; }
+eq "where BE1: the home is in the clone from before: it stays here" "$(bew "$BE/new/web" "$BE/old/web")" "here stay-standalone low B/new/web"
+if has "$(cat "$BE/out.json")" "home folder (cluster): $BE/old/web, not proposed: it is not in the repository you are in"; then ok "where BE1: ... and it says which home it left out"; else ko "where BE1: evidence: $(cat "$BE/out.json")"; fi
+eq "where BE1: control, another folder of the same repository is proposed" "$(bew "$BE/old/web" "$BE/old/web/docs")" "elsewhere relocate-folder medium B/old/web/docs"
+eq "where BE1: from a repository, a home that is in none is left out too" "$(bew "$BE/new/web" "$BE/plain/web")" "here stay-standalone low B/new/web"
+eq "where BE1: from a folder that is in no repository the home is proposed" "$(bew "$BE/plain/web" "$BE/old/web")" "elsewhere relocate-folder medium B/old/web"
+eq "where BE1: a GIT_DIR in the environment does not make them one repository" "$(export GIT_DIR="$BE/old/web/.git"; bew "$BE/new/web" "$BE/old/web")" "here stay-standalone low B/new/web"
+# BE2: a clone and its worktree are one repository, and who opens a worktree means to be there
+eq "where BE2: from the worktree, and from the clone" "$(bew "$BE/web-story" "$BE/old/web")|$(bew "$BE/old/web" "$BE/web-story")" "here - - -|here - - -"
+git clone -q --bare "$BE/old/web" "$BE/bare/.git" 2>/dev/null; beg "$BE/bare" worktree add "$BE/bare/web-a"; beg "$BE/bare" worktree add "$BE/bare/web-b"
+eq "where BE2: the worktrees of a bare repository, and its folder" "$(bew "$BE/bare/web-a" "$BE/bare/web-b")|$(bew "$BE/bare/web-a" "$BE/bare")" "here - - -|here - - -"
+# bei <cwd>: the same from a folder whose subject is known from the intent alone
+bei(){ printf 'contexts:\n  web: real-target\n' > "$BE/real.yaml"; sed 's/web-x-fix/search-x-fix/' "$BE/i.jsonl" > "$BE/i2.jsonl"; ap where --node alpha --cwd "$1" --index "$BE/i2.jsonl" --naming-map "$BE/real.yaml" --intent "go on with the search" | jq -r '[.verdict, .candidates[0].kind]|join(" ")'; }
+bew "$BE/new/web" "$BE/old/web" >/dev/null; eq "where BE2: the home of an intent is under the same rule: from another repository, from no repository" "$(bei "$BE/new/web")|$(bei "$BE/plain/web")" "unknown stay-standalone|elsewhere relocate-folder"
+# BE3: the check cannot run: a folder that is not on this disk, no git
+eq "where BE3: a home, or a cwd, that is not here: low confidence" "$(bew "$BE/new/web" /gone/web)|$(bew /gone/web "$BE/old/web")" "elsewhere relocate-folder low /gone/web|elsewhere relocate-folder low B/old/web"
+if has "$(cat "$BE/out.json")" "they may be in different repositories"; then ok "where BE3: ... and it says why"; else ko "where BE3: evidence: $(cat "$BE/out.json")"; fi
+mkdir -p "$BE/bin"; printf '#!/bin/sh\necho "fatal: detected dubious ownership" >&2; exit 128\n' > "$BE/bin/git"; chmod +x "$BE/bin/git"
+eq "where BE3: git refuses to answer: low, not another repository" "$(PATH="$BE/bin:$PATH"; bew "$BE/new/web" "$BE/old/web")" "elsewhere relocate-folder low B/old/web"
+mkdir -p "$BE/was"; git clone -q "$BE/old/web" "$BE/was/web" 2>/dev/null; beg "$BE/was/web" worktree add "$BE/web-orphan"; mv "$BE/was" "$BE/moved"
+eq "where BE3: a worktree whose clone was moved is a repository that git cannot read" "$(bew "$BE/web-orphan" "$BE/old/web")" "elsewhere relocate-folder low B/old/web"
+# the words for it change with the version of git: beo has those of 2.43
+mkdir -p "$BE/bin2"; printf '#!/bin/sh\necho "fatal: not a git repository: /x/.git/worktrees/w" >&2; exit 128\n' > "$BE/bin2/git"; chmod +x "$BE/bin2/git"
+beo(){ (PATH="$BE/bin2:$PATH"; bew "$BE/new/web" "$BE/old/web"); }
+eq "where BE3: ... with the words of one version" "$(beo)" "elsewhere relocate-folder low B/old/web"
+# BE4: the ownership block. beb <folder of the CLAUDE.md> <primary path>
+beb(){ printf '## Node ownership\n- Primary: alpha (`%s`)\n- Secondaries: none\n' "$2" > "$1/CLAUDE.md"; }
+beb "$BE/new/web" "$BE/old/web"; eq "where BE4: the block of this very repository names another clone: proposed" "$(bew "$BE/new/web" /x)" "elsewhere relocate-folder high B/old/web"
+beb "$BE/web-story" "$BE/old/web"; eq "where BE4: ... but not from a worktree of that clone" "$(bew "$BE/web-story" /x)" "here - - -"
+beg "$BE/new/web" worktree add "$BE/new/web/.claude/worktrees/w"
+eq "where BE4: the block of the clone holds in a worktree inside it, that does not have the file" "$(bew "$BE/new/web/.claude/worktrees/w" /x)" "elsewhere relocate-folder high B/old/web"
+ln -s "$BE/new" "$BE/link"; beb "$BE/new/web" "$BE/link/web"; eq "where BE4: a path through a symbolic link is this folder too" "$(bew "$BE/new/web" /x)" "here - - -"
+rm -f "$BE/new/web/CLAUDE.md"; beb "$BE/new" "$BE/new"; eq "where BE4: the block of a folder above speaks of another repository" "$(bew "$BE/new/web" /x)" "here stay-standalone low B/new/web"
+mkdir -p "$BE/new/docs"; eq "where BE4: control, from a folder that is in no repository it holds" "$(bew "$BE/new/docs" /x)" "elsewhere relocate-folder high B/new"
+beb "$BE/new/web" "~/new/web"; eq "where BE4: a path with ~ is this folder" "$(HOME="$BE"; bew "$BE/new/web" /x)" "here - - -"
+apmut be5 helpers/where.py 's/home_path = os.path.expanduser(home_path) .*/pass/'; eq "mutation BE4: ~ as it is written is another folder" "$(HOME="$BE"; bew "$BE/new/web" /x)" "elsewhere relocate-folder low ~/new/web"; unset APSTK
+rm -f "$BE/new/CLAUDE.md" "$BE/new/web/CLAUDE.md" "$BE/web-story/CLAUDE.md"
+apmut be1 helpers/where.py 's/^        return "stay"$/        return "ok"/;s/ else "other-repo"$/ else "ok"/'
+eq "mutation BE1: without the check it sends to the clone from before, and out of the worktree" "$(bew "$BE/new/web" "$BE/old/web")|$(bew "$BE/web-story" "$BE/old/web")" "elsewhere relocate-folder medium B/old/web|elsewhere relocate-folder medium B/old/web"
+eq "mutation BE1: control, the same repository does not change" "$(bew "$BE/old/web" "$BE/old/web/docs")" "elsewhere relocate-folder medium B/old/web/docs"; unset APSTK
+apmut be6 helpers/where.py 's/ (or any" in p/" in p/'; eq "mutation BE3: any 'not a git repository' is taken for a folder in no repository" "$(beo)" "elsewhere relocate-folder medium B/old/web"; unset APSTK
+apmut be2 helpers/where.py 's/ if not k.startswith("GIT_")}/}/'; eq "mutation BE1: with its GIT_DIR git answers the same for both" "$(export GIT_DIR="$BE/old/web/.git"; bew "$BE/new/web" "$BE/old/web")" "here - - -"; unset APSTK
+apmut be3 helpers/where.py 's/ if move == "ok" else "low"$//'; eq "mutation BE3: without the look at the check the confidence stays" "$(bew "$BE/new/web" /gone/web)" "elsewhere relocate-folder medium /gone/web"; unset APSTK
+apmut be4 helpers/where.py 's/ if declared_in and (repo_of(declared_in) .*\[1\] else/ if declared_in else/'; beb "$BE/new" "$BE/new"; eq "mutation BE4: any block sends out of the repository" "$(bew "$BE/new/web" /x)" "elsewhere relocate-folder high B/new"; rm -f "$BE/new/CLAUDE.md"; unset APSTK
+echo "== BF: where looks up the sessions of every subject that the map gives a folder (issue 13) =="
+BF="$T/bf"; mkdir -p "$BF"; printf 'contexts:\n  skills-repo: [sr, alfa, beta]\n  beta-repo: beta\npath_overrides:\n  skills-repo/skills/beta: beta\n' > "$BF/map.yaml"; sed 's/\[sr, alfa, beta\]/sr/' "$BF/map.yaml" > "$BF/one.yaml"
+# bfr <id> <node> <folder> <name> <status> <day>: a row of the index
+bfr(){ printf '{"session_id":"%s","node":"%s","project_path":"%s","name":"%s","name_source":"user","class":"task","status":"%s","last_activity_at":"2026-12-%sT10:00:00Z"}\n' "$@"; }
+# bfg <cwd> <name> [map]: exit of the guard on the names
+bfg(){ $PY "$H/naming.py" check --cwd "$1" --name "$2" --naming-map "$BF/${3:-map}.yaml" >/dev/null; echo $?; }
+# bfw <cwd> [map]: verdict, first candidate with node and folder | the sessions related to it
+bfw(){ ap where --node alpha --cwd "$1" --index "$BF/i.jsonl" --naming-map "$BF/${2:-map}.yaml" > "$BF/out.json"; jq -r '([.verdict, (.candidates[0]|.kind,.node,.project_path)]|map(.//"-")|join(" ")) + "|" + ([.candidates[0].related_sessions[]?.session_id]|join(","))' "$BF/out.json"; }
+bfr f1 bravo /h/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF1: the work on a skill, in its folder on the other node: the home is the repo there" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f1"
+if has "$(cat "$BF/out.json")" "subject=sr | alfa | beta, 1 sessions in the cluster"; then ok "where BF1: ... and it names the subjects it looked for"; else ko "where BF1: evidence: $(cat "$BF/out.json")"; fi
+eq "where BF1: control, with one subject in the map it is not found" "$(bfw /g/skills-repo one)" "here stay-standalone alpha /g/skills-repo|"
+bfr f1 alpha /g/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF2: on this node too the home is the repo, and one is there: only the open session is offered" "$(bfw /g/skills-repo)" "here branch-from-trunk alpha /g/skills-repo/skills/alfa|f1"
+# BF3: a subject that has a repo of its own does not take the container with it
+{ bfr f2 bravo /h/skills-repo sr-x-fix done 01; bfr f3 charlie /h/beta-repo beta-x-fix active 05; bfr f4 bravo /h/other other-x-fix active 06; } > "$BF/i.jsonl"
+eq "where BF3: the later session of another repo is related, and is not the home" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f3,f2"
+sed -i.bak 1d "$BF/i.jsonl"; eq "where BF3: ... nor if there is nothing else, and here is fine" "$(bfw /g/skills-repo)" "here branch-from-trunk charlie /h/beta-repo|f3"
+eq "where BF3: from its own repo that subject finds its home, the container's others do not come in" "$(bfw /g/beta-repo)" "elsewhere relocate-node charlie /h/beta-repo|f3"
+# BF4: the folder of one skill, at any depth, has its own row in the map; and the name guard reads the same rows
+eq "where BF4: below the folder of a skill the subject is the skill" "$(bfw /g/skills-repo/skills/beta/scripts)|$(jq -r .current.subject "$BF/out.json")" "elsewhere relocate-node charlie /h/beta-repo|f3|beta"
+eq "where BF4: the guard on the names takes the same subjects as where" "$(bfg /g/skills-repo alfa-x-fix) $(bfg /g/skills-repo sr-x-fix) $(bfg /g/skills-repo gamma-x-fix) $(bfg /g/skills-repo alfa-x-fix one) $(bfg /g/skills-repo/skills/beta/scripts beta-x-fix)" "0 0 1 1 0"
+# BF5: inside the folder also means inside a worktree of it, and the repo is the last folder of that name
+{ bfr f5 bravo /h/skills-repo/skills/alfa alfa-old-fix done 01; bfr f6 alpha /g/skills-repo-story/skills/alfa alfa-new-fix active 08; } > "$BF/i.jsonl"
+eq "where BF5: in a worktree the work done there counts" "$(bfw /g/skills-repo-story)" "here branch-from-trunk alpha /g/skills-repo-story/skills/alfa|f6,f5"
+bfr f1 bravo /h/skills-repo/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "where BF5: a repo in a folder with its own name" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo/skills-repo|f1"
+bfr f1 bravo /h/skills-repo/skills/alfa/x other-x-fix active 01 | sed 's/"class"/"tags":["alfa"],"class"/' > "$BF/i.jsonl"; eq "where BF5: a tag is as good as the name" "$(bfw /g/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo|f1"
+# ... the folder of an organization may have the name of the repo: the repo next to it is not inside
+{ bfr f1 bravo /h/skills-repo/skills-repo sr-x-fix done 01; bfr f3 bravo /h/skills-repo/beta-repo beta-x-fix active 05; } > "$BF/i.jsonl"
+eq "where BF5: the repo of a skill under an organization with the name of the container" "$(bfw /g/skills-repo/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo/skills-repo|f3,f1"
+bfr f3 bravo /h/skills-repo-labs/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "where BF5: ... or with a name that begins like it" "$(bfw /g/skills-repo-labs/skills-repo)" "here branch-from-trunk bravo /h/skills-repo-labs/beta-repo|f3"
+# BF6: a subject with a number in it, as the guard reads it
+printf 'contexts:\n  skills-repo: [sr, "exp{N}"]\n' > "$BF/num.yaml"; { bfr f7 bravo /h/other exp4-x-fix active 01; bfr f8 bravo /h/other expo-x-fix active 02; bfr f9 bravo /h/other exp44x-fix active 03; } > "$BF/i.jsonl"
+eq "where BF6: exp{N} finds exp4, as the guard accepts it, and nothing else" "$(bfw /g/skills-repo num | cut -d'|' -f2) $(bfg /g/skills-repo exp4-x-fix num) $(bfg /g/skills-repo expo-x-fix num)" "f7 0 1"
+apmut bf6 helpers/where.py 's/^            if tops and len(tops) >= .*/            if tops:/'; bfr f3 bravo /h/skills-repo-labs/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "mutation BF5: without the look at the depth the organization is taken for the repo" "$(bfw /g/skills-repo-labs/skills-repo)" "elsewhere relocate-node bravo /h/skills-repo-labs|f3"; unset APSTK
+apmut bf5 helpers/where.py 's/^        if c\["kind"\] in ("map", "prefix") and/        if c["kind"] == "map" and/'; { bfr f5 bravo /h/skills-repo/skills/alfa alfa-old-fix done 01; bfr f6 alpha /g/skills-repo-story/skills/alfa alfa-new-fix active 08; } > "$BF/i.jsonl"
+eq "mutation BF5: without the worktrees it sends to the other node" "$(bfw /g/skills-repo-story)" "elsewhere relocate-node bravo /h/skills-repo|f6,f5"; unset APSTK
+apmut bf1 helpers/where.py 's/^    others = .*/    others = []/'; bfr f1 bravo /h/skills-repo/skills/alfa alfa-x-fix active 01 > "$BF/i.jsonl"
+eq "mutation BF1: with the first subject alone it is not found" "$(bfw /g/skills-repo)" "here stay-standalone alpha /g/skills-repo|"; unset APSTK
+apmut bf3 helpers/where.py 's/^            tops = containers(.*/            tops = [r.get("project_path")]/'; bfr f3 charlie /h/beta-repo beta-x-fix active 05 > "$BF/i.jsonl"
+eq "mutation BF3: without the look at the container it sends to the other repo" "$(bfw /g/skills-repo)" "elsewhere relocate-node charlie /h/beta-repo|f3"; unset APSTK
+echo "== BG: note, branch and link refuse a second session, and write nothing (issue 87) =="
+aptr bg1 -p /x/foo-repo; aptr bg2 -p /x/foo-repo
+# bgr <args>: exit, message, files written. The current session is bg2
+bgr(){ rm -rf "$APS"; local o r; o=$(APENV CLAUDE_CODE_SESSION_ID=bg2 bash "${APSTK:-$STK}" "$@" 2>&1); r=$?
+    echo "$r|$(head -1 <<<"$o")|$(find "$APS" -type f 2>/dev/null | wc -l | tr -d ' ')"; }
+for v in "--session bg1 --session bg2" "--session bg1 --current" "--current --session bg1" "--current --current"; do
+  eq "note BG1: $v" "$(bgr note $v --kind past x)" "1|stk: note: one session at a time|0"
+  eq "branch BG1: $v" "$(bgr branch $v --name a-b-fix --child c)" "1|stk: branch: one session at a time|0"
+done
+eq "link BG2: two --pilot" "$(bgr link --pilot bg1 --pilot bg2 --piloted other:x)" "1|stk: link: one --pilot at a time|0"
+eq "link BG2: two --piloted" "$(bgr link --pilot bg1 --piloted other:x --piloted other:y)" "1|stk: link: one --piloted at a time|0"
+eq "BG3: control, one session is written" "$(bgr note --session bg1 --kind past x) $(bgr note --current --kind past x)" "0|[stk] note (past) recorded on testnode:bg1|2 0|[stk] note (past) recorded on testnode:bg2|2"
+eq "BG3: control, branch and link" "$(bgr branch --session bg1 --name a-b-fix --child c | cut -d'|' -f1,3) $(bgr link --pilot bg1 --piloted other:x)" "0|2 0|[stk] link testnode:bg1 -> other:x (confidence=low)|1"
+eq "BG3: control, close still takes two" "$(bgr close --session bg1 --session bg2 --status done --force >/dev/null; find "$APS" -name 'bg?.md' | wc -l | tr -d ' ')" "2"
+apmut bg1 bin/stk 's/|| die "[a-z]*: one [^;]*;/|| true;/'; eq "mutation BG1: without the refusal the last one is written and the first one is lost" "$(bgr note --session bg1 --session bg2 --kind past x) $(bgr link --pilot bg1 --pilot bg2 --piloted other:x)" "0|[stk] note (past) recorded on testnode:bg2|2 0|[stk] link testnode:bg2 -> other:x (confidence=low)|1"; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

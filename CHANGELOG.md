@@ -44,6 +44,11 @@ All notable changes to this project are documented here. The format follows
   the merge works on. The copy already on your disk is not deleted and no longer changes: `stk doctor` names it, and you can
   delete the folder. A script of yours that reads `canon/index.jsonl` must read the one in `canon_path`. With `ssh` nothing changes.
 
+- `where` looks up the sessions of every subject that the naming map gives a folder, not of the first alone (#13). A repo that hosts several
+  skills is declared with a list, `<repo>: [<subject>, <skill>, ...]`, as the guard on the names already reads it: the sessions of a
+  skill are then found from the root of the repo. The home does not follow a skill into a repo of its own. A map without lists changes
+  nothing, except that `{N}` in a subject is now a number here too: `exp{N}` finds the sessions `exp4-...`.
+
 ### Fixed
 
 - A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an
@@ -101,6 +106,14 @@ All notable changes to this project are documented here. The format follows
   Whatever that shell is, a text that starts with `~` no longer gets the home of the other node (from bash 3.2), nor one that starts
   with `=` an error (from zsh there). The texts already recorded stay as they are.
 - `stk link` works with `jq` 1.6, the one of Debian 12 (#85): it stopped with a syntax error, exit 3, and recorded nothing.
+- `where` no longer proposes to `cd` to a folder of another repository (#21). The home of a project comes from its sessions, and after a move or
+  a new clone it was the old folder until enough sessions came in from the new one. From a worktree it no longer proposes the main clone, nor the other
+  way round. The ownership block of the repository you are in still sends to another clone, because it says so on purpose. The rule holds
+  also for a home found from the words of the intent, in a `real-target` repository: on this node it is no longer proposed. When a folder cannot be checked
+  (it is not on this disk, git does not answer) the confidence is low. A `Primary` path written with `~`, or through a symbolic link, is now read as that folder:
+  at the primary itself `where` could say `elsewhere`, to the same folder.
+- `note` and `branch` refuse a second session, and `link` a second `--pilot` or `--piloted`, before they write anything (#87). They acted on the last
+  one, said nothing about the first, and exited 0. `--current` next to `--session` counts as two. `close` still takes several.
 
 ## [2.4.0] - 2026-12-28
 
