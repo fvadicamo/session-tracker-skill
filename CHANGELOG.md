@@ -72,6 +72,11 @@ All notable changes to this project are documented here. The format follows
   (#15). It sends records and the event log only. `references/schema.md`, "Pull and publish", has the rules.
 - Upgrading: to remove or change a note edit the staging; in the canon alone the old one comes back at the
   next sync. The first sync writes `base/`, about as large as the node's records.
+- A session that changes folder, for one into a git worktree, keeps its record (#18). `note`, `close`,
+  `branch` and `merge` write in the record there is, wherever the transcript has moved, instead of starting a
+  second one that left the first open; `scan` compares with that one. In a worktree made by Claude Code the
+  record keeps the `project` of its repo. `close` and `branch` write in all the records of a session that
+  has more than one from before, and name them.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits

@@ -125,7 +125,7 @@ ssh on `remote_aliases` and `known_nodes`. To try the plugin without touching th
      with the prompt `references/remote-extraction-prompt.md` and receive ONLY the sanitized
      digest (the raw transcript stays on the node).
 4. **Merge + reason** (LLM, at the center): merge the digests, write or update the md records in
-   the local staging `<data_dir>/shard/<encoded>/<sid>.md`, reason across nodes (below), then
+   the local staging `<data_dir>/shard/*/<sid>.md`, reason across nodes (below), then
    `stk publish` (`sync publish` + `index` and, with `canon_git=auto`, a commit of the canon, in
    batch). The deterministic join (digest + manifest to record: `dormancy_risk`, the
    `active` to `dormant` downgrade for stale sessions with open items, `pilots` and link
@@ -307,7 +307,7 @@ before invoking `stk close`:
    share `--status/--add-tag/--add-link/--rationale`, while the per-session fields
    (`--name/--class/--distill-target/--summary`) are rejected in a batch (do those one by one).
    For a session that lives on another node: `stk -u <alias> close --session <id> ...`.
-2. **Read the record's current state**: `<data_dir>/shard/<encoded>/<sid>.md` if it exists. Note:
+2. **Read the record's current state**: `ls <data_dir>/shard/*/<sid>.md`, if there is one. Note:
    status, tags, links, goal, summary, recorded open items.
 3. **Compare with the content of the current conversation**:
    - Which themes were actually touched? Do the tags cover them?

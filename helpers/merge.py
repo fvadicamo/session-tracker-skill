@@ -104,14 +104,14 @@ for sid, dg in digests.items():
     if not m:
         print(f"WARN: no manifest for {sid}", file=sys.stderr); continue
 
-    ep = m["encoded_project"]
-    dst_dir = f"{SHARD}/{ep}"
-    os.makedirs(dst_dir, exist_ok=True)
-    md_path = f"{dst_dir}/{sid}.md"
     try:
         lock = stkconfig.lock_staging()   # one record at a time, so that a note waits for one and not for the pass
     except TimeoutError as e:
         busy = e; break
+    # where the session already has its record, which may not be the folder of its transcript any more
+    ep = m["encoded_project"]
+    ep = next(iter(stkconfig.record_folders(SHARD, NODE, sid, ep)), ep)
+    md_path = f"{SHARD}/{ep}/{sid}.md"
     stkconfig.restore_record(md_path, NODE)
     existing_fm, existing_user_notes = {}, ""
     if os.path.exists(md_path):
@@ -202,11 +202,17 @@ for sid, dg in digests.items():
         if not any(x.get("node") == NODE and x.get("session_id") == c for x in chld):
             chld.append({"node": NODE, "session_id": c})
 
+    # a worktree that Claude Code made is not a project: the record keeps the one of its repo
+    repo, in_worktree, _ = (m.get("project_path") or "").partition("/.claude/worktrees/")
+    project = m.get("project", "")
+    if in_worktree and existing_fm.get("project") == os.path.basename(repo):
+        project = existing_fm["project"]
+
     fm_out = {
         "schema": "v0",
         "session_id": sid,
         "node": NODE,
-        "project": m.get("project", ""),
+        "project": project,
         "project_path": m.get("project_path", ""),
         "git_branch": m.get("git_branch", ""),
         "lang": dg.get("lang", "en"),

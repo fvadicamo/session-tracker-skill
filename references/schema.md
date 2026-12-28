@@ -18,6 +18,8 @@ The "global log" is the union of the `<node>/events.jsonl`: each node owns only 
 
 Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents; the last section, so all that follows its heading is notes).
 
+A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.4.0 such a session got a second record; for those, `close` and `branch` write in all of them.
+
 A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand.
 
 ```yaml

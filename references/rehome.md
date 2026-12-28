@@ -50,14 +50,15 @@ If the session to move is there, close the tab first.
    there were any, `subagents/` and `tool-results/`). If it stays behind the session loses the name given
    with `/rename` and comes back with the auto title.
 3. **The `cwd` field inside the transcript**, on every entry that has it (not all: count them, below).
-   **It does not decide where the record goes**: that is decided by the directory of the transcript (the
-   `encoded_project` of the scan manifest, which `helpers/merge.py` turns into the record's directory): but it is from there that `scan` derives `project` and `project_path`
+   **It does not decide where the record goes**: a session keeps the record it has, and one without a record
+   gets it in the directory of the transcript (the `encoded_project` of the scan manifest). But it is from there that `scan` derives `project` and `project_path`
    (the `jq` of `cmd_scan` in `bin/stk` fills both from `cwd`), the two fields that the index, the dashboard and `where` filter on. If you do not
    rewrite it, the record stays in the right place **with the fields of the old project**, and in every
    query the session appears as belonging to another project. It also applies to `stk note` and `stk close`, which go
-   through `_resolve_encoded` in `bin/stk`: position from the directory, fields from the `cwd`.
+   through `_resolve_encoded` in `bin/stk`: position from the record there is, fields from the `cwd`.
 4. **The tracker record, in two copies**: `$SHARD/<enc>/<sid>.md` and
-   `<canon>/<node>/<enc>/<sid>.md`. `project` (basename of the cwd) and `project_path` change. The
+   `<canon>/<node>/<enc>/<sid>.md`. Its `<enc>` may not be the one of the transcript, if the session changed
+   folder before: `ls "$SHARD"/*/<sid>.md` says where it is. `project` (basename of the cwd) and `project_path` change. The
    `## user_notes` block is carried over **verbatim**: it is sacred (see SKILL.md, "Merge rules (critical)").
 5. **The prompt history**: `<claude>/history.jsonl`, `project` field line by line: it is what
    sweeps the up-arrow recall by folder. It is sorted **by content, not by session

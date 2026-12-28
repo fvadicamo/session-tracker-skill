@@ -385,17 +385,38 @@ _resolve_current_sid() {
     return 1
 }
 
+# _find_record <sid> <folder>: the record that the session already has, in RECORD: in the staging, then
+# where _restore_record would take it from; in <folder> (the one of its transcript), then in any other,
+# _unindexed last. 1 if it has none. record_folders() in helpers/config.py is the same for the writers
+# in Python.
+_find_record() {
+    local sid="$1" folder="$2" root canon="$STK_LOCAL/canon" stub=""
+    local LC_ALL=C   # one order of the folders, whatever the locale and in both searches
+    [[ "$STK_CANON_MODE" != local ]] || canon="$STK_CANON_PATH"
+    for root in "$SHARD" "$canon/$(resolve_node)"; do
+        for RECORD in "$root/$folder/$sid.md" "$root"/*/"$sid".md; do
+            [[ -f "$RECORD" ]] || continue
+            [[ "$RECORD" == */_unindexed/* ]] || return 0
+            stub="${stub:-$RECORD}"
+        done
+    done
+    RECORD="$stub"; [[ -n "$RECORD" ]]
+}
+
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
-# RESOLVED_ENCODED / RESOLVED_CWD. Order: live JSONL -> record in the shard -> record in the
-# canon mirror -> _unindexed (avoids dupes/orphans on old sessions). RESOLVED_STARTED and
-# RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads them; empty
-# without a transcript or without a timestamp in it.
+# RESOLVED_ENCODED (the folder of its record) and RESOLVED_CWD. Claude Code moves a transcript to
+# another project folder when the session changes directory (a git worktree, for one), and the record
+# does not follow it: it stays where it was first written, or the session would end up with two. So
+# the folder is the one of the record that exists, then the one of the transcript, then _unindexed.
+# RESOLVED_STARTED and RESOLVED_LAST: the first and last timestamp of the transcript, as `scan` reads
+# them; empty without a transcript or without a timestamp in it.
 _resolve_encoded() {
-    local sid="$1" f rec span
+    local sid="$1" f span
     RESOLVED_ENCODED="_unindexed"; RESOLVED_CWD=""; RESOLVED_STARTED=""; RESOLVED_LAST=""
     f=$(ls "$CLAUDE_DIR"/projects/*/"$sid".jsonl 2>/dev/null | head -1) || true
     if [[ -n "$f" ]]; then
         RESOLVED_ENCODED=$(basename "$(dirname "$f")")
+        if _find_record "$sid" "$RESOLVED_ENCODED"; then RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")"); fi
         # line by line: the last line of a live session may be half written, and it must not lose the rest
         span=$(jq -Rrn 'reduce (inputs | fromjson? | objects) as $e ({};
                   (if $e.cwd != null then .cwd = $e.cwd else . end)
@@ -404,12 +425,10 @@ _resolve_encoded() {
         { IFS= read -r RESOLVED_STARTED; IFS= read -r RESOLVED_LAST; IFS= read -r RESOLVED_CWD; } <<<"$span" || true
         return 0
     fi
-    rec=$(ls "$SHARD"/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
-    [[ -z "$rec" ]] && rec=$(ls "$STK_LOCAL"/canon/*/*/"$sid".md 2>/dev/null | grep -v '/_unindexed/' | head -1) || true
-    if [[ -n "$rec" ]]; then
-        RESOLVED_ENCODED=$(basename "$(dirname "$rec")")
+    if _find_record "$sid" _unindexed; then
+        RESOLVED_ENCODED=$(basename "$(dirname "$RECORD")")
         # the first such line, by sed alone: with `| head -1` a long record ends in SIGPIPE
-        RESOLVED_CWD=$(sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' "$rec")
+        RESOLVED_CWD=$(sed -n '/^project_path:/{s/^project_path:[[:space:]]*//p;q;}' "$RECORD")
     fi
     return 0
 }
@@ -592,8 +611,11 @@ cmd_scan() {
             pilots=${pilots:-[]}
         fi
 
-        stored=$(fm_get "$SHARD/$encoded/$sid.md" last_indexed_uuid)
-        if [[ ! -f "$SHARD/$encoded/$sid.md" ]]; then status=new
+        # the record may be in another folder than the transcript (see _resolve_encoded)
+        RECORD="$SHARD/$encoded/$sid.md"
+        [[ -f "$RECORD" ]] || _find_record "$sid" "$encoded" || true
+        stored=$(fm_get "$RECORD" last_indexed_uuid)
+        if [[ ! -f "$RECORD" ]]; then status=new
         elif [[ "$stored" != "$last_uuid" ]]; then status=changed
         else status=unchanged; fi
         [[ "$only_changed" -eq 1 && "$status" == unchanged ]] && continue
