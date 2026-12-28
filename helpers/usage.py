@@ -141,8 +141,8 @@ def write_record(md, fm, body, st):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("---\n" + text + "---\n" + body)
         os.chmod(tmp, os.stat(md).st_mode & 0o777)
-        # the caller holds the lock of the staging, which an editor or `sync pull` does not take: what
-        # they wrote meanwhile wins, and the next publish measures the session again
+        # the caller holds the lock of the staging, which an editor does not take: what it wrote
+        # meanwhile wins, and the next publish measures the session again
         if stamp(md) != st:
             return False
         os.replace(tmp, md)
