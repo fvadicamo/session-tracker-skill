@@ -22,8 +22,10 @@ STATUS_COLOR = {"active": "32", "paused": "33", "branched": "35", "dormant": "31
 def md_fields(node, sid):
     goal = ""; n = 0
     for f in glob.glob(os.path.join(root, node, "*", sid + ".md")):
-        t = open(f, encoding="utf-8").read()
-        body = re.split(r"(?m)^---[ \t]*$\n?", t, maxsplit=2)[2]; cap = False   # delimiter LINES (inline: this file runs on the canon host from stdin)
+        t = open(f, encoding="utf-8", errors="replace").read()
+        parts = re.split(r"(?m)^---[ \t]*$\n?", t, maxsplit=2); cap = False   # delimiter LINES (inline: this file runs on the canon host from stdin)
+        if len(parts) < 3: continue   # a damaged second record of the session, which index left out
+        body = parts[2]
         for ln in body.splitlines():
             if ln.startswith("goal:"): goal = ln[5:].strip()
             if ln.startswith("open:"):

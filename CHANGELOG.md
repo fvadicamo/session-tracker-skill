@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an
+  id, a name or a project made only of digits, as they are in the file; takes the node and the id from the path
+  of a record that lacks them; and leaves out, naming it on stderr, a record whose frontmatter is missing, has
+  no closing `---`, is not a list of `key: value` lines or has a value that JSON cannot hold. It and `publish` still exit 0. Before, `dashboard`
+  and `dashboard --triage` ended with a traceback, and with a frontmatter that is only a number `index` did
+  too. `note` writes the id in quotes. Run `stk index` once after the update if a view stops today.
+
 ## [2.4.0] - 2026-12-28
 
 ### Added

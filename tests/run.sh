@@ -962,7 +962,7 @@ echo "== AA: node config (zero-config, file, precedence, canon_mode, canon_git, 
 # is measured on the log and not on a string in the output.
 FAKEBIN="$T/fakebin"; SSHLOG="$T/ssh.log"; mkdir -p "$FAKEBIN"; : > "$SSHLOG"
 REAL_RSYNC=$(command -v rsync)
-printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
+printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" python - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
 printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *:*) printf "rsync %%s\\n" "$*" >> "%s"; exit 0;; esac; done\nexec "%s" "$@"\n' "$SSHLOG" "$REAL_RSYNC" > "$FAKEBIN/rsync"
 chmod +x "$FAKEBIN/ssh" "$FAKEBIN/rsync"
 PATH="$FAKEBIN:$PATH" ssh canary-host true
@@ -1923,7 +1923,7 @@ host=""; cmd=""; skip=0
 for a in "\$@"; do if [ "\$skip" = 1 ]; then skip=0; continue; fi; case "\$a" in -o) skip=1;; *) if [ -z "\$host" ]; then host="\$a"; else cmd="\$a"; fi;; esac; done
 printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 [ "\$host" = down ] && exit 255
-case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; esac
+case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" python - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
 # fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
@@ -2445,7 +2445,7 @@ eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2
 # (they sort last, with the undated ones: 2 dated rows, 23 of the others, so some are shown and some cut)
 for i in {1..20}; do printf -- '---\nsession_id: bad%s\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/bad$i.md"; done
 ai6
-eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
+eq "query AI6: wrong types are printed and the notice survives (a name that is not a text is one in the index)" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" "['a', 'b'] 99999999|1|0"
 AIM=${AIQ//| tostring/}; ai6 "$AIM"
 eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
@@ -3155,12 +3155,13 @@ STK_LOCK_WAIT=0.2 an note --session an8 --kind past late >/dev/null; eq "lock AN
 # what a writer killed before its rename leaves behind stays out of the canon
 : > "$ANS/-an/.an8.md.Ab12Cd.tmp"; an publish >/dev/null; eq "publish AN5: the temporary file of a killed writer is not published, the record is" "$(ls -A "$AN/canon/testnode/-an" | grep 'an8')" "an8.md"
 # AN6: who reads the index during a reindex sees it whole. The fake uv puts a pause in front of the script of
-# the index: at its second row it writes its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
+# the index: at the second row it writes, it puts its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
 rm -rf "$AN/local" "$AN/canon" "$AN/repo"; mkdir -p "$AN/bin" "$AN/repo/store"; for i in 1 2 3; do an note --session "an-i$i" --allow-unknown --kind past x >/dev/null; done
 cat > "$AN/pause.py" <<EOF
 import json, os, time
 real, calls = json.dumps, []
 def dumps(*a, **k):
+    if getattr(globals().get("fh"), "mode", "") != "w": return real(*a, **k)   # index tries each row while it reads
     calls.append(1)
     if len(calls) == 2:
         with open("$AN/ready.tmp", "w") as fh: fh.write(str(os.getpid()))
@@ -3450,6 +3451,39 @@ apmut one bin/stk 's/^    records.setdefault((md.split(os.sep)\[-3\], os.path.ba
 apix; aprec "$APC" -a ap24 unknown auto; aprec "$APC" -b ap24 done user; ap index >/dev/null; eq "mutation AP5: a row per record shows a closed session among the open ones" "$(aprow ap24 .status | LC_ALL=C sort | paste -sd, -)" '"done","unknown"'
 apmut rule bin/stk 's/^    found.sort(key=lambda r: (r\[1\].get("status_source") == "user", .*$/    found.sort(key=lambda r: (/'; aprec "$APC" -a ap24 unknown auto 'last_activity_at: "2026-12-05T08:00:00Z"'; ap index >/dev/null; eq "mutation AP5: by date alone the close is hidden" "$(aprow ap24 .status)" '"unknown"'
 apmut path5 bin/stk '/^        row\["duplicates"\] = rel\[1:\]$/d'; ap index >/dev/null; unset APSTK; eq "mutation AP5: without the field the other record is not found from the index" "$(aprow ap24 .duplicates)" "null"
+echo "== AQ: a record out of the ordinary does not stop index, publish or the dashboards (issue 53) =="
+# aq <sid> <frontmatter> [body]: that record next to a good one -> the exit codes of index, dashboard and triage, and
+# in how many of the two views each record is. What index said is in AQO, the views in AQV
+aq(){ local r="" v; apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; printf -- "$2" > "$APC/-a/$1.md"; AQV=""; AQG=0; AQB=0
+    AQO=$(ap index); r=$?; for v in "" --triage; do AQV=$(ap dashboard $v); r="$r $?"; if has "$AQV" aqgood-1; then AQG=$((AQG+1)); fi; if has "$AQV" "${1:0:8}"; then AQB=$((AQB+1)); fi; done; AQR="$r|$AQG $AQB"; }
+AQE=$'---\n## extracted\n\n## user_notes\n'
+aq 12345678 "---\nsession_id: 12345678\nnode: testnode\nstatus: active\n$AQE"; eq "odd record AQ1: an id made only of digits" "$AQR|$(aprow 12345678 '.session_id|type')" '0 0 0|2 2|"string"'
+aq 00000017 "---\nsession_id: 00000017\nnode: testnode\nstatus: active\n$AQE"; eq "odd record AQ1: ... that YAML reads as octal is still the one of the file" "$AQR|$(jq -r .session_id "$AP/canon/index.jsonl" | LC_ALL=C sort | paste -sd, -)" '0 0 0|2 2|00000017,aqgood-1'
+aq aqname-1 "---\nsession_id: aqname-1\nnode: testnode\nname: 0042\nstatus: active\n$AQE"; eq "odd record AQ2: a name made only of digits stays as it is written" "$AQR|$(aprow aqname-1 .name)" '0 0 0|2 2|"0042"'
+aq aqproj-1 "---\nsession_id: aqproj-1\nnode: testnode\nproject: 2026\nstatus: active\n$AQE"; eq "odd record AQ2: the same for the project, which triage shows without a name" "$AQR|$(aprow aqproj-1 .project)" '0 0 0|2 2|"2026"'
+aq aqnode-1 "---\nsession_id: aqnode-1\nstatus: active\n$AQE"; eq "odd record AQ3: no node, it comes from the path" "$AQR|$(aprow aqnode-1 .node)" '0 0 0|2 2|"testnode"'
+aq aqnoid-1 "---\nnode:\nsession_id: null\nstatus: active\n$AQE"; eq "odd record AQ3: neither node nor id" "$AQR|$(aprow aqnoid-1 '[.node,.session_id]')" '0 0 0|2 2|["testnode","aqnoid-1"]'
+aqskip(){ eq "odd record AQ4: $1: left out, and the rest is there" "$AQR|$(jq -r .session_id "$AP/canon/index.jsonl")" '0 0 0|2 0|aqgood-1'
+    if has "$AQO" "skip $APC/-a/$2.md: "; then ok "odd record AQ4: ... and it is named"; else ko "odd record AQ4: $1 not named: $AQO"; fi; }
+aq aqtext-1 "---\nonly a text\n$AQE"; aqskip "the frontmatter is a text" aqtext-1
+aq aqnumb-1 "---\n42\n$AQE"; aqskip "the frontmatter is a number" aqnumb-1
+aq aqlist-1 "---\n- a\n- b\n$AQE"; aqskip "the frontmatter is a list" aqlist-1
+aq aqvoid-1 "---\n$AQE"; aqskip "the frontmatter is empty" aqvoid-1
+aq aqopen-1 "---\nsession_id: aqopen-1\nnode: testnode\nstatus: active\n"; aqskip "no closing line" aqopen-1
+aq aqnone-1 "## extracted\ngoal: g\n"; aqskip "no frontmatter" aqnone-1
+apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; eq "odd record AQ4: control, nothing is said about good records" "$(ap index)" "[stk] index.jsonl: 1 sessions -> $AP/canon/index.jsonl"
+aprec "$APC" -b aqgood-1 done user; printf -- '---\n42\n---\n' > "$APC/-b/aqgood-1.md"; rm "$AP/canon/index.jsonl"; ap index >/dev/null; eq "odd record AQ4: of two records of a session, the good one is the row" "$(aprow aqgood-1 '[.status,.duplicates]')" '["active",null]'
+for AQF in -0 -b; do rm -rf "$APC/-0" "$APC/-b"; mkdir "$APC/$AQF"; printf 'cut' > "$APC/$AQF/aqgood-1.md"; ap index >/dev/null; AQO=$(ap dashboard); eq "odd record AQ4: ... and the dashboard passes over the other ($AQF)" "$?|$(printf '%s\n' "$AQO" | grep -c aqgood-1)" "0|1"; done
+aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n  2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
+aq aqhalf-1 "---\nsession_id: aqhalf-1\nname: \"\\\\ud83d\"\n$AQE"; aqskip "half a character" aqhalf-1
+# the whole way from the staging
+rm -rf "$APS" "$AP/canon" "$AP/local/base" "$AP/local/canon"; ap note --session 12345678 --allow-unknown --kind intent x >/dev/null; ap note --session aqgood-1 --allow-unknown --kind intent y >/dev/null; printf -- '---\n42\n---\n' > "$APS/_unindexed/aqnumb-1.md"
+eq "odd record AQ5: note writes an id made only of digits as a text" "$($PY -c "import sys,yaml;print(type(yaml.safe_load(open(sys.argv[1]).read().split('---')[1])['session_id']).__name__)" "$APS/_unindexed/12345678.md")" "str"
+AQO=$(ap publish); eq "odd record AQ5: publish goes on" "$?|$(jq -r .session_id "$AP/canon/index.jsonl" | LC_ALL=C sort | paste -sd, -)" "0|12345678,aqgood-1"
+if has "$AQO" "aqnumb-1.md: the frontmatter is not"; then ok "odd record AQ5: ... and names the damaged one"; else ko "odd record AQ5: $AQO"; fi
+apmut aqtext bin/stk 's/^        odd = \[k for k in texts .*$/        odd = []/'; aq aqname-1 "---\nsession_id: aqname-1\nnode: testnode\nname: 0042\nstatus: active\n$AQE"; eq "mutation AQ2: a number in the index stops both views" "${AQR%%|*}" "0 1 1"
+apmut aqpath bin/stk 's/^            row\[k\] = row.get(k) or v$/            pass/'; aq aqnode-1 "---\nsession_id: aqnode-1\nstatus: active\n$AQE"; eq "mutation AQ3: without the node of the path the dashboard stops" "${AQR%%|*}" "0 1 0"
+apmut aqdict bin/stk 's/^        if not isinstance(data, dict):$/        if False:/'; aq aqnumb-1 "---\n42\n$AQE"; unset APSTK; eq "mutation AQ4: without the check a number still does not stop index, but the reason is lost" "$(printf '%s' "$AQO" | grep -c 'not a list of')" "0"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

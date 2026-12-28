@@ -709,9 +709,10 @@ cmd_note() {
         {
           echo "---"
           echo "schema: v0"
-          echo "session_id: $sid"
+          # JSON strings are valid YAML scalars: an id made only of digits, a `: ` or a quote in the path stay text
+          echo "session_id: $(jq -nr --arg v "$sid" '$v|@json')"
           echo "node: $node"
-          echo "project: $(jq -nr --arg v "$(basename "${cwd:-unknown}")" '$v|@json')"   # JSON strings are valid YAML scalars: a `: ` or a quote in the path stays data
+          echo "project: $(jq -nr --arg v "$(basename "${cwd:-unknown}")" '$v|@json')"
           echo "project_path: $(jq -nr --arg v "${cwd}" '$v|@json')"
           echo "status: unknown"
           echo "status_source: auto"
@@ -902,6 +903,10 @@ fields = ["schema","session_id","node","project","project_path","git_branch","la
           "status","status_source","dormancy_risk","tags","links","forked_from","distill_target","children",
           "pilots","piloted_by","started_at","last_activity_at","last_indexed_at",
           "last_indexed_uuid","n_events","usage"]
+texts = ["session_id","node","project","project_path","git_branch","name","name_source","class",
+         "status","status_source","dormancy_risk"]   # what the readers of the index take for text
+def _enc(o):
+    return o.isoformat() if hasattr(o, "isoformat") else str(o)
 def when(v):
     """a date of a record or of an event, as an aware UTC datetime (without an offset it is UTC);
     None when it is not one. YAML gives a datetime or a date for a bare value, a str for a quoted one."""
@@ -950,20 +955,32 @@ records = {}   # (node, session) -> its records: (path, frontmatter fields, goal
 for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
     try:
         txt = open(md, encoding="utf-8").read()
-        if not txt.startswith("---"):
-            continue
         # the frontmatter ends at a delimiter LINE (same rule as helpers/config.py split_frontmatter;
         # inline because this script runs on the canon host, where the helpers are not): a `---`
         # inside a value is data
-        parts = re.split(r"(?m)^---[ \t]*$\n?", txt, maxsplit=2)
-        data = yaml.safe_load(parts[1]) or {}
+        parts = re.split(r"(?m)^---[ \t]*$\n?", txt, maxsplit=2) if txt.startswith("---") else []
+        if len(parts) < 3:   # same rule as read_record() in helpers/config.py
+            raise ValueError("no frontmatter between two `---` lines")
+        data = yaml.safe_load(parts[1])
+        if not isinstance(data, dict):
+            raise ValueError("the frontmatter is not a list of `key: value` lines")
+        row = {k: data.get(k) for k in fields if k in data}
+        # one odd value must not stop who reads the index: a text that YAML takes for something else (a name
+        # made only of digits is a number, and 007 is 7) goes back to what is written, and a record without
+        # its node or its id takes them from its path
+        odd = [k for k in texts if not isinstance(row.get(k), (str, type(None)))]
+        if odd:
+            typed = yaml.load(parts[1], Loader=yaml.BaseLoader)
+            row.update((k, str(typed.get(k, row[k]))) for k in odd)
+        for k, v in zip(("node", "session_id"), (md.split(os.sep)[-3], os.path.basename(md)[:-3])):
+            row[k] = row.get(k) or v
+        json.dumps(row, ensure_ascii=False, default=_enc).encode()   # what cannot be written stops here, not at the end
     except Exception as e:
         sys.stderr.write(f"[stk index] skip {md}: {e}\n"); continue
-    row = {k: data.get(k) for k in fields if k in data}
     # goal and summary are lines of `## extracted` in the body, not frontmatter; the same words in
     # `## user_notes` are not them. No text, no key.
     text, section = {}, ""
-    for ln in (parts[2] if len(parts) > 2 else "").splitlines():
+    for ln in parts[2].splitlines():
         if ln.startswith("## "):
             section = ln[3:].strip()
             if section == "user_notes":   # the last section: a heading below it is text of a note
@@ -1007,8 +1024,6 @@ for (node, sid), found in records.items():
         row["last_activity_source"] = source
     rows.append((at or oldest, {**row, **text}))
 rows.sort(key=lambda r: r[0], reverse=True)   # what is not a date goes last, with the missing ones
-def _enc(o):
-    return o.isoformat() if hasattr(o, "isoformat") else str(o)
 # a temporary file and a rename: who reads the index meanwhile sees the old one or the new one, whole.
 # The name is one that the .gitignore of publish covers: a killed run leaves the file behind.
 tmp = f"{out}.{os.getpid()}.tmp"
