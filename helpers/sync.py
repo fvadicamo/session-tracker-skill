@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# stk sync helper: brings the node's slice of the canon into the staging, record by record and event by
-# event, so that neither copy replaces what only the other one has. Run by `stk sync` on local copies:
+# stk sync helper: brings the staging and the node's slice of the canon together, record by record and
+# event by event, so that neither copy replaces what only the other one has. Run by `stk sync`, on a
+# local copy of the slice; `publish` lays in <outgoing> what the caller then sends to the canon:
 #   uv run --with pyyaml --python 3.12 -q python sync.py pull <staging> <canon slice> <base>
+#   uv run --with pyyaml --python 3.12 -q python sync.py publish <staging> <canon slice> <base> <outgoing>
 # It is a three-way merge, as in git. The base is every record as it was at the last exchange: the
 # side that differs from it is the one that changed. Dates do not tell that: two writes can fall in the
 # same second, and a late write can start from an old copy.
@@ -40,12 +42,8 @@ def read(path):
 
 
 def same(rel, a, b):
-    if rel not in a or rel not in b or a[rel].st_size != b[rel].st_size:
-        return False
-    # equal dates are the same file copied, unless they have no fraction of a second: some rsync drop it
-    if a[rel].st_mtime_ns == b[rel].st_mtime_ns and a[rel].st_mtime_ns % 10**9:
-        return True
-    return read(a.path(rel)) == read(b.path(rel))
+    """by content: two sessions that write at once leave two files of one size with one date, to the nanosecond"""
+    return rel in a and rel in b and a[rel].st_size == b[rel].st_size and read(a.path(rel)) == read(b.path(rel))
 
 
 def copy(src, dst):
@@ -190,7 +188,6 @@ def take_events(staging, canon):
 
 
 def pull(staging, canon, base):
-    failed = 0
     for rel in canon:
         try:
             if same(rel, staging, canon):
@@ -200,20 +197,64 @@ def pull(staging, canon, base):
                 take(rel, staging, canon, base)
         except ValueError as e:
             print(f"[stk] sync: {e}", file=sys.stderr)
-            failed += 1
     take_events(staging.root, canon.root)
-    return failed
+
+
+def publish(staging, canon, base, out):
+    busy = False
+    for rel in staging:
+        path = staging.path(rel)
+        try:
+            if same(rel, staging, canon):
+                if not same(rel, canon, base):
+                    copy(canon.path(rel), base.path(rel))
+                continue
+            if rel in canon and (not same(rel, canon, base) or put_back(rel, staging, base)):
+                if busy:
+                    continue
+                take(rel, staging, canon, base)
+                staging[rel] = os.stat(path)
+                if same(rel, staging, canon):
+                    continue
+            elif rel in canon:
+                stkconfig.read_record(path)   # a damaged record does not replace a good one
+            copy(path, os.path.join(out, rel))
+        except ValueError as e:
+            print(f"[stk] sync: {e}", file=sys.stderr)
+        except FileNotFoundError:   # removed meanwhile (`stk hygiene`)
+            pass
+        except TimeoutError as e:   # the others that need a merge would wait as long
+            busy = True
+            print(f"[stk] sync: {e}; the records changed on both sides are left to the next publish", file=sys.stderr)
+    log = os.path.join(staging.root, "events.jsonl")
+    theirs = [ln for ln in lines(os.path.join(canon.root, "events.jsonl")) if ln.endswith(b"\n")]
+    have = set(theirs)
+    new = [ln for ln in lines(log) if ln not in have and ln.endswith(b"\n")]
+    if new:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "events.jsonl"), "wb") as fh:
+            fh.writelines(theirs + new)
+        shutil.copystat(log, fh.name)
+    if os.path.isdir(out):   # rsync gives the folders of the canon the mode of these
+        for d in os.scandir(out):
+            if d.is_dir():
+                shutil.copystat(os.path.join(staging.root, d.name), d.path)
+        shutil.copystat(staging.root, out)
 
 
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False)
-    ap.add_argument("mode", choices=["pull"])
+    ap.add_argument("mode", choices=["pull", "publish"])
     ap.add_argument("staging")
     ap.add_argument("canon")
     ap.add_argument("base")
+    ap.add_argument("outgoing", nargs="?")
     a = ap.parse_args()
+    if (a.mode == "publish") != bool(a.outgoing):
+        ap.error("publish takes <outgoing>, pull does not")
+    copies = Copy(a.staging), Copy(a.canon), Copy(a.base)
     try:
-        pull(Copy(a.staging), Copy(a.canon), Copy(a.base))
+        publish(*copies, a.outgoing) if a.outgoing else pull(*copies)
     except TimeoutError as e:
         sys.exit(f"[stk] sync: {e}")
 

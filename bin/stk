@@ -223,7 +223,8 @@
 #                   sessions. Default: $STK_CANON_PATH/.stk.lock (on the canon)
 #   STK_LOCK_WAIT   seconds a writer of a record (close, note, branch, merge, hygiene) waits for
 #                   another one before giving up, exit 1, without writing it. Default: 10. publish
-#                   waits as long, then goes on and leaves the token usage to the next one.
+#                   waits as long, then goes on and leaves the token usage to the next one. A sync
+#                   waits for another sync too: default 60, then exit 1.
 #   STK_PRIMARY_CHECK_TTL  seconds of validity of the cache of the remote side of
 #                   `primary-check` (the local side is never cached). Default: 1800.
 #   CLAUDE_DIR      Claude Code's home (sessions, projects, settings.json, plugin records).
@@ -755,9 +756,10 @@ cmd_link() {
 # (The read-only mirror $STK_LOCAL/canon stays -a --delete: it is a full copy,
 # nobody edits it locally. Without the temporary file of a reindex: renamed during the
 # transfer, it would make rsync exit 24.)
-# <node>/events/ (the event log split per session, see publish) belongs to the canon: neither
-# direction carries it, or a stale copy in the staging would overwrite the canon's shards. Nor does
-# publish carry `.*.tmp`, what a writer of a record killed before its rename leaves behind.
+# publish does the same merge before it writes: the canon may have what this staging never saw (another
+# installation with the same slug, a staging restored from an old copy). It then sends the records that
+# differ and the log with the lines of both, and nothing else: not <node>/events/ (the event log split
+# per session, see publish), which belongs to the canon, nor the temporary file of a killed writer.
 # _rq <value>: quotes a value for the shell on the canon host (every piece of canon_path, the
 # lock and the commit message that goes into an ssh command string): a path with a space or
 # a `;` must reach the host as one word and never as a second command. A leading `~/` stays
@@ -779,9 +781,10 @@ _slice_fetch() {
     mkdir -p "$STK_LOCAL/canon/$node"
     _rsync_or_die "$1: the node's slice" rsync -ac --delete --exclude=/events/ --exclude='*.tmp' "$2" "$STK_LOCAL/canon/$node/"
 }
+# _slice_merge <pull|publish> [<outgoing>]
 _slice_merge() {
-    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/sync.py" pull "$SHARD" "$STK_LOCAL/canon/$node" "$STK_LOCAL/base" \
-        || die "pull: the canon's changes are not all in the staging (see above)"
+    uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/sync.py" "$1" "$SHARD" "$STK_LOCAL/canon/$node" "$STK_LOCAL/base" ${2:+"$2"} \
+        || die "$1: the staging and the canon are not merged (see above)"
 }
 
 cmd_sync() {
@@ -794,14 +797,14 @@ cmd_sync() {
     esac
     node=$(resolve_node)
     mkdir -p "$SHARD"
-    ( _staging_lock "$STK_LOCAL/sync.lock" 60 || exit 1; "_sync_$mode" ) 9>>"$STK_LOCAL/sync.lock"
+    ( _staging_lock "$STK_LOCAL/sync.lock" "${STK_LOCK_WAIT:-60}" || exit 1; "_sync_$mode" ) 9>>"$STK_LOCAL/sync.lock"
     rc=$?; [[ $rc -eq 0 ]] || exit "$rc"   # `set -e` of bash 3.2 does not stop on a failed subshell
 }
 _sync_pull() {
     if [[ "$STK_CANON_MODE" == local ]]; then
         mkdir -p "$STK_CANON_PATH/$node"
         _slice_fetch pull "$STK_CANON_PATH/$node/"
-        _slice_merge
+        _slice_merge pull
         _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_PATH/" "$STK_LOCAL/canon/"
         if [[ -f "$STK_CANON_PATH/naming-map.yaml" ]]; then
             mkdir -p "$(dirname "$STK_NAMING_MAP")"; cp -f "$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP" || die "pull: cannot copy naming-map.yaml to $STK_NAMING_MAP"
@@ -822,7 +825,7 @@ _sync_pull() {
     probe=0; _canon_probe "$STK_CANON_PATH/$node" || probe=$?
     case "$probe" in
         0) _slice_fetch pull "$STK_CANON_HOST:$STK_CANON_PATH/$node/"
-           _slice_merge;;
+           _slice_merge pull;;
         1) echo "[stk] pull: no slice for $node on the canon yet (first round for this node)";;
         3) die "pull: $STK_CANON_PATH/$node on $STK_CANON_HOST sits under a folder this account cannot traverse";;
         *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
@@ -840,14 +843,24 @@ _sync_pull() {
     esac
 }
 _sync_publish() {
-    if [[ "$STK_CANON_MODE" == local ]]; then
-        local canon="$STK_CANON_PATH/$node/"
-        mkdir -p "$canon"
-        _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$canon"; echo "[stk] publish -> $canon (local)"
-        return
+    local canon="$STK_CANON_PATH/$node/" at=" (local)" out="$STK_LOCAL/outgoing"
+    if [[ "$STK_CANON_MODE" == local ]]; then mkdir -p "$canon"
+    else
+        canon="$STK_CANON_HOST:$canon"; at=""
+        ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"
     fi
-    local remote="$STK_CANON_HOST:$STK_CANON_PATH/$node/"
-    ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"; _rsync_or_die "publish: the node's slice" rsync -a --exclude=/events/ --exclude='.*.tmp' "$SHARD/" "$remote"; echo "[stk] publish -> $remote"
+    _slice_fetch publish "$canon"
+    rm -rf "$out"
+    _slice_merge publish "$out"
+    if [[ -d "$out" ]]; then   # -I: sent even if the canon's copy has the same size and the same second
+        _rsync_or_die "publish: the node's slice" rsync -aI "$out/" "$canon"
+        # last: until the canon has it, it is not what the two copies share
+        _rsync_or_die "publish: base/" rsync -aI --exclude=/events.jsonl "$out/" "$STK_LOCAL/base/"
+        # and to the mirror: with a remote canon it is where a record that the staging lost comes back from
+        _rsync_or_die "publish: the mirror" rsync -aI "$out/" "$STK_LOCAL/canon/$node/"
+        rm -rf "$out"
+    fi
+    echo "[stk] publish -> $canon$at"
 }
 
 # ---- subcommand: index ------------------------------------------------------

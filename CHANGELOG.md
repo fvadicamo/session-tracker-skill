@@ -60,6 +60,18 @@ All notable changes to this project are documented here. The format follows
   and `publish` leaves out the temporary file of a killed writer.
 - `index` replaces `index.jsonl` in one step, so `where` and `dashboard` never read half of it while
   another session reindexes, and an index that fails midway leaves the previous one (#17). Its mode and group stay.
+- `close`, `branch` and `merge` on a record whose frontmatter cannot be read (no closing `---`, a merge
+  conflict, invalid YAML) exit 1, name it and leave it as it is; before, they wrote an empty record over it
+  (#62). `merge` goes on with the other records.
+- `sync pull` no longer replaces a note, a status or an event written in the same second as the last
+  publish with the canon's older copy (#61). It merges the two copies field by field, against what they
+  were at the last exchange, which the new folder `<data_dir>/base/` keeps: the dates of the files no longer
+  decide what stays.
+- `sync publish` does the same merge before it writes, so a staging that is behind (a second installation
+  with the same node slug, a record from an old mirror, a backup put back) takes nothing away from the canon
+  (#15). It sends records and the event log only. `references/schema.md`, "Pull and publish", has the rules.
+- Upgrading: to remove or change a note edit the staging; in the canon alone the old one comes back at the
+  next sync. The first sync writes `base/`, about as large as the node's records.
 - Upgrading: `stk index` or `stk publish` dates the existing records in the index, no record is
   rewritten. As with 2.3.0, upgrade every node: one left behind rebuilds the index without those dates.
 - Upgrading: with a canon that its own repository ignores, `publish` now exits 1 at every run and commits
