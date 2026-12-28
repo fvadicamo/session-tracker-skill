@@ -30,7 +30,7 @@ CLI:
                     that close rejects or only reports)
   naming.py check   --cwd <p> --name <n> --naming-map <f> [--class task|distill|auto] [--naming-md <f>]
                     [--require-map]
-      --class auto (stk branch): distill if the name ends like one, otherwise task
+      --class auto (stk edit, stk branch): distill if the name ends like one, otherwise task
       exit 0 conforming, 1 rejected, 2 guard cannot run (no --naming-map, so the subject was not
       checked; naming.md unreadable or map malformed, window_prefix excluded). --require-map: the map is declared in the config (key naming_map),
       so if the file is missing it is an error (exit 2, reason "naming_map declared but missing") and not

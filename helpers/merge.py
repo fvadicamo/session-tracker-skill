@@ -10,7 +10,7 @@
 # Preservation rules (record already present):
 #   - status_source=user -> keeps status_source + status (user override)
 #   - tags = union(existing, dg.tags) (no replace)
-#   - links = kept as they are (written only by `stk close --add-link`)
+#   - links = kept as they are (written only by `stk close` and `stk edit`, --add-link)
 #   - pilots = union(existing, new pilot_candidates)
 #   - piloted_by = kept (written only by incoming link events)
 #   - usage = kept (written only by helpers/usage.py, at publish)

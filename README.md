@@ -137,6 +137,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `sync (pull\|publish\|both)` | `pull`: canon to staging, plus, with `canon_mode=ssh`, a read-only global mirror in `canon/`; it merges, so a note, a status or an event that only the staging has stays, whatever the dates of the files (`references/schema.md`, "Pull and publish"); a transfer that fails (host unreachable, partial copy) is an error, and `both` does not publish after it; only a canon or a node slice that does not exist yet is "the first round", exit 0. `publish`: staging to the node's subfolder of the canon, with the same merge first: what the canon gained meanwhile stays | local and canon |
 | `index` | rebuilds the global `index.jsonl` from the records of every node: the filterable frontmatter fields plus `goal` and `summary` from `## extracted`, newest first; a record without a date takes it from its last note, or from its last status change, and `last_activity_source` says which; one row per session, and `duplicates` lists the paths of its other records, if it has more than one (serialized with flock) | canon |
 | `close (--current\|--session <id>)... [--status done\|dropped\|superseded\|branched] [--name <s>] [--class task\|distill] [--distill-target <s>] [--add-tag <t>]... [--add-link <u>]... [--summary <s>] [--rationale <s>] [--force] [--allow-unknown]` | closes **one or more** sessions (user override protected); open-tab guard and name guard (subject from the cwd through `naming-map.yaml`, action from the closed set of `naming.md`, no `wip-`; `--force` skips the open-tab guard and the subject and action rules, never `wip-` or the lexicon) | staging, or `-u <alias>` |
+| `edit (--current\|--session <id>) [--name <s>] [--add-tag <t>]... [--add-link <u>]... [--force]` | name, tags and links of a session that goes on, or of a closed one: its status stays as it is; name guard of `close`, no open-tab guard | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand; both names pass the name guard of `close` | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
 | `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes); without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
@@ -151,7 +152,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `hook` | the `SessionStart` entry: injects the clauses enabled in the config ("Node configuration") | local |
 
 `-u <alias>` runs the subcommand on a remote node over ssh. **Allowlist**:
-`scan close note publish dashboard repo-status`. Everything runs **on the remote node**, because
+`scan close edit note publish dashboard repo-status`. Everything runs **on the remote node**, because
 open tabs, resumability and the shard are local concepts of that node (for example
 `stk -u <alias> dashboard --triage` detects the live tabs *of that node*). The other subcommands
 stay local and talk to the canon over rsync and ssh.
@@ -161,11 +162,11 @@ stay local and talk to the canon over rsync and ssh.
 Every command is copy-paste. Replace `<sid>` with a session id and the
 paths with real ones.
 
-`--session` (in `note`, `close`, `branch` and `link --pilot`) takes the whole id of a session of
+`--session` (in `note`, `close`, `edit`, `branch` and `link --pilot`) takes the whole id of a session of
 this node, one with a transcript or a record (staging, or this node's part of the canon), or
 a prefix that only one id starts with. An ambiguous prefix or an unknown id is refused (exit 1,
 nothing written). A session that the canon has only under another node is refused too: act on it
-on that node. For `close` and `note` you can also do it from here with `stk -u <alias>`, where
+on that node. For `close`, `edit` and `note` you can also do it from here with `stk -u <alias>`, where
 `<alias>` is the ssh alias of that node; `link` and `branch` do not take `-u`. A stub (a record
 that sits only under `_unindexed`, with no transcript) whose id is the beginning of a real
 session's id is ignored. `--current` is never refused. With `canon_mode=ssh` the canon is searched in
@@ -210,6 +211,11 @@ stk close --current --status done --name <canonical-name> --class task \
   --add-link https://github.com/org/repo/pull/123 \
   --summary "what was done" --rationale "why I am closing it"
 stk publish              # propagates to the canon; with canon_git=auto also commit + push
+```
+
+**Give a running session its name and tags, without closing it:**
+```sh
+stk edit --current --name <canonical-name> --add-tag theme1   # no wip- here: it is for the title (/rename wip-<canonical-name>)
 ```
 
 **Close a group at once (batch):** repeat `--session`, same outcome for all.
@@ -368,7 +374,7 @@ A knowledge base with tiers and org folders is declared with `kb_layout` (its fo
 `kb_tiers` and `kb_orgs`; `path_overrides` gives a subject to one folder by its path, when its name
 means something else in `contexts`: see `references/naming.md`, "How to choose the subject".
 
-`naming_policy` decides how much the guard of `stk close --name` and `stk branch` enforces: `warn` (default)
+`naming_policy` decides how much the guard of `stk close --name`, `stk edit --name` and `stk branch` enforces: `warn` (default)
 reports a wrong subject or action and accepts the name, `error` rejects it (`--force` passes), `off`
 disables the check and the proposal. Two rules guard the record itself and are refused with
 `warn` and with `--force` too: the `wip-` marker (a closed record cannot carry it) and characters
@@ -401,8 +407,8 @@ opt-in. `bin/stk` and `helpers/config.py` read the same file.
 | `remote_aliases` | `STK_REMOTE_ALIASES` | (empty) | ssh aliases accepted as pilots by `merge.py`; empty list = no pilot materialized |
 | `pilot_commands` | `STK_PILOT_COMMANDS` | (empty) | remote-piloting commands whose `-u <alias>` (or `--user`) `scan` reads as a pilot candidate; empty = no candidates. Names of `[A-Za-z0-9_.-]` only |
 | `doctor_remotes` | `STK_DOCTOR_REMOTES` | (empty) | the hosts where `doctor --remote` looks for `stk`; empty = `remote_aliases` and `known_nodes`. Name them when some of your `remote_aliases` are pilot targets only, without `stk`, or no longer exist: they stay accepted as pilots, and `doctor --remote` no longer warns about them on every run |
-| `naming_policy` | `STK_NAMING_POLICY` | `warn` | `off`: the hook proposes no name, `close --name` and `branch` do not check. `warn`: the hook proposes, they report a wrong subject or action on stderr but accept the name; `wip-` and characters outside the lexicon are refused anyway, `--force` included. `error`: they reject every violation without writing (`--force` passes, except those two). The three values are the severity levels of ESLint rules. Another value stops them (without `--force`); the hook logs it and acts as `warn` |
-| `naming_map` | `STK_NAMING_MAP` | `<data_dir>/naming-map.yaml` | the map read by the hook, `close`, `branch` and `where`; `sync pull` copies it here from the canon if the canon has one. `~/` expanded. Declared (file or env) but missing: the guard cannot run (exit 2: with `error` `close` and `branch` stop unless `--force`, which writes the name unchecked and says so; with `warn` they say so and accept; `wip-` and characters outside the lexicon are refused anyway, they are checked before the map), the hook says so and `where` exits 2; the default path missing means "no map, generic rules" |
+| `naming_policy` | `STK_NAMING_POLICY` | `warn` | `off`: the hook proposes no name, `close --name`, `edit --name` and `branch` do not check. `warn`: the hook proposes, they report a wrong subject or action on stderr but accept the name; `wip-` and characters outside the lexicon are refused anyway, `--force` included. `error`: they reject every violation without writing (`--force` passes, except those two). The three values are the severity levels of ESLint rules. Another value stops them (without `--force`); the hook logs it and acts as `warn` |
+| `naming_map` | `STK_NAMING_MAP` | `<data_dir>/naming-map.yaml` | the map read by the hook, `close`, `edit`, `branch` and `where`; `sync pull` copies it here from the canon if the canon has one. `~/` expanded. Declared (file or env) but missing: the guard cannot run (exit 2: with `error` `close`, `edit` and `branch` stop unless `--force`, which writes the name unchecked and says so; with `warn` they say so and accept; `wip-` and characters outside the lexicon are refused anyway, they are checked before the map), the hook says so and `where` exits 2; the default path missing means "no map, generic rules" |
 | `hook_ask_intent`, `hook_placement`, `hook_primary_check`, `hook_tmux_tab` | `STK_HOOK_ASK_INTENT`, `STK_HOOK_PLACEMENT`, `STK_HOOK_PRIMARY_CHECK`, `STK_HOOK_TMUX_TAB` | `off` | hook clauses, `on` or `off`. The tmux window needs `naming_policy` other than `off` (the prefix comes from the naming context). Another value acts as `off` and goes to `hook.log` when the clause is evaluated (the tmux one only inside tmux and with `naming_policy` other than `off`) |
 | `hook_extra_context_file` | `STK_HOOK_EXTRA_CONTEXT_FILE` | (empty) | a file whose text the hook appends to its own context, as is: the injection point for a private overlay (rules in another language, house procedures). Unreadable: the rest goes through, `hook.log` says so. `~/` expanded |
 

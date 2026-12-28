@@ -503,7 +503,7 @@ if bash "$STK" -u somehost index 2>/dev/null;        then ko "-u: index accepted
 if bash "$STK" -u somehost where --cwd /x 2>/dev/null; then ko "-u: where accepted (must reject)"; else ok "-u: where rejected pre-ssh"; fi
 if bash "$STK" -u somehost primary-check --cwd /x 2>/dev/null; then ko "-u: primary-check accepted (must reject, see the double-hop comment)"; else ok "-u: primary-check rejected pre-ssh"; fi
 ERRS=$(bash "$STK" -u somehost hook 2>&1 >/dev/null || true)
-if printf '%s' "$ERRS" | grep -q "scan close note publish dashboard repo-status"; then ok "-u: message lists the updated allowlist"; else ko "-u: allowlist message missing/not updated"; fi
+if printf '%s' "$ERRS" | grep -q "scan close edit note publish dashboard repo-status"; then ok "-u: message lists the updated allowlist"; else ko "-u: allowlist message missing/not updated"; fi
 # repo-status must PASS the allowlist (it fails later, on the actual ssh attempt)
 ERRS2=$(bash "$STK" -u somehost repo-status /tmp 2>&1 >/dev/null || true)
 if printf '%s' "$ERRS2" | grep -q "supported only with: scan"; then ko "-u: repo-status rejected by the allowlist (it should not be)"; else ok "-u: repo-status passes the allowlist"; fi
@@ -2872,13 +2872,14 @@ if has "$AKO" "testnode:import-2" && [ ! -e "$AKS/_unindexed/import.md" ]; then 
 AKSTK=""; akrun note --session import --allow-unknown --kind past a
 if [ "$AKRC" = 0 ] && has "$AKO" "testnode:import" && ! has "$AKO" "testnode:import-2" && [ -f "$AKS/_unindexed/import.md" ]; then ok "AK: --allow-unknown creates the typed id when only a longer stub has it"; else ko "AK: allow-unknown new id: $AKO"; fi
 
-# the other-node message: -u is offered for close and note only
+# the other-node message: -u is offered for close, edit and note only
 AK0=$(aksnap)
 akrefused "link on another node's session" "run the command on that node" link --pilot "$O1" --piloted other:x
 if ! has "$AKO" "stk -u"; then ok "AK: link is not told to use -u"; else ko "AK: link message: $AKO"; fi
 akrefused "branch on another node's session" "run the command on that node" branch --session "$O1" --name t
 if ! has "$AKO" "stk -u"; then ok "AK: branch is not told to use -u"; else ko "AK: branch message: $AKO"; fi
-akrefused "close on another node's session names the ssh alias" "stk -u other close|note, where other is your ssh alias" close --session "$O1" --status done
+akrefused "close on another node's session names the ssh alias" "stk -u other close|edit|note, where other is your ssh alias" close --session "$O1" --status done
+akrefused "edit on another node's session names it too" "stk -u other close|edit|note, where other is your ssh alias" edit --session "$O1" --add-tag t
 
 # the node check, one place at a time: a transcript here, then a staging record, each with a mirror record elsewhere
 N1=ac000000-0000-0000-0000-000000000001; aktr "$N1"; akrec "$AKM/other/-m/$N1.md"
@@ -3953,6 +3954,85 @@ bamut 's/ or not is_open(records\[sid\])//'; eq "mutation BA2: without the look 
 bas deskonly active 40 claude-desktop,cli -; bamut 's/^    return entrypoint(head.split(b"\\n")) in DESKTOP or /    return /'; eq "mutation BA3: without the first entrypoint a session started in Desktop counts" "$(bal | cut -d: -f1)" "4"
 rm "$BAS/deskonly.md"; babig claude-desktop,cli head; bamut 's/^DESKTOP_WINDOW = .*/DESKTOP_WINDOW = 10**9/'; eq "mutation BA3: with the whole file read, a session that goes is not counted" "$(bal | cut -d: -f1)" "3"; rm "$BAS/desklong.md"
 bamut 's/^        except (OSError, ValueError) as e:$/        except ZeroDivisionError as e:/'; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
+echo "== BB: every argument of -u reaches the other node as it is, whatever the shell there (issue 84) =="
+# bb <env...> -- <text>: a note through -u, with an ssh that gives its words to dash, as a login shell does; -> the text recorded there
+BB="$T/bb"; mkdir -p "$BB"; BBSH=$(command -v dash || echo sh); printf '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec %s -c "$*"\n' "$BBSH" > "$BB/ssh"
+printf '#!/bin/sh\nexec bash "%s" "$@"\n' "$STK" > "$BB/stk"; chmod +x "$BB/ssh" "$BB/stk"
+bb(){ local e=(); while [ "$1" != -- ]; do e+=("$1"); shift; done; rm -rf "$APS"
+  APENV PATH="$BB:$PATH" ${e[@]+"${e[@]}"} bash "${APSTK:-$STK}" -u other note --session bbsid --allow-unknown --kind past "$2" >/dev/null 2>&1; jq -r '.node + "|" + .text' "$APS/events.jsonl" 2>/dev/null; }
+eq "-u BB1: an accent, with LC_ALL=C" "$(bb LC_ALL=C -- "caffè")" "other|caffè"
+eq "-u BB1: ... with what a shell reads next to it" "$(bb LC_ALL=C -- "it's \"caffè\"; \$HOME \`id\` \\ *")" "other|it's \"caffè\"; \$HOME \`id\` \\ *"
+eq "-u BB1: a text of two lines, in any locale" "$(bb -- "one
+two")" "other|one
+two"
+# with every shell there is here, as the login shell there: what each one expands at the start of a word or after `=` and `:`
+for s in dash bash zsh; do if command -v "$s" >/dev/null; then BBO=""; sedi "s/exec [a-z\/]* -c/exec $s -c/" "$BB/ssh"
+    for v in "~/bin is x" "~root" "a=~/b" "x:~/b" "=x means y" "=ls" "{a,b} # !x" "caffè"; do [ "$(bb -- "$v")" = "other|$v" ] || BBO="$BBO [$v]"; done
+    eq "-u BB1: what $s would expand arrives as typed" "$BBO" ""; else skip "-u BB1: $s is not here"; fi; done
+sedi "s,exec [a-z]* -c,exec $BBSH -c," "$BB/ssh"
+bb -- "end
+" >/dev/null; eq "-u BB1: a newline at the end" "$(jq -c .text "$APS/events.jsonl")" '"end\n"'
+eq "-u BB1: control, a plain text with spaces" "$(bb -- "a b  c")" "other|a b  c"
+rm -rf "$APS"; APENV PATH="$BB:$PATH" LC_ALL=C bash "$STK" -u other close --session bbsid --allow-unknown --status done --summary "è fatto" --add-tag "città" >/dev/null 2>&1
+eq "-u BB1: close, its summary and its tag" "$(grep '^summary:' "$APS/_unindexed/bbsid.md")|$(ahf "$APS/_unindexed/bbsid.md" tags)" 'summary: è fatto|["città"]'
+if [ "$("$BBSH" -c "printf %s \$'a'")" = a ]; then skip "mutation BB1: %q alone ($BBSH reads \$'...' here)"; else
+  apmut bbq bin/stk 's/^\( *remote_args=""; for arg in .* \)remote_args+="$(_rq1 "$arg") "; done$/\1remote_args+="$(printf %q "$arg") "; done/'; eq "mutation BB1: with %q alone the text is broken" "$(bb LC_ALL=C -- "caffè" | grep -c 'caffè')" "0"; unset APSTK; fi
+echo "== BC: stk link works with jq 1.6 (issue 85) =="
+# before 1.7 a keyword of jq cannot be the name of a variable. The jq of this machine may be newer, so the names are read from the
+# source: bcvars <file> lists the variables that its jq programs declare, bckey the ones that are a keyword (the lexer of jq 1.6, src/lexer.l)
+bcvars(){ grep -oE -e '--(arg|argjson|slurpfile|rawfile) +[A-Za-z_]+|[^A-Za-z]as +\$[A-Za-z_]+|def +[a-z_]+\([^)]*\)' "$1" | grep -oE '(--(arg|argjson|slurpfile|rawfile) +|\$)[A-Za-z_]+' | sed 's/.*[ $]//' | LC_ALL=C sort -u; }
+bckey(){ bcvars "$1" | grep -xE 'def|module|import|include|if|then|else|elif|as|reduce|foreach|end|and|or|not|label|try|catch|__loc__' | paste -sd, -; }
+eq "jq BC1: control, the variables are found: with --arg, with --argjson, with as and in a def" "$(bcvars "$STK" | grep -cxE 'conf|tse|e|sid')" "4"
+eq "jq BC1: none has the name of a keyword of jq" "$(bckey "$STK")" ""
+rm -rf "$APS"; aptr bcsid -p /x; ap link --pilot bcsid --piloted other:x --label "the label" >/dev/null; ap link --pilot bcsid --piloted other:y >/dev/null
+eq "jq BC2: link records the event, with its label if it has one" "$(jq -r '"\(.piloted.session_id) \(.label)"' "$APS/events.jsonl" | paste -sd, -)" "x the label,y null"
+apmut bcl bin/stk 's/--arg lbl /--arg label /;s/\$lbl/$label/g'; eq "mutation BC1: the name that jq 1.6 refuses is seen" "$(bckey "$APSTK")" "label"; unset APSTK
+echo "== BD: stk edit: name, tags and links of a session, and its status stays (issue 22) =="
+# bd <status> <source> [frontmatter lines]: a session with a transcript and a record like that; bds: what must not change; bdn: name and lists
+bd(){ rm -rf "$APS" "$AP/canon"; aptr bdsid -p /x/foo-repo; aprec "$APS" -p bdsid "$1" "$2" "${3:-}"; }
+bds(){ local f; for f in status status_source dormancy_risk; do ahf "$APS/-p/bdsid.md" $f; done | paste -sd, -; }
+bdn(){ local f; for f in name name_source tags links; do ahf "$APS/-p/bdsid.md" $f; done | paste -sd, -; }
+bd active auto "dormancy_risk: high
+tags: [a]"; sleep 60 & BDP=$!; printf '{"pid":%s,"sessionId":"bdsid"}\n' "$BDP" > "$AP/claude/sessions/bd.json"   # not a parent of stk, which would be --current
+BDO=$(ap close --session bdsid --status done); if has "$BDO" "is OPEN now"; then ok "edit BD1: control, the session is open in a tab"; else ko "edit BD1: control: $BDO"; fi
+BDO=$(ap edit --session bdsid --name foo-x-fix --add-tag b --add-tag a --add-link http://l); BDR=$?; rm "$AP/claude/sessions/bd.json"; kill "$BDP"; wait "$BDP" 2>/dev/null
+eq "edit BD1: an open session gets name, tags and links" "$BDR|$(bdn)" '0|"foo-x-fix","user",["a","b"],["http://l"]'
+eq "edit BD1: ... its status, who set it and its risk stay" "$(bds)" '"active","auto","high"'
+eq "edit BD1: ... its notes too, and the log has no change of status" "$(grep -c 'note in -p' "$APS/-p/bdsid.md")|$(cat "$APS/events.jsonl" 2>/dev/null | wc -l | tr -d ' ')" "1|0"
+if has "$BDO" "[stk] edit: bdsid (status active, unchanged)"; then ok "edit BD1: ... and it says so"; else ko "edit BD1: message: $BDO"; fi
+APENV CLAUDE_CODE_SESSION_ID=bdsid bash "$STK" edit --current --add-tag c >/dev/null 2>&1; eq "edit BD1: --current, a tag alone leaves the name" "$(bdn)" '"foo-x-fix","user",["a","b","c"],["http://l"]'
+eq "edit BD1: ... and the dates of its transcript" "$(ahf "$APS/-p/bdsid.md" last_activity_at)" '"2026-12-01T08:00:00Z"'
+ap edit --session bdsid --add-tag -x --add-link --force >/dev/null; eq "edit BD1: a value that starts with a dash" "$(bdn)" '"foo-x-fix","user",["a","b","c","-x"],["http://l","--force"]'
+bd done user "dormancy_risk: low"; ap edit --session bdsid --name foo-y-fix >/dev/null; eq "edit BD2: a closed session stays closed" "$(bds)|$(ahf "$APS/-p/bdsid.md" name)" '"done","user","low"|"foo-y-fix"'
+# BD3: the guard on the name, before any write
+bdg(){ local p="$1" o r w; shift; bd active auto; w=$(cksum < "$APS/-p/bdsid.md"); printf 'contexts: {foo-repo: foo}\n' > "$BB/map.yaml"; o=$(APENV STK_NAMING_POLICY="$p" STK_NAMING_MAP="$BB/map.yaml" bash "$STK" edit --session bdsid "$@" 2>&1); r=$?
+    echo "$r|$(printf '%s' "$o" | grep -c refused)|$([ "$w" = "$(cksum < "$APS/-p/bdsid.md")" ] && echo same || echo written)"; }
+eq "edit BD3: wip- is refused, with warn and with --force too" "$(bdg warn --name wip-foo-x-fix) $(bdg error --force --name wip-foo-x-fix)" "1|1|same 1|1|same"
+eq "edit BD3: another subject is refused with error, --force and warn accept it" "$(bdg error --name bar-x-fix) $(bdg error --force --name bar-x-fix) $(bdg warn --name bar-x-fix)" "1|1|same 0|0|written 0|0|written"
+eq "edit BD3: control, a good name, and one of a distill" "$(bdg error --name foo-x-fix) $(bdg error --name foo-x-sk-distill-2026-12-28)" "0|0|written 0|0|written"
+# BD4: the next pass, after a /rename to something else: the name of the user stays, status and tags are the pass's as before
+bd active auto; ap edit --session bdsid --name foo-x-fix --add-tag b >/dev/null; printf '{"type":"custom-title","customTitle":"wip-foo-other-fix","sessionId":"bdsid"}\n' >> "$AP/claude/projects/-p/bdsid.jsonl"
+bdpass(){ ap scan --all | grep '"session_id":"bdsid"' > "$AP/local/manifest.jsonl"; printf '{"session_id":"bdsid","goal":"g","summary":"s","open":[],"tags":["z"],"proposed_status":"done"}\n' > "$AP/dg.jsonl"; APENV $PY "$H/merge.py" "$AP/dg.jsonl" >/dev/null 2>&1; }
+bdpass; eq "edit BD4: the scan reads the new title, the merge keeps the name, and goes on deciding the status" "$(jq -r .custom_title "$AP/local/manifest.jsonl")|$(bdn)|$(bds)" 'wip-foo-other-fix|"foo-x-fix","user",["b","z"],null|"done","auto","low"'
+bd active auto; ap edit --session bdsid --add-tag b >/dev/null; printf '{"type":"custom-title","customTitle":"wip-foo-other-fix","sessionId":"bdsid"}\n' >> "$AP/claude/projects/-p/bdsid.jsonl"; bdpass; eq "edit BD4: control, without edit --name it takes the title" "$(ahf "$APS/-p/bdsid.md" name)" '"foo-other-fix"'
+# BD5: a session that no pass has read: the record is new, and hygiene does not take it for an empty stub
+rm -rf "$APS"; aptr bdsid -p /x/foo-repo; ap edit --session bdsid --add-tag b >/dev/null; eq "edit BD5: a new record, not analyzed yet" "$(bds)|$(ahf "$APS/-p/bdsid.md" project_path)" '"unknown","auto",null|"/x/foo-repo"'
+eq "edit BD5: hygiene leaves it" "$(ap hygiene | grep -c 'no empty stub')" "1"
+apmut bdhyg helpers/hygiene.py 's/ or fm.get("tags") or fm.get("links"))/)/'; eq "mutation BD5: without the look at the tags it would remove it" "$(ap hygiene | grep -c bdsid)" "1"; unset APSTK
+sedi 's/^tags: .*/tags: []/' "$APS/-p/bdsid.md"; eq "edit BD5: control, without the tag it is an empty stub" "$(ap hygiene | grep -c bdsid)" "1"
+sedi 's,^tags: .*,links: [http://l],' "$APS/-p/bdsid.md"; eq "edit BD5: ... with a link alone it is not" "$(ap hygiene | grep -c 'no empty stub')" "1"
+# BD6: what it refuses, with nothing written. bdr <args>
+bdr(){ rm -rf "$APS"; local o r; o=$(ap edit "$@"); r=$?; echo "$r|$o|$(find "$APS" -type f 2>/dev/null | wc -l | tr -d ' ')"; }
+eq "edit BD6: nothing to change" "$(bdr --session bdsid)" "1|stk: edit: nothing to change (--name, --add-tag or --add-link)|0"
+eq "edit BD6: two sessions" "$(bdr --session bdsid --session x --add-tag t)" "1|stk: edit: one session at a time|0"
+eq "edit BD6: ... one of them the current one" "$(CLAUDE_CODE_SESSION_ID=x bdr --session bdsid --current --add-tag t)" "1|stk: edit: one session at a time|0"
+eq "edit BD6: a relative path in the config" "$(rm -rf "$APS"; cd "$BB" && APENV STK_NAMING_MAP=rel/map.yaml bash "$STK" edit --session bdsid --add-tag t 2>&1 | grep -c 'naming_map=rel/map.yaml relative'; find "$APS" -type f 2>/dev/null | wc -l | tr -d ' ')" "1
+0"
+eq "edit BD6: a flag of close, an id that nothing has" "$(bdr --session bdsid --add-tag t --status done | cut -c1-35)|$(bdr --session nope --add-tag t | cut -c1-31)" "1|stk: edit: unknown flag '--status|1|stk: edit: no session 'nope':"
+# BD7: a session with two records from before, and the other node
+aptwo bd7; BDO=$(ap edit --session bd7 --name n); eq "edit BD7: two records, both edited" "$(apboth bd7)|$(printf '%s' "$BDO" | grep -c '2 records, all edited:')" "unknown:n:1 active:n:1 |1"
+bd active auto; APENV PATH="$BB:$PATH" bash "$STK" -u testnode edit --session bdsid --add-tag "è due" >/dev/null 2>&1; eq "edit BD7: through -u" "$(ahf "$APS/-p/bdsid.md" tags)" '["è due"]'
+apmut bdst helpers/close.py 's/^    if a.status:$/    if True:/'; bd active auto; ap edit --session bdsid --add-tag b >/dev/null; eq "mutation BD1: without the look at --status the status is lost" "$(bds)" 'null,"user","low"'; unset APSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

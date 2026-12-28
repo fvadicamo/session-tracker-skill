@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format follows
   resumed nor scanned. It counts the sessions within 7 days of the limit that are not closed, except those where a pass
   found nothing open and no `future` note was added, and those of Claude Desktop and Cowork, which Claude Code keeps. If a settings file cannot be read
   or has a value that is not valid, it says so instead of assuming 30.
+- `stk edit (--current | --session <id>)` with `--name`, `--add-tag`, `--add-link` gives a session its name, tags and links and
+  leaves its status as it is (#22): for one that goes on, which so far had to be closed or marked `branched`, and for a closed one.
+  The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
+  through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
+- `references/naming.md` says why a tmux window is not to be pointed at by its name (#32): two sessions on one issue have windows
+  with the same name, and `tmux -t <name>` may reach the other one, exit 0. The id of the window (`#{window_id}`) is unique.
 
 ### Changed
 
@@ -90,6 +96,11 @@ All notable changes to this project are documented here. The format follows
   into the local mirror the folder that has the name before the space, if there was one.
   A path with an accent also reaches a host whose login shell is `dash` when `stk` runs with `LC_ALL=C`:
   `sync pull` took that canon for a missing one and said "first round".
+- What `stk -u <alias>` passes on reaches a node whose login shell is `dash` as it was typed (#84). An accent in a note or in a `close --summary`
+  was recorded there as `$caff\303\250`, exit 0, with `LC_ALL=C` here or with bash 3.2, the one of macOS; a text of two lines as `$one\ntwo`, always.
+  Whatever that shell is, a text that starts with `~` no longer gets the home of the other node (from bash 3.2), nor one that starts
+  with `=` an error (from zsh there). The texts already recorded stay as they are.
+- `stk link` works with `jq` 1.6, the one of Debian 12 (#85): it stopped with a syntax error, exit 3, and recorded nothing.
 
 ## [2.4.0] - 2026-12-28
 

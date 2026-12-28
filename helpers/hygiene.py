@@ -6,6 +6,7 @@
 #   - status == unknown  and  status_source == auto   (never closed/branched by hand)
 #   - empty name  and  name_source != user            (no user override)
 #   - forked_from null                                (not a legitimate child stub)
+#   - no tags and no links                            (`stk edit` on a session no pass has read yet)
 #   - empty ## user_notes
 #   - ## extracted with no goal/summary filled in and no list entries
 # Default: dry-run (lists only). --apply removes the files.
@@ -53,7 +54,7 @@ def is_empty_stub(md):
             and fm.get("status_source", "auto") == "auto"
             and not (fm.get("name") or "").strip()
             and fm.get("name_source") != "user"
-            and not fm.get("forked_from")
+            and not (fm.get("forked_from") or fm.get("tags") or fm.get("links"))
             and not user_notes.strip()
             and extracted_empty(extracted))
 

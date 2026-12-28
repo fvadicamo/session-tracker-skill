@@ -81,6 +81,12 @@ Neither session is closed, so the `/rename` and `/branch` it prints carry `wip-`
 `naming_policy=off` the names are printed as given). A record that takes its name from the title of the session,
 at `branch --register` or in a pass, takes it without `wip-`.
 
+**`stk edit --name` gives the record of a session that goes on its name**, through the same guard, and leaves its status as it
+is. It is refused with `wip-`, like every name of a record: the marker goes in the title, `/rename wip-<name>`. From then on the
+name of the record is the user's (`name_source: user`): a later `/rename` changes the title alone, and a pass
+does not carry it over. To change the name again: `stk edit --name`, or `stk close --name` at the end.
+`edit` has no `--class`: as in `branch`, a name that ends like a `distill` is checked as one, and the class of the record stays as it is.
+
 ## Lexicon
 lowercase, separator `-`, ascii, no spaces or prepositions. Closed set of actions:
 `setup | fix | update | migration | refactor | integration | planning | check | issue | investigation | distill`.
@@ -176,6 +182,24 @@ The hook reads the current window and decides before the model starts (`helpers/
   cannot tell a user slug from a session one.
 
 A new window takes the same form, and the prefix alone is not assigned by any session.
+
+**The name is for the eye, not an address.** Two sessions on the same issue (one that coordinates and one that does the
+work, or two repos of the same story) give their windows the same name, and that is accepted. But `tmux ... -t <name>` may
+then reach the wrong one, with exit 0. Measured with tmux 3.4:
+
+- windows with the same name in two tmux sessions: `send-keys` and `rename-window` take one of them and say nothing;
+- in one tmux session the same commands stop with `can't find window` (or `pane`), but `display-message -p` answers about the first one, exit 0;
+- the beginning of a name is enough: with no window `shop-85`, `-t shop-85` goes to `shop-855`.
+
+So a command takes the id of the window, which is unique and does not change while the window lives:
+
+```
+tmux list-windows -a -F '#{window_id} #{session_name} #{window_name} #{pane_current_path}'   # find it, and look at which one it is
+tmux new-window -d -P -F '#{window_id}' -n shop-85                                           # or keep it from the start
+tmux send-keys -t @12 ...
+```
+
+A session points at its own window with `-t "$TMUX_PANE"`.
 
 ## Examples (invented before/after)
 

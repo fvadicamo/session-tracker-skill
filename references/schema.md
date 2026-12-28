@@ -18,9 +18,9 @@ The "global log" is the union of the `<node>/events.jsonl`: each node owns only 
 
 Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents; the last section, so all that follows its heading is notes).
 
-A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.3.0 such a session got a second record; for those, `close` and `branch` write in all of them, and "Two records for one session" in `rehome.md` says how to go back to one.
+A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `edit`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.3.0 such a session got a second record; for those, `close`, `edit` and `branch` write in all of them, and "Two records for one session" in `rehome.md` says how to go back to one.
 
-A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand. `index` leaves it out, names it on stderr and goes on (exit 0): the session is not in the queries until then. The same for a record without frontmatter or whose frontmatter is not a list of `key: value` lines.
+A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `edit`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand. `index` leaves it out, names it on stderr and goes on (exit 0): the session is not in the queries until then. The same for a record without frontmatter or whose frontmatter is not a list of `key: value` lines.
 
 ```yaml
 ---
@@ -32,19 +32,19 @@ project_path: /path/to/shop-web
 git_branch: main
 lang: en                           # ISO 639-1, dominant language of the content
 name: shop-checkout-fix            # canonical name (see references/naming.md). auto=custom-title/ai-title harness
-name_source: auto                  # auto | user (user override from `stk close --name`: do not overwrite)
+name_source: auto                  # auto | user (user override from `stk close|edit|branch --name`: do not overwrite)
 class: task                        # task | distill (see naming.md)
 status: dormant                    # see status-taxonomy.md
 status_source: auto                # auto | user (user override: do not overwrite)
 dormancy_risk: high                # computed: high|medium|low
 tags: [refactoring, ssh-config]    # auto-derived
-links: [https://github.com/.../pull/123, ...]   # optional, populated by `stk close --add-link`
+links: [https://github.com/.../pull/123, ...]   # optional, populated by `stk close|edit --add-link`
 forked_from: {node, session_id}|null
 distill_target: bot-skill          # class=distill only: target skill of the distillation (parent in forked_from)
 children: [{node, session_id}, ...]
 pilots: [{node, session_id, label?, confidence?}, ...]      # remote sessions piloted BY this one
 piloted_by: [{node, session_id, confidence?}, ...]          # pilots that drive this one
-started_at: <iso>                  # first and last timestamp of the transcript, written by the pass, `close` and
+started_at: <iso>                  # first and last timestamp of the transcript, written by the pass, `close`, `edit` and
 last_activity_at: <iso>            # `branch`; a record that only `note` wrote has none (see `index.jsonl`)
 last_indexed_at: <iso>
 last_indexed_uuid: <event-uuid>    # WATERMARK of the incremental delta
