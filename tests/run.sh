@@ -4152,6 +4152,7 @@ bhtr(){ jq -nc --argjson n "$2" --argjson len "$3" '
     {type:"assistant", uuid:"c\($i)", timestamp:at($i), message:{content:[{type:"tool_use", name:"Bash", input:{command:"SECRETCMD"}}]}},
     {type:"user", uuid:"r\($i)", timestamp:at($i), toolUseResult:{}, message:{content:[{type:"tool_result", content:"SECRETOUT"}]}}' > "$BHP/$1.jsonl"; }
 bhv(){ ap transcript "$BHP/$1.jsonl"; }
+bhbytes(){ bhv "$1" | wc -c | tr -d " "; }
 bhsaid(){ bhv "$1" | grep -oE '^\[[^]]*\] (user|assistant): t[0-9]+' | sed 's/.* //' | paste -sd, -; }
 bhscan(){ APENV bash "${APSTK:-$STK}" scan --all 2>/dev/null | grep "\"session_id\":\"$1\""; }
 bhlast(){ bhscan "$1" | jq -r .last_turn_at; }
@@ -4180,12 +4181,18 @@ eq "scan BH1: counts the same turns" "$(bhscan bhkind | jq -c '[.n_turns, .last_
 # BH2: a long one is the beginning and the end, under the limit of the Bash tool
 bhtr bhlong 300 3000; BHO=$(bhv bhlong)
 eq "transcript BH2: the first turns, the last ones, and how many are missing" "$(bhsaid bhlong)|$(grep -E '^== [0-9]' <<<"$BHO")|$(tail -1 <<<"$BHO")" "t0,t1,t2,t3,t4,t286,t287,t288,t289,t290,t291,t292,t293,t294,t295,t296,t297,t298,t299|== 281 turns left out here|== end, read_up_to: $(bhlast bhlong)"
-if [ "${#BHO}" -lt 30000 ] && [ "${#BHO}" -gt 20000 ]; then ok "transcript BH2: under 30000 characters"; else ko "transcript BH2: ${#BHO} characters"; fi
+BHB=$(bhbytes bhlong); if [ "$BHB" -lt 30000 ] && [ "$BHB" -gt 20000 ]; then ok "transcript BH2: under 30000 bytes"; else ko "transcript BH2: $BHB bytes"; fi
+eq "transcript BH2: ... and the first line says which they are" "$(head -1 <<<"$BHO" | cut -d, -f1-2)" "== bhlong: 300 turns, the first 5 and the last 14"
 if has "$BHO" SECRET; then ko "transcript BH2: a command or its output is in it"; else ok "transcript BH2: no command and no output"; fi
 bhtr bhmany 2000 1; eq "transcript BH2: many short turns stay under the limit too" "$(bhv bhmany | wc -c | awk '{print ($1 > 20000 && $1 < 30000)}')" "1"
 bhtr bhshort 20 3000; eq "transcript BH2: 20 turns, the longest that the merge does not check, are all there, shortened" "$(bhv bhshort | head -1 | cut -d. -f1)|$(bhv bhshort | wc -c | awk '{print ($1 < 30000)}')" "== bhshort: 20 turns, all of them, the long ones shortened where it says [|1"
 bhtr bhfits 9 3000; eq "transcript BH2: what fits is not shortened, however long a turn is" "$(bhv bhfits | grep -c '\[\.\.\.\]')|$(bhv bhfits | grep '^\[20' | tr -dc x | wc -c | tr -d ' ')" "0|27000"
-bhtr bhlast 40 3000; eq "transcript BH2: the first and the last turn keep more than the others" "$(bhv bhlast | grep '^\[20' | sed 's/^.*[a-z]*: //' | awk '{print length($0)}' | sort -n | uniq -c | awk '{print $1}' | paste -sd, -)" "17,2"
+bhtr bhlast 40 3000; eq "transcript BH2: the first and the last turn keep more than the others" "$(bhv bhlast | grep '^\[20' | awk '{n[NR] = length($0) > 2500} END {for (i = 1; i <= NR; i++) if (n[i]) printf "%s ", (i == 1 ? "first" : i == NR ? "last" : i)}')" "first last "
+# the limit is in bytes: the same 20 turns in letters of three bytes; and what does not fit by little takes all the room there is
+bhtr bhcjk 20 3000; sedi 's/xxx/語/g' "$BHP/bhcjk.jsonl"; BHB=$(bhbytes bhcjk)
+eq "transcript BH2: letters of three bytes: all the turns, under the limit, none of them broken" "$(bhsaid bhcjk | tr ',' '\n' | wc -l | tr -d ' ')|$((BHB > 25000 && BHB < 30000))|$(bhv bhcjk | grep -c $'\xef\xbf\xbd')" "20|1|0"
+bhtr bhover 10 3000; BHB=$(bhbytes bhover); eq "transcript BH2: a little over what fits: shortened by that little" "$((BHB > 28000 && BHB < 30000))|$(bhv bhover | grep -c '\[\.\.\.\] x')" "1|10"
+bhtr bhone 1 40000; BHB=$(bhbytes bhone); eq "transcript BH2: one long turn takes all the room" "$((BHB > 28000 && BHB < 30000))" "1"
 # BH3: the last line of a live session, half written
 bhtr bhlive 30 5; printf '{"type":"user","timestamp":"2026-12-02T08:00:00Z","message":{"content":"half' >> "$BHP/bhlive.jsonl"
 eq "transcript BH3: a line cut short is one line less" "$(bhsaid bhlive | tr ',' '\n' | wc -l | tr -d ' ')|$(bhv bhlive | tail -1)|$(bhlast bhlive)" "30|== end, read_up_to: 2026-12-01T08:29:00.500Z|2026-12-01T08:29:00.500Z"

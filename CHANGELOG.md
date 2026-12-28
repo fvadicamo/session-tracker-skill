@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows
   The name passes the guard of `close --name`, and is the user's from then on: a later `/rename` changes the title alone. It also runs
   through `-u`, if the other node has this version. `hygiene` no longer takes for empty a record that has only tags or links.
 - `stk transcript <file>` prints what the user and the assistant said in a transcript, for whoever extracts its digest (#20): without tool
-  calls, their output, subagents and thinking. It stays under 30000 characters, where the Bash tool of Claude Code cuts an output: of a long
+  calls, their output, subagents and thinking. It stays under 30000 bytes, where the Bash tool of Claude Code cuts an output: of a long
   conversation it shortens the long turns, then leaves out the middle. The extraction prompts now read with it, and take `pilot_candidates` from the manifest. The lines of `scan` have two more fields, `n_turns` and `last_turn_at`.
 - The merge of a pass leaves out a digest that was made without the end of its conversation (#20). Such a digest looks like a good one, and a session
   left halfway went in as `done`. The digest now reports in `read_up_to` the time of the last turn that it was made from, and in a session of more than 20

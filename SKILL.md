@@ -114,8 +114,8 @@ ssh on `doctor_remotes` (default: `remote_aliases` and `known_nodes`). To try th
    merge reads it. For remote nodes: `stk -u <alias> scan`.
 3. **Extract** (LLM, in parallel):
    - **Readable nodes** (the driver's node and the nodes whose transcripts it can read): launch
-     **subagents** on the sessions in the manifest with the prompt `references/extraction-prompt.md`
-     (they read with `stk transcript <file>`), passing explicitly a small model (for example
+     **subagents** with the prompt `references/extraction-prompt.md` and, for each session, the four
+     fields of its manifest line that the prompt names, passing explicitly a small model (for example
      `model: sonnet`) and `effort: low`. Batch about 12 to 15 sessions per agent. Each agent
      returns one digest per session. The smaller model is deliberate: extraction is mechanical
      work on self-contained context (the agent reads the JSONL it is given, not the current

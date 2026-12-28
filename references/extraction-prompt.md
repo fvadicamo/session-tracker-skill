@@ -11,12 +11,12 @@ Prompt for the subagents that extract the digest from one or more Claude session
 
 ## Input
 
-A list of `{session_id, jsonl_path, pilot_candidates}`, the last from the line of the session in the manifest. For each one run `stk transcript <jsonl_path>` and read all it prints: what the user and the assistant said, in order, each turn after its time. **One session per command**: the output of two together is over the limit of the Bash tool, which cuts it.
+A list of `{session_id, node, jsonl_path, pilot_candidates}`, as they are in the line of the session in the manifest. For each one run `stk transcript <jsonl_path>` and read all it prints: what the user and the assistant said, in order, each turn after its time. **One session per command**: the output of two together is over the limit of the Bash tool, which cuts it.
 
 - The last line is `== end, read_up_to: <time>`. If you do not see it, the text was cut and you have not seen how the session ended: write the output to a scratch file and read that in parts, before you write the digest.
 - `read_up_to` in the digest is the time in that line, copied as it is. If you could not get to it, give the time of the last turn you did read: the session is extracted again, which is better than a wrong status. Never take it from anywhere else.
 - Of a long session it shortens the long turns, where it says `[...]`, and leaves out the middle, where it says how many turns. What you need from there is in the file: look for it when an open point or a decision depends on it.
-- A transcript of another node: `ssh <alias> stk transcript <path there>`. If that `stk` is older and does not have the command, copy the file here and read the copy.
+- A transcript of another node (`node` is not the one you are on): `ssh <node> stk transcript <jsonl_path>`. If that `stk` is older and does not have the command, copy the file here and read the copy.
 
 ## Output: one object per session
 
