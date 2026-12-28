@@ -18,6 +18,8 @@ The "global log" is the union of the `<node>/events.jsonl`: each node owns only 
 
 Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extracted`** (LLM, rewritten at every advance) · **`## user_notes`** (sacred, never touched by agents; the last section, so all that follows its heading is notes).
 
+A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand.
+
 ```yaml
 ---
 schema: v0

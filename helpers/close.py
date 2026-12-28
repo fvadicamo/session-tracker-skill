@@ -9,7 +9,6 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
-from datetime import datetime
 
 ap = argparse.ArgumentParser()
 ap.add_argument("md_path")
@@ -28,20 +27,6 @@ ap.add_argument("--last-activity-at", default="", dest="last_activity_at")  # tr
 a = ap.parse_args()
 
 
-def stringify_datetimes(d):
-    if isinstance(d, dict):
-        return {k: stringify_datetimes(v) for k, v in d.items()}
-    if isinstance(d, list):
-        return [stringify_datetimes(v) for v in d]
-    if isinstance(d, datetime):
-        # round-trip ISO 8601 with Z if UTC
-        s = d.isoformat()
-        if s.endswith("+00:00"):
-            s = s[:-6] + "Z"
-        return s
-    return d
-
-
 fm: dict = {}
 extracted = ""
 user_notes = ""
@@ -53,14 +38,10 @@ except TimeoutError as e:
     sys.exit(f"close.py: {e}")
 stkconfig.restore_record(a.md_path, a.node)
 if os.path.exists(a.md_path):
-    raw = open(a.md_path, encoding="utf-8").read()
-    parts = stkconfig.split_frontmatter(raw) or []   # delimiter LINES: a --- inside a value is data
-    parts = ["", parts[0], parts[1]] if parts else []
-    if len(parts) >= 3:
-        fm = yaml.safe_load(parts[1]) or {}
-        extracted, user_notes = stkconfig.split_body(parts[2])
-    else:
-        created = True
+    try:
+        fm, extracted, user_notes = stkconfig.read_record(a.md_path)
+    except ValueError as e:
+        sys.exit(f"close.py: {e}")
 else:
     created = True
 
@@ -125,8 +106,6 @@ if a.started_at:
     fm["started_at"] = a.started_at
 if a.last_activity_at:
     fm["last_activity_at"] = a.last_activity_at
-
-fm = stringify_datetimes(fm)
 
 if a.summary is not None:
     out_lines = []

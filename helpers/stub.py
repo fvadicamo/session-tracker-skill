@@ -38,14 +38,10 @@ except TimeoutError as e:
     sys.exit(f"stub.py: {e}")
 stkconfig.restore_record(a.md_path, a.node)
 if os.path.exists(a.md_path):
-    raw = open(a.md_path, encoding="utf-8").read()
-    parts = stkconfig.split_frontmatter(raw) or []   # delimiter LINES: a --- inside a value is data
-    parts = ["", parts[0], parts[1]] if parts else []
-    if len(parts) >= 3:
-        fm = yaml.safe_load(parts[1]) or {}
-        extracted, user_notes = stkconfig.split_body(parts[2])
-    else:
-        created = True
+    try:
+        fm, extracted, user_notes = stkconfig.read_record(a.md_path)
+    except ValueError as e:
+        sys.exit(f"stub.py: {e}")
 else:
     created = True
 

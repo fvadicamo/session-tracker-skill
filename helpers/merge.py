@@ -91,31 +91,6 @@ for sid in manifest:
     if fk and fk in indexed:
         children.setdefault(fk, []).append(sid)
 
-def read_existing(md_path):
-    """({frontmatter}, user_notes_text). ({}, '') if missing or malformed."""
-    if not os.path.exists(md_path):
-        return {}, ""
-    raw = open(md_path, encoding="utf-8").read()
-    # the delimiter is a LINE of three dashes: a `---` inside a value (a name, a note) is data
-    parts = stkconfig.split_frontmatter(raw) or []
-    parts = ["", parts[0], parts[1]] if parts else []  # same shape as before: [prefix, frontmatter, body]
-    if len(parts) < 3:
-        return {}, ""
-    try:
-        fm = yaml.safe_load(parts[1]) or {}
-    except Exception:
-        fm = {}
-    return fm, stkconfig.split_body(parts[2])[1]
-
-def stringify_datetimes(o):
-    if isinstance(o, dict): return {k: stringify_datetimes(v) for k, v in o.items()}
-    if isinstance(o, list): return [stringify_datetimes(v) for v in o]
-    if isinstance(o, datetime):
-        s = o.isoformat()
-        if s.endswith("+00:00"): s = s[:-6] + "Z"
-        return s
-    return o
-
 def ylist(items, indent="  "):
     if not items: return " []"
     return "\n" + "\n".join(f"{indent}- {stkconfig.one_line(x)}" for x in items)
@@ -123,6 +98,7 @@ def ylist(items, indent="  "):
 link_events = []
 written = []
 busy = None
+unreadable = 0
 for sid, dg in digests.items():
     m = manifest.get(sid)
     if not m:
@@ -137,7 +113,14 @@ for sid, dg in digests.items():
     except TimeoutError as e:
         busy = e; break
     stkconfig.restore_record(md_path, NODE)
-    existing_fm, existing_user_notes = read_existing(md_path)
+    existing_fm, existing_user_notes = {}, ""
+    if os.path.exists(md_path):
+        try:
+            existing_fm, _, existing_user_notes = stkconfig.read_record(md_path)
+        except ValueError as e:
+            print(f"merge.py: {e}", file=sys.stderr)
+            lock.close(); unreadable += 1
+            continue
 
     proposed = dg.get("proposed_status","unknown")
     openitems = dg.get("open") or []
@@ -252,7 +235,6 @@ for sid, dg in digests.items():
     if existing_fm.get("usage"):
         fm_out["usage"] = existing_fm["usage"]
 
-    fm_out = stringify_datetimes(fm_out)
     fm_yaml = yaml.safe_dump(fm_out, allow_unicode=True, sort_keys=False,
                              default_flow_style=None, width=1000)
 
@@ -285,3 +267,5 @@ for sid, st, rk, no, pl in written:
 print(f"-- {len(written)} records written, {len(link_events)} link events")
 if busy:
     sys.exit(f"merge.py: {sum(s in manifest for s in digests) - len(written)} records left out: {busy}")
+if unreadable:
+    sys.exit(f"merge.py: {unreadable} records left out, unreadable (see above)")

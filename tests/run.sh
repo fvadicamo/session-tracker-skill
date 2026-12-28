@@ -3189,6 +3189,40 @@ rm -f "$AN/repo/store"/index.jsonl.*.tmp; STK_TEST_FAIL=1 anidx 0; wait "$ANPID"
 anmut place bin/stk 's/^tmp = f"{out}.{os.getpid()}.tmp"$/tmp = out/'; anidx 1; ANO=$(ansee); wait "$ANPID"; unset ANSTK
 if [ "$ANO" != "an-i1 an-i2 an-i3 an-i4 " ]; then ok "mutation AN6: written in place, the reader sees part of it"; else ko "mutation AN6: $ANO"; fi
 
+echo "== AO: a damaged record is refused (issue 62) =="
+AO="$T/ao"; AOS="$AO/local/shard"; mkdir -p "$AO/claude/projects/-ao" "$AO/claude/sessions"
+AOENV(){ env -u CLAUDE_CODE_SESSION_ID -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_NAMING_POLICY=off STK_LOCAL="$AO/local" STK_CANON_PATH="$AO/canon" CLAUDE_DIR="$AO/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode "$@"; }
+ao(){ AOENV bash "${AOSTK:-$STK}" "$@" 2>&1; }
+# aomut <name> <file under the copy> <sed script>: the copy is used until `unset AOSTK`
+aomut(){ mkdir -p "$AO/m-$1/bin"; cp -R "$(cd "$H" && pwd)" "$AO/m-$1/helpers"; cp "$STK" "$AO/m-$1/bin/stk"; cp "$AO/m-$1/$2" "$AO/before"; sedi "$3" "$AO/m-$1/$2"
+    if cmp -s "$AO/before" "$AO/m-$1/$2"; then ko "mutation AO: sed $1 changed nothing"; fi; AOSTK="$AO/m-$1/bin/stk"; }
+aotr(){ printf '{"type":"user","cwd":"/ao","timestamp":"2026-12-01T08:00:00Z","uuid":"u1"%s}\n' "${2:-}" > "$AO/claude/projects/-ao/$1.jsonl"; }
+aomerge(){ local i; : > "$AO/local/manifest.jsonl"; : > "$AO/dg.jsonl"
+    for i in "$@"; do printf '{"session_id":"%s","encoded_project":"-ao","project":"ao","project_path":"/ao","last_activity_at":"2026-12-01T08:00:00Z","last_uuid":"u1","n_events":1}\n' "$i" >> "$AO/local/manifest.jsonl"
+        printf '{"session_id":"%s","goal":"the goal","summary":"s","open":[],"proposed_status":"active"}\n' "$i" >> "$AO/dg.jsonl"; done
+    AOENV $PY "$(dirname "${AOSTK:-$STK}")/../helpers/merge.py" "$AO/dg.jsonl" 2>&1; }
+# AO1: every writer that rewrites a record stops at one it cannot read: exit 1, its path said, not a byte changed
+aotr ao1; aotr ao2 ',"forkedFrom":{"sessionId":"ao1"}'; AOR="$AOS/-ao/ao1.md"
+aobad(){ mkdir -p "$AOS/-ao"; case "$2" in
+    open)     printf -- '---\nsession_id: %s\nstatus: done\n## extracted\nsummary: keep me\n\n## user_notes\n- keep me too\n' "$1";;
+    none)     printf -- '## extracted\nsummary: keep me\n\n## user_notes\n- keep me too\n---\na: 1\n---\n';;
+    conflict) printf -- '---\nsession_id: %s\n<<<<<<< HEAD\nstatus: done\n=======\nstatus: dropped\n>>>>>>> side\n---\n## extracted\nsummary: keep me\n\n## user_notes\n- keep me too\n' "$1";;
+    text)     printf -- '---\nkeep me\n---\n## user_notes\n- keep me too\n';;
+    date)     printf -- '---\nsession_id: %s\nstarted_at: 2026-13-45\n---\n## user_notes\n- keep me\n' "$1";;
+    bytes)    printf -- '---\nname: \xff\n---\n## user_notes\n- keep me\n';;
+    esac > "$AOS/-ao/$1.md"; cp "$AOS/-ao/$1.md" "$AO/bad"; }
+aorefused(){ local rc=0 o; o=$("${@:3}") || rc=$?; if [ "$rc" = 1 ] && has "$o" "$AOS/-ao/$2.md: unreadable record" && ! has "$o" Traceback && cmp -s "$AO/bad" "$AOS/-ao/$2.md"; then ok "damaged AO1: $1"; else ko "damaged AO1: $1: rc=$rc $o"; fi; }
+for i in open none conflict text bytes date; do aobad ao1 $i; aorefused "close refuses it ($i)" ao1 ao close --session ao1 --status dropped; done
+aobad ao1 open; aorefused "branch refuses it" ao1 ao branch --session ao1 --name x --child y
+aobad ao1 conflict; aorefused "merge refuses it" ao1 aomerge ao1
+aobad ao2 open; aorefused "branch --register refuses it" ao2 ao branch --register --session ao2
+eq "damaged AO1: no status change is logged for a close that did not happen" "$(grep -c ao1 "$AOS/events.jsonl" 2>/dev/null)" ""
+aotr ao3; AOO=$(aomerge ao2 ao3); eq "damaged AO1: merge goes on with the other records, and exits 1" "$?|$(grep -c '^goal: the goal$' "$AOS/-ao/ao3.md")|$(printf '%s\n' "$AOO" | grep -c 'merge.py: 1 records left out, unreadable')" "1|1|1"
+ao note --session ao2 --kind past "added" >/dev/null; eq "damaged AO1: a note is still added, below what is there" "$(grep -c 'keep me' "$AOS/-ao/ao2.md")|$(tail -1 "$AOS/-ao/ao2.md" | grep -c '): added  <')" "2|1"
+rm "$AOS/-ao/ao2.md" "$AOR"; ao close --session ao1 --status done >/dev/null; eq "damaged AO1: control, with no record close starts one" "$(fmget "$AOR" status)" "done"
+aomut read helpers/config.py 's/^        raise ValueError(f"{md_path}: unreadable.*$/        return {}, "", ""/'; aobad ao1 open; ao close --session ao1 --status done >/dev/null; unset AOSTK
+if cmp -s "$AO/bad" "$AOR"; then ko "mutation AO1: without the check the record is still whole"; else eq "mutation AO1: without the check close puts an empty record over the damaged one" "$(grep -c 'keep me' "$AOR")" "0"; fi
+
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
