@@ -921,6 +921,7 @@ fields = ["schema","session_id","node","project","project_path","git_branch","la
           "last_indexed_uuid","n_events","usage"]
 texts = ["session_id","node","project","project_path","git_branch","name","name_source","class",
          "status","status_source","dormancy_risk"]   # what the readers of the index take for text
+lists = ["tags","links","children","pilots","piloted_by"]   # ... and for a list
 def _enc(o):
     return o.isoformat() if hasattr(o, "isoformat") else str(o)
 def when(v):
@@ -985,9 +986,11 @@ for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
         # made only of digits is a number, and 007 is 7) goes back to what is written, and a record without
         # its node or its id takes them from its path
         odd = [k for k in texts if not isinstance(row.get(k), (str, type(None)))]
-        if odd:
+        single = [k for k in lists if not isinstance(row.get(k), (list, type(None)))]   # `tags: ops` is one tag
+        if odd or single:
             typed = yaml.load(parts[1], Loader=yaml.BaseLoader)
             row.update((k, str(typed.get(k, row[k]))) for k in odd)
+            row.update((k, [typed.get(k, row[k])]) for k in single)
         for k, v in zip(("node", "session_id"), (md.split(os.sep)[-3], os.path.basename(md)[:-3])):
             row[k] = row.get(k) or v
         json.dumps(row, ensure_ascii=False, default=_enc).encode()   # what cannot be written stops here, not at the end

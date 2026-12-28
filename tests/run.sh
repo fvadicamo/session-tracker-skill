@@ -3474,7 +3474,7 @@ aq aqnone-1 "## extracted\ngoal: g\n"; aqskip "no frontmatter" aqnone-1
 apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; eq "odd record AQ4: control, nothing is said about good records" "$(ap index)" "[stk] index.jsonl: 1 sessions -> $AP/canon/index.jsonl"
 aprec "$APC" -b aqgood-1 done user; printf -- '---\n42\n---\n' > "$APC/-b/aqgood-1.md"; rm "$AP/canon/index.jsonl"; ap index >/dev/null; eq "odd record AQ4: of two records of a session, the good one is the row" "$(aprow aqgood-1 '[.status,.duplicates]')" '["active",null]'
 for AQF in -0 -b; do rm -rf "$APC/-0" "$APC/-b"; mkdir "$APC/$AQF"; printf 'cut' > "$APC/$AQF/aqgood-1.md"; ap index >/dev/null; AQO=$(ap dashboard); eq "odd record AQ4: ... and the dashboard passes over the other ($AQF)" "$?|$(printf '%s\n' "$AQO" | grep -c aqgood-1)" "0|1"; done
-aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n  2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
+aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n- 2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
 aq aqhalf-1 "---\nsession_id: aqhalf-1\nname: \"\\\\ud83d\"\n$AQE"; aqskip "half a character" aqhalf-1
 # the whole way from the staging
 rm -rf "$APS" "$AP/canon" "$AP/local/base" "$AP/local/canon"; ap note --session 12345678 --allow-unknown --kind intent x >/dev/null; ap note --session aqgood-1 --allow-unknown --kind intent y >/dev/null; printf -- '---\n42\n---\n' > "$APS/_unindexed/aqnumb-1.md"
@@ -3544,6 +3544,17 @@ athyg; eq "hygiene AT1: a stub that is already gone does not stop it, the others
 eq "hygiene AT1: ... and it is reported, once" "$(printf '%s\n' "$ATO" | grep -A1 'at1.md' | tail -1)|$(printf '%s\n' "$ATO" | grep -c 'already removed')" "    already removed meanwhile|1"
 apmut athyg helpers/hygiene.py 's/^        except FileNotFoundError:.*$/        except ZeroDivisionError:/'; athyg; unset APSTK
 if [ "$ATR" -eq 1 ] && has "$ATO" FileNotFoundError && [ -e "$APS/-at/at3.md" ]; then ok "mutation AT1: without it the run ends there, with a traceback"; else ko "mutation AT1: rc=$ATR $ATO"; fi
+echo "== AU: a value that is not a list, in a field of lists (issue 70) =="
+# au <frontmatter lines>: the exit code of where for another folder, and the lists of that record in the index
+au(){ apix; aprec "$APC" -a augood active auto 'tags: [ops]'; aprec "$APC" -p auodd active auto "$1"; ap index >/dev/null; AUO=$(ap where --cwd /y --node testnode); AUR="$?|$(aprow auodd '[.tags,.links,.children,.pilots,.piloted_by]')"; }
+au 'tags: 5'; eq "odd list AU1: a number is one tag, and where answers for every folder" "$AUR" '0|[["5"],null,null,null,null]'
+au 'tags: ops'; eq "odd list AU1: a text is one tag, not its letters" "$AUR" '0|[["ops"],null,null,null,null]'
+au 'tags: 007'; eq "odd list AU1: ... as it is written" "$AUR" '0|[["007"],null,null,null,null]'
+au $'links: https://x/1\nchildren: {node: n, session_id: c}\npilots: 1\npiloted_by: true'; eq "odd list AU2: the same for the other lists" "$AUR" '0|[null,["https://x/1"],[{"node":"n","session_id":"c"}],["1"],["true"]]'
+au $'links:\n  2026-12-20: x'; eq "odd list AU2: ... and for a map with a date as a key, which up to 2.4.0 left the record out" "$AUR" '0|[null,[{"2026-12-20":"x"}],null,null,null]'
+au $'tags: [2026, a]\nlinks: []\nchildren:\npilots: null'; eq "odd list AU2: control, a list stays as it is, and so does no value" "$AUR" '0|[[2026,"a"],[],null,null,null]'
+apix; aprec "$APC" -a auodd done user 'tags: 5'; aprec "$APC" -b auodd active auto 'tags: [t]'; ap index >/dev/null; eq "odd list AU3: of two records of a session, the row has the tags of both" "$(aprow auodd .tags)" '["5","t"]'
+apmut aulist bin/stk 's/^        single = \[k for k in lists .*$/        single = []/'; au 'tags: 5'; unset APSTK; eq "mutation AU1: without it one record stops where for every folder" "$AUR|$(printf '%s' "$AUO" | grep -c "TypeError: 'int' object is not iterable")" "1|[5,null,null,null,null]|1"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

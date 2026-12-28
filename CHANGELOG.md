@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format follows
   branch"; the fork of a fork was linked to the first session instead of its own parent.
 - Two `hygiene --apply` at once no longer end one of them with a traceback (#64): a stub that the other run
   has already removed is reported as such, and the run goes on.
+- A record whose `tags`, `links`, `children`, `pilots` or `piloted_by` is not a list no longer stops `where` for
+  every folder (#70): `index` writes a list with that value, as it is in the file. `tags: ops` is the tag `ops`;
+  before, `where` read it as three tags of one letter. Run `stk index` once if `where` stops today.
 
 ## [2.4.0] - 2026-12-28
 
