@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
-## [Unreleased]
+## [2.4.0] - 2026-12-28
 
 ### Added
 
@@ -55,9 +55,8 @@ All notable changes to this project are documented here. The format follows
   (#16). `close`, `note`, `branch`, `merge`, the usage step of `publish` and `hygiene --apply` hold one
   lock, `<data_dir>/shard.lock`, from the read to the write; it needs no `flock` program, and a killed
   process releases it. If it does not come free in 10 seconds (`STK_LOCK_WAIT`) the command says so and
-  exits 1 without writing the record; `publish` goes on and leaves the usage to the next one. `sync pull`
-  does not take the lock. `merge` writes a record whole, no longer in place,
-  and `publish` leaves out the temporary file of a killed writer.
+  exits 1 without writing the record; `publish` goes on and leaves the usage to the next one. `merge`
+  writes a record whole, no longer in place, and `publish` leaves out the temporary file of a killed writer.
 - `index` replaces `index.jsonl` in one step, so `where` and `dashboard` never read half of it while
   another session reindexes, and an index that fails midway leaves the previous one (#17). Its mode and group stay.
 - `close`, `branch` and `merge` on a record whose frontmatter cannot be read (no closing `---`, a merge
