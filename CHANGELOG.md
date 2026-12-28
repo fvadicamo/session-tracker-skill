@@ -80,6 +80,11 @@ All notable changes to this project are documented here. The format follows
   `uv cache clean pyyaml`.
 - A record that takes its name from the title of the session, at `branch --register` or in a pass, no longer keeps the `wip-` in front
   of it, whatever the `naming_policy` (#29): that marker belongs to the title, and in the index one session had two spellings.
+- With `canon_mode=ssh` a `canon_path` with a space, or another character that a shell reads, works with every rsync (#82).
+  With the one of macOS, and with the versions before 3.2.4, `sync` and `publish` stopped with an error, after they had copied
+  into the local mirror the folder that has the name before the space, if there was one.
+  A path with an accent also reaches a host whose login shell is `dash` when `stk` runs with `LC_ALL=C`:
+  `sync pull` took that canon for a missing one and said "first round".
 
 ## [2.4.0] - 2026-12-28
 

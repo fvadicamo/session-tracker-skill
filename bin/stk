@@ -859,11 +859,18 @@ cmd_link() {
 # _rq <value>: quotes a value for the shell on the canon host (every piece of canon_path, the
 # lock and the commit message that goes into an ssh command string): a path with a space or
 # a `;` must reach the host as one word and never as a second command. A leading `~/` stays
-# bare, because it is the HOST's home that expands it.
-_rq() { if [[ "$1" == "~/"* ]]; then printf '~/%s' "$(printf %q "${1#"~/"}")"; else printf %q "$1"; fi; }
+# bare, because it is the HOST's home that expands it. The $'...' that %q gives for a byte it cannot print (an
+# accent, with LC_ALL=C) means nothing to dash, for one: that value goes between single quotes, which every shell reads.
+_rq() { if [[ "$1" == "~/"* ]]; then printf '~/%s' "$(_rq1 "${1#"~/"}")"; else _rq1 "$1"; fi; }
+_rq1() { local q; q=$(printf %q "$1"); [[ "$q" != "\$'"* ]] || q="'$(printf %s "$1" | LC_ALL=C sed "s/'/'\\\\''/g")'"; printf %s "$q"; }
+# _canon_remote <path>: <host>:<path> for rsync, quoted for the shell on the host like every other command.
+_canon_remote() { printf '%s:%s' "$STK_CANON_HOST" "$(_rq "$1")"; }
 # _rsync_or_die <what> <rsync args...>: a transfer that fails is an error, partial transfer
 # (exit 23/24) included; stderr stays visible because it says which failure it was.
-_rsync_or_die() { local what="$1"; shift; local rc=0; "$@" || rc=$?; [[ $rc -eq 0 ]] || die "$what failed (rsync exit $rc)"; }
+# The two variables: from 3.2.4 on rsync quotes a remote path by itself, and earlier with --protect-args, so ours
+# would be quoted twice; openrsync (macOS) and the older ones leave it to the host's shell. With them every rsync
+# does the latter ("works with old or new rsync versions", rsync(1), ADVANCED USAGE).
+_rsync_or_die() { local what="$1"; shift; local rc=0; RSYNC_OLD_ARGS=1 RSYNC_PROTECT_ARGS=0 "$@" || rc=$?; [[ $rc -eq 0 ]] || die "$what failed (rsync exit $rc)"; }
 # _canon_probe <path>: 0 = the path exists on the host, 1 = it does not (first round), 3 = an
 # ancestor exists but cannot be traversed (a permission problem, not a first round), other =
 # the host is unreachable; the caller decides. `test -e` alone says 1 in both of the first two
@@ -921,36 +928,37 @@ _sync_pull() {
     esac
     probe=0; _canon_probe "$STK_CANON_PATH/$node" || probe=$?
     case "$probe" in
-        0) _slice_fetch pull "$STK_CANON_HOST:$STK_CANON_PATH/$node/"
+        0) _slice_fetch pull "$(_canon_remote "$STK_CANON_PATH/$node/")"
            _slice_merge pull;;
         1) echo "[stk] pull: no slice for $node on the canon yet (first round for this node)";;
         3) die "pull: $STK_CANON_PATH/$node on $STK_CANON_HOST sits under a folder this account cannot traverse";;
         *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
     esac
     mkdir -p "$STK_LOCAL/canon"
-    _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$STK_CANON_HOST:$STK_CANON_PATH/" "$STK_LOCAL/canon/"
+    _rsync_or_die "pull: the mirror of the canon" rsync -a --delete --exclude='.git' --exclude='*.jsonl.*.tmp' "$(_canon_remote "$STK_CANON_PATH/")" "$STK_LOCAL/canon/"
     mkdir -p "$(dirname "$STK_NAMING_MAP")"
     # the map is optional on the canon: a missing one is not an error, a failed transfer is
     probe=0; _canon_probe "$STK_CANON_PATH/naming-map.yaml" || probe=$?
     case "$probe" in
-        0) _rsync_or_die "pull: naming-map.yaml" rsync -a "$STK_CANON_HOST:$STK_CANON_PATH/naming-map.yaml" "$STK_NAMING_MAP";;
+        0) _rsync_or_die "pull: naming-map.yaml" rsync -a "$(_canon_remote "$STK_CANON_PATH/naming-map.yaml")" "$STK_NAMING_MAP";;
         1) ;;
         3) die "pull: naming-map.yaml on $STK_CANON_HOST sits under a folder this account cannot traverse";;
         *) die "pull: $STK_CANON_HOST unreachable (ssh exit $probe)";;
     esac
 }
 _sync_publish() {
-    local canon="$STK_CANON_PATH/$node/" at=" (local)" out="$STK_LOCAL/outgoing"
+    local canon="$STK_CANON_PATH/$node/" at=" (local)" out="$STK_LOCAL/outgoing" to
+    to="$canon"
     if [[ "$STK_CANON_MODE" == local ]]; then mkdir -p "$canon"
     else
-        canon="$STK_CANON_HOST:$canon"; at=""
+        to=$(_canon_remote "$canon"); canon="$STK_CANON_HOST:$canon"; at=""
         ssh "$STK_CANON_HOST" "mkdir -p $(_rq "$STK_CANON_PATH/$node")"
     fi
-    _slice_fetch publish "$canon"
+    _slice_fetch publish "$to"
     rm -rf "$out"
     _slice_merge publish "$out"
     if [[ -d "$out" ]]; then   # -I: sent even if the canon's copy has the same size and the same second
-        _rsync_or_die "publish: the node's slice" rsync -aI "$out/" "$canon"
+        _rsync_or_die "publish: the node's slice" rsync -aI "$out/" "$to"
         # last: until the canon has it, it is not what the two copies share
         _rsync_or_die "publish: base/" rsync -aI --exclude=/events.jsonl "$out/" "$STK_LOCAL/base/"
         # and to the mirror: with a remote canon it is where a record that the staging lost comes back from

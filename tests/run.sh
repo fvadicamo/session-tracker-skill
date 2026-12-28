@@ -58,6 +58,11 @@ fmget(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split
 fmhas(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);sys.exit(0 if sys.argv[3] in (d.get(sys.argv[2]) or []) else 1)" "$1" "$2" "$3"; }
 fmget_forked(){ $PY -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]).read().split('---')[1]);f=d.get('forked_from') or {};print(f.get('session_id',''))" "$1"; }
 
+# canon_mode=ssh without a host: "${ONHOST[@]}" <command> runs it with an ssh that does what sshd does, joins its words and
+# gives them to a shell, here. rsync is the real one, on both sides
+mkdir -p "$T/onhost"; printf '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec sh -c "$*"\n' > "$T/onhost/ssh"; chmod +x "$T/onhost/ssh"
+ONHOST=(env PATH="$T/onhost:$PATH" STK_CANON_MODE=ssh STK_CANON_HOST=hubx)
+
 echo "== UV: the suite does not depend on the network once it has started (issue 78) =="
 # an index of ours, whose answers expire at once: it serves two packages until the cache has them, then it is gone.
 # One is empty, the other is the pure Python part of the real pyyaml, for the commands of stk (UV2)
@@ -2079,10 +2084,10 @@ printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" stk - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
-# fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
+# fake rsync: a host:path operand is read by a shell, as on the host, and mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
 cat > "$T/af-bin/rsync" <<EOF
 #!/usr/bin/env bash
-args=(); for a in "\$@"; do case "\$a" in down:*) printf 'rsync %s\n' "\$*" >> "$AFLOG"; exit 255;; *:/*) args+=("$T/af-host\${a#*:}");; *) args+=("\$a");; esac; done
+args=(); for a in "\$@"; do case "\$a" in down:*) printf 'rsync %s\n' "\$*" >> "$AFLOG"; exit 255;; *:/*) eval "a=\${a#*:}"; args+=("$T/af-host\$a");; *) args+=("\$a");; esac; done
 printf 'rsync %s\n' "\$*" >> "$AFLOG"
 exec "$REAL_RSYNC" "\${args[@]}"
 EOF
@@ -2115,6 +2120,25 @@ mkmut rq "" "" ""; sedi 's/^_rq() { .*$/_rq() { printf "%s" "$1"; }/' "$T/mut-rq
 if grep -q '^_rq() { printf "%s" "$1"; }$' "$T/mut-rq/bin/stk"; then ok "mutation AF1: the copy does not quote"; else ko "mutation AF1: sed did not change _rq"; fi
 : > "$AFLOG"; af env STK_CANON_MODE=ssh STK_CANON_HOST=hubx STK_CANON_PATH='/srv/a b; id' bash "$T/mut-rq/bin/stk" sync publish >/dev/null 2>&1
 if grep -qF 'mkdir -p /srv/a b; id/testnode' "$AFLOG"; then ok "mutation AF1: without quoting the host would receive a second command (AF1 measures the quoting)"; else ko "mutation AF1: the mutant still quotes: $(grep mkdir "$AFLOG")"; fi
+# the same with the real rsync (issue 82). Who quotes the path for the host's shell, rsync or its caller, depends on the version and on
+# two variables of rsync: with RSYNC_OLD_ARGS=1 a recent one leaves it to the shell, as openrsync (macOS) and the ones before 3.2.4 do.
+# af82 <variable> <stk> [<name>]: a publish, then the pull of another staging, on a canon whose name has a space and a `$`; next to it, a folder that has
+# the name before the space. -> exit codes|the record on the canon|the record and the map in the other staging|files of the folder in the mirrors
+af82(){ local r="$T/af82"; local q="$r/${3:-x can\$on}" a b
+  rm -rf "$r"; mkdir -p "$q/othernode" "$r/x/testnode"; printf 'contexts: {foo-repo: foo}\n' > "$q/naming-map.yaml"; touch "$r/x/other.txt" "$r/x/testnode/other.txt"
+  af82s(){ local d="$1"; shift; af "${ONHOST[@]}" "$AF82V" STK_LOCAL="$r/$d" STK_CANON_PATH="$q" bash "$AF82S" "$@" >/dev/null 2>&1; }
+  AF82V="$1"; AF82S="$2"; af82s one note --session "${AF}01" --allow-unknown --kind past "af82"; af82s one sync publish; a=$?; af82s two sync pull; b=$?
+  printf '%s,%s|%s|%s,%s|%s' "$a" "$b" "$(ls "$q"/testnode/*/ 2>/dev/null | grep -c md)" "$(ls "$r"/two/shard/*/ 2>/dev/null | grep -c md)" "$(ls "$r/two" | grep -c map)" "$(find "$r/one" "$r/two" -name other.txt | grep -q . && echo some || echo none)"; }
+for i in RSYNC_OLD_ARGS=1 RSYNC_OLD_ARGS=0 RSYNC_PROTECT_ARGS=1; do eq "quote AF1: publish and pull with a space in canon_path, $i in the environment" "$(af82 "$i" "$STK")" "0,0|1|1,1|none"; done
+eq "quote AF1: ... with a quote and an accent, LC_ALL=C and the sh of this host" "$(af82 LC_ALL=C "$STK" "it's caffè")" "0,0|1|1,1|none"
+mkmut rq1 "" "" ""; sedi 's/^_rq1() { .*$/_rq1() { printf %q "$1"; }/' "$T/mut-rq1/bin/stk"
+if [ "$(sh -c "printf %s \$'a'")" = a ]; then skip "mutation AF1: %q alone (sh reads \$'...' here)"; else ko1=$(af82 LC_ALL=C "$T/mut-rq1/bin/stk" "it's caffè"); if [ "$ko1" != "0,0|1|1,1|none" ]; then ok "mutation AF1: with %q alone the path does not reach such a shell"; else ko "mutation AF1: %q alone passes"; fi; fi
+mkmut rq82 "" "" ""; sedi 's/^_canon_remote() { .*$/_canon_remote() { printf "%s:%s" "$STK_CANON_HOST" "$1"; }/' "$T/mut-rq82/bin/stk"
+eq "mutation AF1: with the path as it is, an rsync that leaves it to the shell fails" "$(af82 RSYNC_OLD_ARGS=1 "$T/mut-rq82/bin/stk")" "1,1|0|0,0|some"
+mkmut env82 "" "" ""; sedi 's/ RSYNC_OLD_ARGS=1 RSYNC_PROTECT_ARGS=0 "$@"/ "$@"/' "$T/mut-env82/bin/stk"
+if rsync --help 2>&1 | grep -q -e --old-args; then
+    eq "mutation AF1: without the two variables an rsync that quotes by itself quotes twice" "$(af82 RSYNC_OLD_ARGS=0 "$T/mut-env82/bin/stk")" "1,1|0|0,0|none"
+else skip "mutation AF1: quoted twice (this rsync does not quote)"; fi
 # AF2: the -u alias is also the remote STK_NODE inside the command string: the slug lexicon keeps it one word
 : > "$AFLOG"; AFERR=$(af bash "$STK" -u 'alias; id' scan 2>&1 >/dev/null); AFRC=$?
 if [ "$AFRC" -ne 0 ] && has "$AFERR" "is not a node slug" && [ ! -s "$AFLOG" ]; then ok "alias AF2: -u with an alias outside the slug lexicon stops before any ssh"; else ko "alias AF2: rc=$AFRC $AFERR log=$(cat "$AFLOG")"; fi
