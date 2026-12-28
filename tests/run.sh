@@ -2342,7 +2342,7 @@ EOF
 $PY "$T/ah-mut/usage.py" --shard "$T/ah-mut/s" --projects "$T/ah/claude/projects" >/dev/null 2>&1; }
 ahm(){ local got; got=$(ahu "$2" "$T/ah-mut/s/-ah" "$3"); if [ -n "$got" ] && [ "$got" != "$4" ] && [ "$(ahu none "$T/ah-mut/s/-ah" .source)" = '"no-requests"' ]; then ok "mutation $1"; else ko "mutation $1: the mutant passes (got='$got')"; fi; }
 ahmut 'req[rid] = (' 'req[rid] = req.get(rid) or ('; ahm "AH1: keeping the first line changes the total" full '.by_model["model-a"].output' 87
-ahmut 'd.get("forkedFrom") or ' ''; ahm "AH2: without the forkedFrom rule the parent's calls are counted" fork '.by_model["model-a"].output' 8
+ahmut 'if d.get("forkedFrom"):' 'if False:'; ahm "AH2: without the forkedFrom rule the parent's calls are counted" fork '.by_model["model-a"].output' 8
 ahmut 'known = False' 'pass'; ahm "AH3: without the format check the counts are silently short" odd .source '"unknown-format"'
 ahmut 'after or early' 'early'; ahm "AH4: without the position check cost-state looks complete" after .cost_state.coverage '"partial"'
 ahmut 'after or early' 'after'; ahm "AH4: without the start check cost-state looks complete" early .cost_state.coverage '"partial"'
@@ -3612,6 +3612,56 @@ apmut awval bin/stk 's/^            \[\[ "$prev" =~ .* || return 0$/            
 apmut awask bin/stk '/^if _help_asked /d'; eq "mutation AW1: without the question the config stops the help" "$(awh index --help | grep -c 'regenerates')" "0"
 apmut awcls bin/stk 's/ || \[\[ \$? -ne 1 \]\]; }; then exit 0/; }; then exit 0/'; eq "mutation AW1: without the look at the status it goes on" "$(awcl | grep -c '^0$')" "0"
 apmut awidx bin/stk "/|| die \"index: unknown argument/d"; rm -rf "$AP/canon"; ap index --bogus >/dev/null; eq "mutation AW3: without the check a typo writes the index" "$(ls "$AP/canon")" "index.jsonl"; unset APSTK
+echo "== AX: a forked session does not count the calls of its parent (issue 68) =="
+AXP="$T/ax/projects"; AXS="$T/ax/shard/-x"
+# axfix: the transcripts, with ahl and ahc of AH, and a record of each. The copied calls are of 08:00, the others of 10:00
+axder(){ printf '{"type":"derived-from","sessionId":"%s","sessions":[{"id":"%s","via":"compact"},{"id":"%s","via":"%s"}]}\n' "$1" "$2" "$2" "$3"; }
+axold(){ ahl "$1" 100 "${2:-}" 2026-12-01T08:00:00.000Z; }
+axfix(){ rm -rf "$T/ax"; mkdir -p "$AXP/-a" "$AXP/-b" "$AXS"; local m='{"forkedFrom":{"sessionId":"axpar"}}' s='{"sessionId":"axpar"}'
+    mkdir -p "$AXP/-a/axpar/subagents" "$AXP/-b/axbra/subagents"
+    { axold r1; ahl r3 30; } > "$AXP/-a/axpar.jsonl"; axold s1 "$s" > "$AXP/-a/axpar/subagents/agent-1.jsonl"
+    { axder axfor axpar fork; axold r1; ahl r2 7; ahc 1000 1796112000000; } > "$AXP/-b/axfor.jsonl"                     # cost from 08:00, the start of the parent
+    { axder axnew axpar fork; axold r1; ahl r2 7; ahc 1000; } > "$AXP/-b/axnew.jsonl"                                   # cost from 09:00, its own
+    { axder axgon axlost fork; axold r1; ahl r2 7; ahc 1000 1796112000000; } > "$AXP/-b/axgon.jsonl"                    # the parent has no transcript any more
+    { axold r1 "$m"; ahl r2 7; ahc 1000; } > "$AXP/-b/axbra.jsonl"; axold s1 "$s" > "$AXP/-b/axbra/subagents/agent-1.jsonl"; ahl s2 5 '{"sessionId":"axbra"}' > "$AXP/-b/axbra/subagents/agent-2.jsonl"
+    { axder axgra axbra fork; axold r1 "$m"; ahl r2 7; ahl r4 9; } > "$AXP/-b/axgra.jsonl"                              # the fork of a fork: the mark names the first one
+    { axder axnon axpar fork; axold r1; } > "$AXP/-b/axnon.jsonl"                                                       # no call of its own
+    { axder axsub axpar subprocess; axold r1; printf '{"type":"user","message":{"content":"a \\"forkedFrom\\":{ in a text"}}\n'; } > "$AXP/-b/axsub.jsonl"   # started by another session: not a fork
+    for f in "$AXP"/*/*.jsonl; do f=$(basename "$f" .jsonl); printf -- '---\nsession_id: %s\nstatus: done\n---\n## extracted\n\n## user_notes\n' "$f" > "$AXS/$f.md"; done; }
+axrun(){ $PY "${1:-$H}/usage.py" --shard "$T/ax/shard" --projects "$AXP" 2>&1; }
+axu(){ ahu "$1" "$AXS" '[.source,.parent_calls,.by_model["model-a"].output,.subagents.output,.cost_state.coverage]'; }
+axfix; AXO=$(axrun)
+eq "fork usage AX1: --fork-session: the calls that the parent has too are left out" "$(axu axnew)" '["transcript","excluded",7,null,"complete"]'
+eq "fork usage AX1: ... and a cost that goes on from the one of the parent says so" "$(axu axfor)" '["transcript","excluded",7,null,"includes-parent"]'
+eq "fork usage AX2: without the transcript of the parent the counts say that they hold its calls" "$(axu axgon)" '["transcript","included",107,null,"includes-parent"]'
+eq "fork usage AX3: /branch: the copied subagent files are left out too" "$(axu axbra)" '["transcript","excluded",12,5,"complete"]'
+eq "fork usage AX4: the fork of a fork leaves out the calls of both" "$(axu axgra)" '["transcript","excluded",9,null,"absent"]'
+eq "fork usage AX5: a fork without a call of its own" "$(axu axnon)" '["no-requests","excluded",null,null,"absent"]'
+eq "fork usage AX6: control, the parent and a session that another one started" "$(axu axpar)$(axu axsub)" '["transcript",null,230,100,"absent"]["transcript",null,100,null,"absent"]'
+# a record measured before: with counts, after the last write of the transcript, and without the new field
+axbefore(){ local f; for f in "$AXS"/*.md; do printf -- '---\nsession_id: x\nstatus: done\nusage:\n  source: transcript\n  by_model:\n    model-a: {input: 1, output: 555, cache_read: 3, cache_write: 4}\n  cost_state: {coverage: absent}\n  measured_at: "2030-01-01T00:00:00Z"\n---\n## extracted\n\n## user_notes\n' > "$f"; done; }
+axout(){ local s; for s in axnew axbra axnon axpar axsub; do ahu $s "$AXS" '.by_model["model-a"].output'; done | paste -sd' ' -; }
+axbefore; AXO=$(axrun); eq "fork usage AX7: a fork measured by an older version is measured again, the others are not" "$(axout)" "7 12 null 555 555"
+eq "fork usage AX7: ... once" "$(printf '%s' "$AXO" | grep -c ' 6 records updated')|$(axrun)" "1|[stk] usage: 0 records updated"
+rm "$AXP/-a/axpar.jsonl"; printf '{"type":"user"}\n' >> "$AXP/-b/axnew.jsonl"; touch -t 203101010000 "$AXP/-b/axnew.jsonl"; axrun >/dev/null; eq "fork usage AX2: ... also when that transcript goes away later" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output,.cost_state.coverage]')" '["included",107,"partial"]'
+# a fork whose transcript is cut after the measure, or is of a format not known, measured now or before
+axcut(){ { axder "$1" axpar fork; printf '%s\n' "${2:-}"; } > "$AXP/-b/$1.jsonl"; touch -t 203101010000 "$AXP/-b/$1.jsonl"; }
+AXK='{"type":"assistant","requestId":"r9","message":{"model":"model-a"}}'
+axfix; axrun >/dev/null; axcut axnew; AXO=$(axrun); eq "fork usage AX8: counts that are its own outlive its transcript, and it says so" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output]')|$(printf '%s' "$AXO" | grep -c 'earlier token counts kept')" '["excluded",7]|1'
+axfix; axbefore; axcut axnew "$AXK"; axrun >/dev/null; eq "fork usage AX8: counts of before that cannot be measured again may hold the calls of the parent" "$(ahu axnew "$AXS" '[.source,.parent_calls,.by_model["model-a"].output]')" '["transcript","included",555]'
+# axmut <name> <python text> <replacement>: a copy of the helpers with that change, run on a new set
+axmut(){ rm -rf "$T/axm"; mkdir "$T/axm"; cp "$H"/*.py "$T/axm/"; python3 - "$T/axm/usage.py" "$1" "$2" <<'EOF'
+import sys; p, old, new = sys.argv[1:]; s = open(p).read(); assert s.count(old) == 1, f"{old}: {s.count(old)}"; open(p, "w").write(s.replace(old, new))
+EOF
+    if cmp -s "$H/usage.py" "$T/axm/usage.py"; then ko "mutation AX: '$1' changed nothing"; fi
+    axfix; [ -z "${3:-}" ] || axbefore; axrun "$T/axm" >/dev/null; }
+axmut 'if parent and parent not in marked:' 'if False:'; eq "mutation AX1: without the look at the parent its calls count" "$(axu axnew | jq -c '.[2]')|$(axu axpar | jq -c '.[2]')" "107|230"
+axmut 'if p != path and (d.get("sessionId") or sid) != sid:' 'if False:'; eq "mutation AX3: without the look at the session of the line the parent's subagents count" "$(axu axbra | jq -c '.[2]')|$(axu axnew | jq -c '.[2]')" "112|7"
+axmut 'any(epoch(t) >= start for t in copied if t)' 'False'; eq "mutation AX1: without the dates of the copies the cost looks complete" "$(axu axfor | jq -c '.[4]')|$(axu axnew | jq -c '.[4]')" '"complete"|"complete"'
+axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: without it the counts lie in silence" "$(axu axgon | jq -c '.[1:3]')" '["excluded",107]'
+axmut ' or ("parent_calls" not in usage and is_fork(path))' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
+axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
+axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

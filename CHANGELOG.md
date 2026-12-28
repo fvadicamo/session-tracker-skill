@@ -45,6 +45,11 @@ All notable changes to this project are documented here. The format follows
   the hook and from `where` (#69): at every start the hook asked again for the intent of a session that has one.
   The next event is no longer written on the end of that line, where it was lost. The merge of a pass goes on too when
   the cut is inside a character. On a log of 17,000 lines the hook takes 20 ms instead of 55.
+- The `usage` of a session born from a fork no longer holds the calls of its parent, which a sum counted twice (#68):
+  all of them after `--fork-session`, those of the subagents after `/branch`. The new field `parent_calls` says
+  `excluded`, or `included` when the parent has no transcript any more and its calls cannot be told apart. The cost
+  that Claude Code carries over from the parent after `--fork-session` has `coverage: includes-parent`, no longer
+  `complete`. The next `stk publish` corrects the records already written, if their transcript is still there.
 
 ## [2.4.0] - 2026-12-28
 
