@@ -20,7 +20,7 @@ Three layers: **frontmatter** (metadata+computed, driver-managed) · **`## extra
 
 A session has one record, `<encoded-project-path>` is the folder it was first written in, and it stays there. Claude Code moves the transcript to another project folder when the session changes directory (into a git worktree, for one): `note`, `close`, `branch` and the merge of a pass go on writing in the record there is, and a pass updates its `project` and `project_path` (in a worktree under `.claude/worktrees/` of the same repo, `project` stays the repo's). A note written before the session has a transcript starts the record under `_unindexed/`, and there it stays. Up to 2.3.0 such a session got a second record; for those, `close` and `branch` write in all of them, and "Two records for one session" in `rehome.md` says how to go back to one.
 
-A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand.
+A record whose frontmatter cannot be read (no closing `---`, a merge conflict, invalid YAML) is never replaced: `close`, `branch` and the merge of a pass exit 1, name its path and leave it as it is, to be repaired by hand. `index` leaves it out, names it on stderr and goes on (exit 0): the session is not in the queries until then. The same for a record without frontmatter or whose frontmatter is not a list of `key: value` lines.
 
 ```yaml
 ---

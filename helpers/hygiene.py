@@ -81,5 +81,7 @@ for md in sorted(empties):
                     os.remove(md)
                 else:
                     print("    kept: written meanwhile")
+        except FileNotFoundError:   # another run got there first: what this one wanted is done
+            print("    already removed meanwhile")
         except TimeoutError as e:
             sys.exit(f"hygiene.py: {e}")

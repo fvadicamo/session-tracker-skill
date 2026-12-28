@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # stk branch --register helper: writes/updates the STUB of a child session
 # just born from /branch (or /fork, /rewind). Sets `forked_from` (authoritative
-# edge, derived by the dispatcher from the FIELD forkedFrom of the JSONL) + `name`
+# edge, derived by the dispatcher from the fields of the JSONL) + `name`
 # (auto, from the custom-title), leaving status=auto so the next pass
 # refines the record. yaml-safe upsert: `## user_notes` and `## extracted`
 # preserved byte for byte, user overrides (name_source=user) untouched.

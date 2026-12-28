@@ -962,7 +962,7 @@ echo "== AA: node config (zero-config, file, precedence, canon_mode, canon_git, 
 # is measured on the log and not on a string in the output.
 FAKEBIN="$T/fakebin"; SSHLOG="$T/ssh.log"; mkdir -p "$FAKEBIN"; : > "$SSHLOG"
 REAL_RSYNC=$(command -v rsync)
-printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
+printf '#!/usr/bin/env bash\nprintf "ssh %%s\\n" "$*" >> "%s"\ncase "$*" in *" python - "*) cat > /dev/null;; esac   # as the real one reads the script of index\nexit 0\n' "$SSHLOG" > "$FAKEBIN/ssh"
 printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *:*) printf "rsync %%s\\n" "$*" >> "%s"; exit 0;; esac; done\nexec "%s" "$@"\n' "$SSHLOG" "$REAL_RSYNC" > "$FAKEBIN/rsync"
 chmod +x "$FAKEBIN/ssh" "$FAKEBIN/rsync"
 PATH="$FAKEBIN:$PATH" ssh canary-host true
@@ -1923,7 +1923,7 @@ host=""; cmd=""; skip=0
 for a in "\$@"; do if [ "\$skip" = 1 ]; then skip=0; continue; fi; case "\$a" in -o) skip=1;; *) if [ -z "\$host" ]; then host="\$a"; else cmd="\$a"; fi;; esac; done
 printf 'ssh %s %s\n' "\$host" "\$cmd" >> "$AFLOG"
 [ "\$host" = down ] && exit 255
-case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; esac
+case "\$cmd" in "p="*|"test -e "*) cmd=\${cmd//\/srv\//$T\/af-host\/srv\/}; sh -c "\$cmd"; exit \$?;; *" python - "*) cat > /dev/null;; esac   # the script of index comes on stdin: a real host reads it
 exit 0
 EOF
 # fake rsync: a host:path operand is mapped to $T/af-host<path> (host `down`: 255), then the real rsync runs, so partial transfers keep their exit code
@@ -2042,7 +2042,7 @@ AFOUT=$(printf '{"session_id":"%s","source":"resume","cwd":"/x/foo-repo"}' "$AFH
 if has "$AFOUT" "stk branch --register --current" && ! has "$AFOUT" "/rename" && grep -q "	resume	inject:resume:branch-only$" "$T/af-local/hook.log"; then ok "hook AF8: with an intent, resume injects the branch clause alone and logs it"; else ko "hook AF8: resume with intent: [$AFOUT] $(tail -1 "$T/af-local/hook.log")"; fi
 AFOUT=$(printf '{"session_id":"%s","source":"startup","cwd":"/x/foo-repo"}' "$AFH" | af bash "$STK" hook 2>/dev/null)
 if [ -z "$AFOUT" ] && grep -q "	startup	skip:intent-exists$" "$T/af-local/hook.log"; then ok "hook AF8: control, with an intent at startup nothing is injected"; else ko "hook AF8: startup with intent: [$AFOUT]"; fi
-mkmut hook "" "" ""; sedi '/the intent is there, but a session resumed/,/^        fi$/d' "$T/mut-hook/bin/stk"
+mkmut hook "" "" ""; sedi '/the intent is there, but a session born/,/^        fi$/d' "$T/mut-hook/bin/stk"
 AFOUT=$(printf '{"session_id":"%s","source":"resume","cwd":"/x/foo-repo"}' "$AFH" | af bash "$T/mut-hook/bin/stk" hook 2>/dev/null)
 if ! grep -q 'branch-only' "$T/mut-hook/bin/stk" && [ -z "$AFOUT" ]; then ok "mutation AF8: without the clause resume with an intent injects nothing (AF8 measures the clause)"; else ko "mutation AF8: $AFOUT"; fi
 # AF9: a push that failed is retried by the next publish even without new changes
@@ -2445,7 +2445,7 @@ eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2
 # (they sort last, with the undated ones: 2 dated rows, 23 of the others, so some are shown and some cut)
 for i in {1..20}; do printf -- '---\nsession_id: bad%s\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/bad$i.md"; done
 ai6
-eq "query AI6: wrong types are printed and the notice survives" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" '["a","b"] 99999999|1|0'
+eq "query AI6: wrong types are printed and the notice survives (a name that is not a text is one in the index)" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" "['a', 'b'] 99999999|1|0"
 AIM=${AIQ//| tostring/}; ai6 "$AIM"
 eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
@@ -2953,7 +2953,7 @@ almut close helpers/close.py '/^    if a.last_activity_at:$/{N;d;}'; altr al7 20
 eq "mutation AL1: without the write in close the record has no last date" "$(aldates al7)" "2026-12-16T08:00:00.000Z "
 almut stub helpers/stub.py '/^if a.last_activity_at:$/{N;d;}'; rm "$ALS/-al/al5.md"; al branch --register --session al5 >/dev/null
 eq "mutation AL1: ... nor in the stub of a branch" "$(aldates al5)" "2026-12-14T10:00:00.000Z "
-almut tol bin/stk 's/jq -Rrn .reduce (inputs | fromjson? | objects)/jq -rn '"'"'reduce inputs/'; printf '{"type":"assist' >> "$ALP/al7.jsonl"; rm "$ALS/-al/al7.md"; al note --session al7 --kind past x >/dev/null
+almut tol bin/stk 's/span=$(jq -Rrn \(.*\)reduce (inputs | fromjson? | objects)/span=$(jq -rn \1reduce inputs/'; printf '{"type":"assist' >> "$ALP/al7.jsonl"; rm "$ALS/-al/al7.md"; al note --session al7 --kind past x >/dev/null
 eq "mutation AL1: read as one JSON stream the half-written line loses the folder" "$(grep -c '^project_path: "/al"' "$ALS/-al/al7.md")" "0"
 rm -rf "$AL/canon"; mkdir -p "$AL/canon/other/-p"; alrec other noted 'status: done'; alev other noted note 2026-11-02T10:00:00Z; alev other noted status_change 2026-11-20T10:00:00Z
 alrec other resumed $'status: active\nlast_activity_at: "2026-11-10T10:00:00.000Z"'; alev other resumed note 2026-11-12T10:00:00Z
@@ -3155,12 +3155,13 @@ STK_LOCK_WAIT=0.2 an note --session an8 --kind past late >/dev/null; eq "lock AN
 # what a writer killed before its rename leaves behind stays out of the canon
 : > "$ANS/-an/.an8.md.Ab12Cd.tmp"; an publish >/dev/null; eq "publish AN5: the temporary file of a killed writer is not published, the record is" "$(ls -A "$AN/canon/testnode/-an" | grep 'an8')" "an8.md"
 # AN6: who reads the index during a reindex sees it whole. The fake uv puts a pause in front of the script of
-# the index: at its second row it writes its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
+# the index: at the second row it writes, it puts its pid in $AN/ready and stops for a while (STK_TEST_PAUSE seconds)
 rm -rf "$AN/local" "$AN/canon" "$AN/repo"; mkdir -p "$AN/bin" "$AN/repo/store"; for i in 1 2 3; do an note --session "an-i$i" --allow-unknown --kind past x >/dev/null; done
 cat > "$AN/pause.py" <<EOF
 import json, os, time
 real, calls = json.dumps, []
 def dumps(*a, **k):
+    if getattr(globals().get("fh"), "mode", "") != "w": return real(*a, **k)   # index tries each row while it reads
     calls.append(1)
     if len(calls) == 2:
         with open("$AN/ready.tmp", "w") as fh: fh.write(str(os.getpid()))
@@ -3450,6 +3451,99 @@ apmut one bin/stk 's/^    records.setdefault((md.split(os.sep)\[-3\], os.path.ba
 apix; aprec "$APC" -a ap24 unknown auto; aprec "$APC" -b ap24 done user; ap index >/dev/null; eq "mutation AP5: a row per record shows a closed session among the open ones" "$(aprow ap24 .status | LC_ALL=C sort | paste -sd, -)" '"done","unknown"'
 apmut rule bin/stk 's/^    found.sort(key=lambda r: (r\[1\].get("status_source") == "user", .*$/    found.sort(key=lambda r: (/'; aprec "$APC" -a ap24 unknown auto 'last_activity_at: "2026-12-05T08:00:00Z"'; ap index >/dev/null; eq "mutation AP5: by date alone the close is hidden" "$(aprow ap24 .status)" '"unknown"'
 apmut path5 bin/stk '/^        row\["duplicates"\] = rel\[1:\]$/d'; ap index >/dev/null; unset APSTK; eq "mutation AP5: without the field the other record is not found from the index" "$(aprow ap24 .duplicates)" "null"
+echo "== AQ: a record out of the ordinary does not stop index, publish or the dashboards (issue 53) =="
+# aq <sid> <frontmatter> [body]: that record next to a good one -> the exit codes of index, dashboard and triage, and
+# in how many of the two views each record is. What index said is in AQO, the views in AQV
+aq(){ local r="" v; apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; printf -- "$2" > "$APC/-a/$1.md"; AQV=""; AQG=0; AQB=0
+    AQO=$(ap index); r=$?; for v in "" --triage; do AQV=$(ap dashboard $v); r="$r $?"; if has "$AQV" aqgood-1; then AQG=$((AQG+1)); fi; if has "$AQV" "${1:0:8}"; then AQB=$((AQB+1)); fi; done; AQR="$r|$AQG $AQB"; }
+AQE=$'---\n## extracted\n\n## user_notes\n'
+aq 12345678 "---\nsession_id: 12345678\nnode: testnode\nstatus: active\n$AQE"; eq "odd record AQ1: an id made only of digits" "$AQR|$(aprow 12345678 '.session_id|type')" '0 0 0|2 2|"string"'
+aq 00000017 "---\nsession_id: 00000017\nnode: testnode\nstatus: active\n$AQE"; eq "odd record AQ1: ... that YAML reads as octal is still the one of the file" "$AQR|$(jq -r .session_id "$AP/canon/index.jsonl" | LC_ALL=C sort | paste -sd, -)" '0 0 0|2 2|00000017,aqgood-1'
+aq aqname-1 "---\nsession_id: aqname-1\nnode: testnode\nname: 0042\nstatus: active\n$AQE"; eq "odd record AQ2: a name made only of digits stays as it is written" "$AQR|$(aprow aqname-1 .name)" '0 0 0|2 2|"0042"'
+aq aqproj-1 "---\nsession_id: aqproj-1\nnode: testnode\nproject: 2026\nstatus: active\n$AQE"; eq "odd record AQ2: the same for the project, which triage shows without a name" "$AQR|$(aprow aqproj-1 .project)" '0 0 0|2 2|"2026"'
+aq aqnode-1 "---\nsession_id: aqnode-1\nstatus: active\n$AQE"; eq "odd record AQ3: no node, it comes from the path" "$AQR|$(aprow aqnode-1 .node)" '0 0 0|2 2|"testnode"'
+aq aqnoid-1 "---\nnode:\nsession_id: null\nstatus: active\n$AQE"; eq "odd record AQ3: neither node nor id" "$AQR|$(aprow aqnoid-1 '[.node,.session_id]')" '0 0 0|2 2|["testnode","aqnoid-1"]'
+aqskip(){ eq "odd record AQ4: $1: left out, and the rest is there" "$AQR|$(jq -r .session_id "$AP/canon/index.jsonl")" '0 0 0|2 0|aqgood-1'
+    if has "$AQO" "skip $APC/-a/$2.md: "; then ok "odd record AQ4: ... and it is named"; else ko "odd record AQ4: $1 not named: $AQO"; fi; }
+aq aqtext-1 "---\nonly a text\n$AQE"; aqskip "the frontmatter is a text" aqtext-1
+aq aqnumb-1 "---\n42\n$AQE"; aqskip "the frontmatter is a number" aqnumb-1
+aq aqlist-1 "---\n- a\n- b\n$AQE"; aqskip "the frontmatter is a list" aqlist-1
+aq aqvoid-1 "---\n$AQE"; aqskip "the frontmatter is empty" aqvoid-1
+aq aqopen-1 "---\nsession_id: aqopen-1\nnode: testnode\nstatus: active\n"; aqskip "no closing line" aqopen-1
+aq aqnone-1 "## extracted\ngoal: g\n"; aqskip "no frontmatter" aqnone-1
+apix; aprec "$APC" -a aqgood-1 active auto 'name: good'; eq "odd record AQ4: control, nothing is said about good records" "$(ap index)" "[stk] index.jsonl: 1 sessions -> $AP/canon/index.jsonl"
+aprec "$APC" -b aqgood-1 done user; printf -- '---\n42\n---\n' > "$APC/-b/aqgood-1.md"; rm "$AP/canon/index.jsonl"; ap index >/dev/null; eq "odd record AQ4: of two records of a session, the good one is the row" "$(aprow aqgood-1 '[.status,.duplicates]')" '["active",null]'
+for AQF in -0 -b; do rm -rf "$APC/-0" "$APC/-b"; mkdir "$APC/$AQF"; printf 'cut' > "$APC/$AQF/aqgood-1.md"; ap index >/dev/null; AQO=$(ap dashboard); eq "odd record AQ4: ... and the dashboard passes over the other ($AQF)" "$?|$(printf '%s\n' "$AQO" | grep -c aqgood-1)" "0|1"; done
+aq aqdate-1 "---\nsession_id: aqdate-1\nlinks:\n  2026-12-20: x\n$AQE"; aqskip "a date as a key, which JSON does not have" aqdate-1
+aq aqhalf-1 "---\nsession_id: aqhalf-1\nname: \"\\\\ud83d\"\n$AQE"; aqskip "half a character" aqhalf-1
+# the whole way from the staging
+rm -rf "$APS" "$AP/canon" "$AP/local/base" "$AP/local/canon"; ap note --session 12345678 --allow-unknown --kind intent x >/dev/null; ap note --session aqgood-1 --allow-unknown --kind intent y >/dev/null; printf -- '---\n42\n---\n' > "$APS/_unindexed/aqnumb-1.md"
+eq "odd record AQ5: note writes an id made only of digits as a text" "$($PY -c "import sys,yaml;print(type(yaml.safe_load(open(sys.argv[1]).read().split('---')[1])['session_id']).__name__)" "$APS/_unindexed/12345678.md")" "str"
+AQO=$(ap publish); eq "odd record AQ5: publish goes on" "$?|$(jq -r .session_id "$AP/canon/index.jsonl" | LC_ALL=C sort | paste -sd, -)" "0|12345678,aqgood-1"
+if has "$AQO" "aqnumb-1.md: the frontmatter is not"; then ok "odd record AQ5: ... and names the damaged one"; else ko "odd record AQ5: $AQO"; fi
+apmut aqtext bin/stk 's/^        odd = \[k for k in texts .*$/        odd = []/'; aq aqname-1 "---\nsession_id: aqname-1\nnode: testnode\nname: 0042\nstatus: active\n$AQE"; eq "mutation AQ2: a number in the index stops both views" "${AQR%%|*}" "0 1 1"
+apmut aqpath bin/stk 's/^            row\[k\] = row.get(k) or v$/            pass/'; aq aqnode-1 "---\nsession_id: aqnode-1\nstatus: active\n$AQE"; eq "mutation AQ3: without the node of the path the dashboard stops" "${AQR%%|*}" "0 1 0"
+apmut aqdict bin/stk 's/^        if not isinstance(data, dict):$/        if False:/'; aq aqnumb-1 "---\n42\n$AQE"; unset APSTK; eq "mutation AQ4: without the check a number still does not stop index, but the reason is lost" "$(printf '%s' "$AQO" | grep -c 'not a list of')" "0"
+echo "== AR: a transcript with a line cut short is read all the same (issue 58) =="
+# arcut <sid> <where: end|middle>: a transcript of three lines and one that a write left half done
+arcut(){ local f="$AP/claude/projects/-x-repo/$1.jsonl"; mkdir -p "$AP/claude/projects/-x-repo"
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T10:00:00Z","uuid":"u1","forkedFrom":{"sessionId":"arparent"}}\n{"type":"custom-title","customTitle":"cut-title"}\n' > "$f"
+    if [ "$2" = middle ]; then printf '{"type":"assist\n' >> "$f"; fi
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T11:00:00Z","uuid":"u2"}\n' >> "$f"
+    if [ "$2" = end ]; then printf '{"type":"assist' >> "$f"; fi; }
+arrow(){ jq -c --arg s "$1" 'select(.session_id==$s)|[.last_uuid,.started_at,.last_activity_at,.forked_from,.custom_title,.n_events,.project_path]'; }
+rm -rf "$APS" "$AP/canon" "$AP/claude/projects"; arcut arend end; arcut armid middle; arcut arwhole none
+ARW='["u2","2026-12-20T10:00:00Z","2026-12-20T11:00:00Z","arparent","cut-title",3,"/x/repo"]'; ARO=$(ap scan --all); ARC=$?
+eq "cut line AR1: control, a whole transcript" "$ARC|$(printf '%s\n' "$ARO" | arrow arwhole)" "0|$ARW"
+eq "cut line AR1: scan has the session whose last line is half written" "$(printf '%s\n' "$ARO" | arrow arend)" "$ARW"
+eq "cut line AR1: ... and the one with such a line in the middle" "$(printf '%s\n' "$ARO" | arrow armid)" "$ARW"
+printf '\000\001 not a transcript\n' > "$AP/claude/projects/-x-repo/arjunk.jsonl"; ARO=$(ap scan --all); ARC=$?
+if [ $ARC -eq 0 ] && has "$ARO" "scan: arjunk left out, its transcript cannot be read: $AP/claude/projects/-x-repo/arjunk.jsonl" && has "$ARO" '"session_id":"arwhole"'; then ok "cut line AR2: a file with no line to read is named, and scan goes on"; else ko "cut line AR2: rc=$ARC $ARO"; fi
+rm "$AP/claude/projects/-x-repo/arjunk.jsonl"
+if has "$(ap scan --all)" "left out"; then ko "cut line AR2: control, nothing to name and something named"; else ok "cut line AR2: control, the other transcripts are not named"; fi
+for ARS in arend armid; do ap branch --register --session $ARS >/dev/null; eq "cut line AR3: branch --register has the parent and the title ($ARS)" "$(fmget_forked "$APS/-x-repo/$ARS.md")|$(fmget "$APS/-x-repo/$ARS.md" name)" "arparent|cut-title"; done
+eq "cut line AR4: where --session has the folder and the parent" "$(ap where --session arend | jq -c '[.current.cwd,.current.forked_from]')" '["/x/repo","arparent"]'
+apmut arscan bin/stk '/|| base=$(jq -Rrn --arg sid/d;s/^\(        base=$(jq -rn --arg sid "$sid" "$timeline" "$f" 2>\/dev\/null)\) \\$/\1 || base=""/'; eq "mutation AR1: without the second reading the session is lost" "$(ap scan --all 2>&1 | grep -v 'left out' | arrow arend)" ""; unset APSTK
+echo "== AS: a session born from a fork gets the context, and its parent is found (issue 2) =="
+ASX="$T/xdg-as"; mkdir -p "$ASX/session-tracker"; printf 'hook_ask_intent = on\nnaming_policy = warn\n' > "$ASX/session-tracker/config"
+ashook(){ printf '{"session_id":"%s","source":"%s","cwd":"/x/repo"}' "$1" "$2" | APENV env -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY XDG_CONFIG_HOME="$ASX" bash "${APSTK:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty'; }
+rm -rf "$APS" "$AP/canon" "$AP/claude/projects"; ASO=$(ashook asfork-1 fork)
+if has "$ASO" "stk note --session asfork-1 --allow-unknown --kind intent" && has "$ASO" "/rename wip-" && has "$ASO" "stk branch --register --current"; then ok "fork AS1: the hook asks for the intent, proposes the name and registers the link"; else ko "fork AS1: $ASO"; fi
+eq "fork AS1: the log says it" "$(tail -1 "$AP/local/hook.log" | cut -f2-)" "asfork-1	fork	inject:fork"
+eq "fork AS1: the same text as on resume" "$ASO" "$(ashook asfork-1 resume)"
+eq "fork AS1: control, compact is still skipped" "$(ashook asfork-1 compact)" ""
+if has "$(ashook asfork-1 startup)" "--register"; then ko "fork AS1: a new session is asked to register a link"; else ok "fork AS1: control, nothing about a link at startup"; fi
+ap note --session asparent --allow-unknown --kind intent "of the parent" >/dev/null; if has "$(ashook asfork-1 fork)" "stk note"; then ok "fork AS2: the intent of the parent is not the one of the child"; else ko "fork AS2: no request"; fi
+ap note --session asfork-1 --allow-unknown --kind intent "mine" >/dev/null; ASO=$(ashook asfork-1 fork)
+if has "$ASO" "stk branch --register --current" && ! has "$ASO" "stk note"; then ok "fork AS2: with its own intent only the link is asked"; else ko "fork AS2: with an intent: $ASO"; fi
+# aslin <sid> <via of the last step, none: no such line> <parent> [grandparent]: the header line that Claude Code
+# writes; with a grandparent the copied lines still carry its forkedFrom
+aslin(){ local step='{"type":"claude_code_session","id":"%s","via":"%s"}' old="" mark=""; mkdir -p "$AP/claude/projects/-x-repo"
+    if [ -n "${4:-}" ]; then old=$(printf "$step," "$4" branch); mark=$(printf ',"forkedFrom":{"sessionId":"%s"}' "$4"); fi
+    { if [ "$2" != none ]; then printf "{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"%s\",\"sessions\":[%s$step,$step]}\n" "$1" "$old" "$3" compact "$3" "$2"; fi
+    printf '{"type":"user","cwd":"/x/repo","timestamp":"2026-12-20T10:00:00Z","uuid":"u1"%s}\n' "$mark"
+    printf "{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"%s\",\"sessions\":[$step,$step]}\n" "$1" "$1" fork "$1" compact; } > "$AP/claude/projects/-x-repo/$1.jsonl"; }
+asparent(){ ap branch --register --session "$1" >/dev/null; local md="$APS/-x-repo/$1.md"; printf '%s %s %s' "$(if [ -f "$md" ]; then fmget_forked "$md"; else echo none; fi)" "$(ap scan --all | jq -r --arg s "$1" 'select(.session_id==$s)|.forked_from')" "$(ap where --session "$1" | jq -r .current.forked_from)"; }
+aslin aschild fork asp1; eq "fork AS3: --fork-session, without forkedFrom: register, scan and where find the parent" "$(asparent aschild)" "asp1 asp1 asp1"
+aslin asbranch branch asp1; eq "fork AS3: the same line after /branch" "$(asparent asbranch)" "asp1 asp1 asp1"
+aslin asgrand fork asp2 asp1; eq "fork AS3: the fork of a fork is the child of its own parent" "$(asparent asgrand)" "asp2 asp2 asp2"
+aslin asold none "" asp1; eq "fork AS3: an older transcript, with forkedFrom only" "$(asparent asold)" "asp1 asp1 asp1"
+aslin asplain subprocess asp1; eq "fork AS3: control, a session that another one started or compacted is not a fork" "$(asparent asplain)" "none null null"
+aslin asodd none "" asp1; sedi 's/"forkedFrom":{[^}]*}/"forkedFrom":"asp1"/' "$AP/claude/projects/-x-repo/asodd.jsonl"; eq "fork AS4: a forkedFrom of another shape is not a parent, and does not hide the session" "$(asparent asodd)" "none null null"
+apmut ashook bin/stk 's/(startup|resume|clear|fork)/(startup|resume|clear)/'; eq "mutation AS1: without fork in the list the hook says nothing" "$(ashook asfork-9 fork)" ""
+apmut asline bin/stk 's/^    (\[\.sessions\[\].*$/    null else null end;'"'"'/'; rm -rf "$APS"; eq "mutation AS3: without the line the child is not a branch, and the grandchild has the wrong parent" "$(asparent aschild)|$(asparent asgrand)" "none null null|asp1 asp1 asp1"; unset APSTK
+echo "== AT: two hygiene --apply at once (issue 64) =="
+# the race made certain: this run lists the stubs while the lock is taken, and one of them goes before it is let in
+athyg(){ local i; rm -rf "$APS"; mkdir -p "$APS/-at"; for i in 1 2 3; do printf -- '---\nsession_id: at%s\nstatus: unknown\n---\n## extracted\n\n## user_notes\n' $i > "$APS/-at/at$i.md"; done
+    rm -f "$AP/at-held" "$AP/at-out"; ( python3 -ISc 'import fcntl,os,sys,time
+f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); end=time.monotonic()+60
+while not (os.path.exists(sys.argv[3]) and "at1.md" in open(sys.argv[3]).read()) and time.monotonic()<end: time.sleep(0.02)
+os.remove(sys.argv[4])' "$AP/local/shard.lock" "$AP/at-held" "$AP/at-out" "$APS/-at/at1.md" ) & while [ ! -e "$AP/at-held" ] && kill -0 $! 2>/dev/null; do sleep 0.02; done
+    PYTHONUNBUFFERED=1 STK_LOCK_WAIT=60 ap hygiene --apply > "$AP/at-out"; ATR=$?; wait; ATO=$(cat "$AP/at-out"); }
+athyg; eq "hygiene AT1: a stub that is already gone does not stop it, the others are removed" "$ATR|$(ls "$APS/-at" | wc -l | tr -d ' ')" "0|0"
+eq "hygiene AT1: ... and it is reported, once" "$(printf '%s\n' "$ATO" | grep -A1 'at1.md' | tail -1)|$(printf '%s\n' "$ATO" | grep -c 'already removed')" "    already removed meanwhile|1"
+apmut athyg helpers/hygiene.py 's/^        except FileNotFoundError:.*$/        except ZeroDivisionError:/'; athyg; unset APSTK
+if [ "$ATR" -eq 1 ] && has "$ATO" FileNotFoundError && [ -e "$APS/-at/at3.md" ]; then ok "mutation AT1: without it the run ends there, with a traceback"; else ko "mutation AT1: rc=$ATR $ATO"; fi
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- A record out of the ordinary no longer stops the views of the whole store (#53). `index` writes as text an
+  id, a name or a project made only of digits, as they are in the file; takes the node and the id from the path
+  of a record that lacks them; and leaves out, naming it on stderr, a record whose frontmatter is missing, has
+  no closing `---`, is not a list of `key: value` lines or has a value that JSON cannot hold. It and `publish` still exit 0. Before, `dashboard`
+  and `dashboard --triage` ended with a traceback, and with a frontmatter that is only a number `index` did
+  too. `note` writes the id in quotes. Run `stk index` once after the update if a view stops today.
+- `scan` no longer loses, without a word, a session whose transcript has a line cut short by a live session
+  or by a crash (#58): it reads the other lines. If none can be read, the session is left out and named on
+  stderr. `branch --register` and `where` read such a transcript too; before, the first lost the title,
+  and the second ended with exit 5 and no message.
+- A session born from a fork gets the context of the `SessionStart` hook (#2). Claude Code starts it with
+  `source=fork`, which the hook skipped: the session had no intent, no proposed name and no link to its
+  parent. It is treated like `resume`: the intent is asked only if missing, and the clause that registers the
+  link is always there.
+- `branch --register`, `scan` and `where` find the parent of a session born from `--fork-session` (#2). Its
+  transcript names it in a `derived-from` line and no longer in `forkedFrom`, so the session read as "not a
+  branch"; the fork of a fork was linked to the first session instead of its own parent.
+- Two `hygiene --apply` at once no longer end one of them with a traceback (#64): a stub that the other run
+  has already removed is reported as such, and the run goes on.
+
 ## [2.4.0] - 2026-12-28
 
 ### Added

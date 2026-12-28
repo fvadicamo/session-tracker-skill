@@ -423,13 +423,13 @@ Other environment variables (overrides only):
 
 ## The hook
 
-`stk hook` runs at `SessionStart` and injects, for a new session (`startup`, `resume`, `clear`)
+`stk hook` runs at `SessionStart` and injects, for a new session (`startup`, `resume`, `clear`, `fork`)
 with no intent recorded yet, the clauses enabled in the config: with the defaults, only the
 proposal of a canonical name (`/rename wip-<name>`) with the naming context resolved from the
 current folder; opt-in, the intent question (`hook_ask_intent`), the placement check
 (`hook_placement`), the primary check (`hook_primary_check`), the tmux window rename
-(`hook_tmux_tab`), and the text of `hook_extra_context_file` at the end. On `resume` and
-`clear` it always asks to register a possible branch. It never writes records. Log in
+(`hook_tmux_tab`), and the text of `hook_extra_context_file` at the end. On `resume`,
+`clear` and `fork` it always asks to register a possible branch. It never writes records. Log in
 `<data_dir>/hook.log`; `references/hook.md` has the clause-by-clause description.
 
 ## Tests
