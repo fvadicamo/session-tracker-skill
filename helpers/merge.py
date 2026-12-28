@@ -94,7 +94,7 @@ for sid in manifest:
     if fk and fk in indexed:
         children.setdefault(fk, []).append(sid)
 
-# A session with more turns than this is checked: up to here `stk transcript` always shows the whole of it.
+# A session with more turns than this is checked: up to here `stk transcript` leaves no turn out.
 LONG = 20
 
 def blind(dg, m):
@@ -103,7 +103,7 @@ def blind(dg, m):
     if (m.get("n_turns") or 0) <= LONG or not m.get("last_turn_at") or "read_up_to" not in dg:
         return None
     def second(iso):
-        t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        t = datetime.fromisoformat(iso.strip().replace("Z", "+00:00"))
         return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).replace(microsecond=0)
     try:
         if second(dg["read_up_to"]) >= second(m["last_turn_at"]):

@@ -19,9 +19,9 @@
 #   transcript <file>
 #                 prints what was said in a transcript (<sid>.jsonl), for whoever extracts its digest:
 #                 the turns of the user and of the assistant, without tool calls, their output,
-#                 subagents and thinking. A long one is its beginning and its end, a long turn is
-#                 shortened, and the whole stays under 30000 characters, where the Bash tool of Claude
-#                 Code cuts an output. The last line gives read_up_to, the value that the digest reports
+#                 subagents and thinking. It stays under 30000 characters, where the Bash tool of Claude
+#                 Code cuts an output: when that is not enough the long turns are shortened, then the
+#                 middle is left out. The last line gives read_up_to, the value that the digest reports
 #                 and that the merge compares with last_turn_at of the manifest.
 #   note  (--current | --session <id>) --kind <k> [--allow-unknown] "<text>"
 #                 appends a note to the local shard + md stub. k: intent|past|present|future|placement.
@@ -481,7 +481,7 @@ JQ_TURN='def turn:
     | {at: .timestamp, who: (if .type == "assistant" then "assistant" else "user" end),
        text: ($m | (.message.content? // .prompt) | if type == "array" then map(objects | select(.type == "text") | .text | strings) | join("\n") else strings end)}
     | if .who == "user" and (.text | test("^\\s*<(command-(name|message|args)|local-command-|bash-|task-notification|system-reminder)")) then
-        .text = ((.text | capture("<command-args>(?<a>.*?)</command-args>"; "s") | .a) // "") else . end
+        .text = ((.text | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>") | .a) // "") else . end
     | select(.text | test("\\S"));'
 
 # Resolves (encoded, cwd) of a sid even if the JSONL was pruned. Sets the globals
@@ -725,28 +725,30 @@ cmd_scan() {
 }
 
 # ---- subcommand: transcript -------------------------------------------------
-# A turn costs its text, cut at 1200 characters, and 40 for its line. 26000 for all: 20 turns always fit, and
-# LONG in helpers/merge.py is that number, so that a session not checked there is one shown whole here. Over it, 9000
-# go to the beginning and the rest to the end. jq prints when it has read everything: a file that fails halfway prints nothing.
+# A turn costs its text and 40 for its line, and all of them may cost 28400. Over it a turn is cut at 1200 characters, the first
+# (the goal) and the last (how it ended) at 3000: 20 turns always fit, and LONG in helpers/merge.py is that number, so that
+# a session not checked there has no turn left out here. If that is not enough, 9000 go to the beginning and the rest to the end.
 cmd_transcript() {
     [[ $# -eq 1 && "$1" != -* ]] || die "transcript: one argument, the file of a transcript (<sid>.jsonl)"
     [[ -f "$1" ]] || die "transcript: no such file: $1"
     local view="$JQ_TURN"'
         def cost: (.text | length) + 40;
         def fit($max): . as $a | {n: 0, left: $max} | until(.n >= ($a | length) or .left < ($a[.n] | cost); .left -= ($a[.n] | cost) | .n += 1) | .n;
+        def cut($max): if (.text | length) <= $max then . else .text |= .[:$max * 2 / 3 - 7] + " [...] " + .[-$max / 3:] end;
         def show: "[\(.at)] \(.who): \(.text)\n";
-        [inputs | if type == "string" then fromjson? else . end | objects | turn?
-         | .text |= (gsub("^\\s+|\\s+$"; "") | if length > 1200 then .[:795] + " [...] " + .[-398:] else . end)]
-        | . as $t | length as $n
-        | (if (map(cost) | add // 0) <= 26000 then $n else fit(9000) end) as $h
-        | (if $h == $n then 0 else (reverse | fit(17000)) end) as $e
-        | "== \($sid): \($n) turns, \(if $h == $n then "all of them" else "the first \($h) and the last \($e)" end). The text is whole only if it closes with a line `== end`\n",
+        def fits: (map(cost) | add // 0) <= 28400;
+        [inputs | if type == "string" then fromjson? else . end | objects | turn?] | length as $n | fits as $asis
+        | (if $asis then . else [.[0] | cut(3000)] + (.[1:-1] | map(cut(1200))) + (.[1:][-1:] | map(cut(3000))) end)
+        | . as $t | (if fits then $n else fit(9000) end) as $h
+        | (if $h == $n then 0 else (reverse | fit(19400)) end) as $e
+        | "== \($sid): \($n) turns, \(if $h == $n then "all of them" else "the first \($h) and the last \($e)" end)\(if $asis then "" else ", the long ones shortened where it says [...]" end). If the last line is not `== end`, this text was cut\n",
           ($t[:$h][] | show),
           (if $h == $n then empty else "== \($n - $h - $e) turns left out here\n", ($t[$n - $e:][] | show) end),
           "== end, read_up_to: \($t[-1:][0].at // "null, nobody speaks in it")"'
-    local sid; sid=$(basename "$1" .jsonl)
+    local sid out; sid=$(basename "$1" .jsonl)
     # whole, then line by line: as in scan
-    jq -rn --arg sid "$sid" "$view" "$1" 2>/dev/null || jq -Rrn --arg sid "$sid" "$view" "$1" || die "transcript: cannot be read: $1"
+    out=$(jq -rn --arg sid "$sid" "$view" "$1" 2>/dev/null) || out=$(jq -Rrn --arg sid "$sid" "$view" "$1") || die "transcript: cannot be read: $1"
+    printf '%s\n' "$out"
 }
 
 # _staging_lock: takes, on descriptor 9 of the caller's subshell, the lock that every writer of a record of

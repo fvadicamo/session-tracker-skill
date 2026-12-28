@@ -4165,7 +4165,7 @@ cat > "$BHP/bhkind.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-12-01T08:05:00.000Z","origin":{"kind":"task-notification"},"message":{"content":"DROP notification"}}
 {"type":"user","timestamp":"2026-12-01T08:06:00.000Z","message":{"content":"<local-command-stdout>DROP output</local-command-stdout>"}}
 {"type":"user","timestamp":"2026-12-01T08:07:00.000Z","message":{"content":"<bash-input>DROP command</bash-input>"}}
-{"type":"user","timestamp":"2026-12-01T08:08:00.000Z","message":{"content":"<command-message>x</command-message>\n<command-name>/DROP</command-name>\n<command-args>KEEP3 words given to a slash command</command-args>"}}
+{"type":"user","timestamp":"2026-12-01T08:08:00.000Z","message":{"content":"<command-message>x</command-message>\n<command-name>/DROP</command-name>\n<command-args>KEEP3 words given to a slash command\n- on two lines</command-args>"}}
 {"type":"user","timestamp":"2026-12-01T08:09:00.000Z","message":{"content":"<command-name>/DROP</command-name>\n<command-args></command-args>"}}
 {"type":"attachment","timestamp":"2026-12-01T08:10:00.000Z","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"KEEP4 typed while it works"}}
 {"type":"attachment","timestamp":"2026-12-01T08:11:00.000Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"DROP"}}
@@ -4174,15 +4174,18 @@ cat > "$BHP/bhkind.jsonl" <<'EOF'
 {"type":"user","timestamp":7,"message":{"content":"DROP no date"}}
 EOF
 BHO=$(bhv bhkind); eq "transcript BH1: only what the user and the assistant said" "$(grep -c DROP <<<"$BHO")|$(grep -oE '(user|assistant): KEEP[0-9]' <<<"$BHO" | paste -sd, -)" "0|user: KEEP1,assistant: KEEP2,user: KEEP3,user: KEEP4"
+if has "$BHO" "- on two lines"; then ok "transcript BH1: ... the second line of a slash command too"; else ko "transcript BH1: the second line of a slash command is lost"; fi
 eq "transcript BH1: ... all of it, and the last line has the time of the last turn" "$(head -1 <<<"$BHO" | cut -d. -f1)|$(tail -1 <<<"$BHO")" "== bhkind: 4 turns, all of them|== end, read_up_to: 2026-12-01T08:10:00.000Z"
 eq "scan BH1: counts the same turns" "$(bhscan bhkind | jq -c '[.n_turns, .last_turn_at]')" '[4,"2026-12-01T08:10:00.000Z"]'
 # BH2: a long one is the beginning and the end, under the limit of the Bash tool
 bhtr bhlong 300 3000; BHO=$(bhv bhlong)
-eq "transcript BH2: the first turns, the last ones, and how many are missing" "$(bhsaid bhlong)|$(grep -E '^== [0-9]' <<<"$BHO")|$(tail -1 <<<"$BHO")" "t0,t1,t2,t3,t4,t5,t6,t287,t288,t289,t290,t291,t292,t293,t294,t295,t296,t297,t298,t299|== 280 turns left out here|== end, read_up_to: $(bhlast bhlong)"
+eq "transcript BH2: the first turns, the last ones, and how many are missing" "$(bhsaid bhlong)|$(grep -E '^== [0-9]' <<<"$BHO")|$(tail -1 <<<"$BHO")" "t0,t1,t2,t3,t4,t286,t287,t288,t289,t290,t291,t292,t293,t294,t295,t296,t297,t298,t299|== 281 turns left out here|== end, read_up_to: $(bhlast bhlong)"
 if [ "${#BHO}" -lt 30000 ] && [ "${#BHO}" -gt 20000 ]; then ok "transcript BH2: under 30000 characters"; else ko "transcript BH2: ${#BHO} characters"; fi
 if has "$BHO" SECRET; then ko "transcript BH2: a command or its output is in it"; else ok "transcript BH2: no command and no output"; fi
-bhtr bhmany 2000 1; eq "transcript BH2: many short turns stay under the limit too" "$(bhv bhmany | wc -c | awk '{print ($1 < 30000)}')" "1"
-bhtr bhshort 20 3000; eq "transcript BH2: 20 turns, the longest that the merge does not check, are always whole" "$(bhv bhshort | head -1 | cut -d. -f1)" "== bhshort: 20 turns, all of them"
+bhtr bhmany 2000 1; eq "transcript BH2: many short turns stay under the limit too" "$(bhv bhmany | wc -c | awk '{print ($1 > 20000 && $1 < 30000)}')" "1"
+bhtr bhshort 20 3000; eq "transcript BH2: 20 turns, the longest that the merge does not check, are all there, shortened" "$(bhv bhshort | head -1 | cut -d. -f1)|$(bhv bhshort | wc -c | awk '{print ($1 < 30000)}')" "== bhshort: 20 turns, all of them, the long ones shortened where it says [|1"
+bhtr bhfits 9 3000; eq "transcript BH2: what fits is not shortened, however long a turn is" "$(bhv bhfits | grep -c '\[\.\.\.\]')|$(bhv bhfits | grep '^\[20' | tr -dc x | wc -c | tr -d ' ')" "0|27000"
+bhtr bhlast 40 3000; eq "transcript BH2: the first and the last turn keep more than the others" "$(bhv bhlast | grep '^\[20' | sed 's/^.*[a-z]*: //' | awk '{print length($0)}' | sort -n | uniq -c | awk '{print $1}' | paste -sd, -)" "17,2"
 # BH3: the last line of a live session, half written
 bhtr bhlive 30 5; printf '{"type":"user","timestamp":"2026-12-02T08:00:00Z","message":{"content":"half' >> "$BHP/bhlive.jsonl"
 eq "transcript BH3: a line cut short is one line less" "$(bhsaid bhlive | tr ',' '\n' | wc -l | tr -d ' ')|$(bhv bhlive | tail -1)|$(bhlast bhlive)" "30|== end, read_up_to: 2026-12-01T08:29:00.500Z|2026-12-01T08:29:00.500Z"
@@ -4208,15 +4211,16 @@ eq "merge BH4: a record that exists stays as it was, and the session in the queu
 # BH5: what goes in and what does not
 eq "merge BH5: later than the last turn, because the session went on" "$(bhm bhlive '"2026-12-01T09:00:00Z"')" "0"
 eq "merge BH5: the time without its fraction, with an offset, without a zone" "$(bhm bhlive '"2026-12-01T08:29:00Z"') $(bhm bhlive '"2026-12-01T09:29:00+01:00"') $(bhm bhlive '"2026-12-01T08:29:00"')" "0 0 0"
+eq "merge BH5: copied with the end of its line" "$(bhm bhlive '" 2026-12-01T08:29:00.500Z\n"')" "0"
 eq "merge BH5: null, a text, a number" "$(bhm bhlive null) $(bhm bhlive '"the end"') $(bhm bhlive 7)" "out out out"
 eq "merge BH5: a digest without the field, as before this version: in, and named" "$(bhm bhlive -)|$(cat "$BH/err")" "0|merge.py: 1 digests of long sessions have no read_up_to, so nothing says that they saw the end: bhlive"
 eq "merge BH5: a session of 20 turns is not checked" "$(bhm bhshort null)|$(cat "$BH/err")" "0|"
-eq "merge BH5: nor one from the scan of an older version" "$(BHMAN='del(.n_turns, .last_turn_at)' bhm bhlive "$BHEARLY")|$(cat "$BH/err")" "0|"
+eq "merge BH5: nor one from the scan of an older version" "$(BHMAN='del(.n_turns, .last_turn_at)' bhm bhlive "$BHEARLY")|$(cat "$BH/err")$(BHMAN='del(.n_turns, .last_turn_at)' bhm bhlive -)|$(cat "$BH/err")" "0|0|"
 bhtr bhshort 21 5; eq "merge BH5: control, one of 21 is" "$(bhm bhshort null)" "out"
 apmut bh4 helpers/merge.py 's/^    why = blind(dg, m)$/    why = None/'; rm -rf "$APS"; eq "mutation BH4: without the check the blind digest goes in, and the session leaves the queue" "$(bhm bhlive "$BHEARLY")|$(bhst bhlive)" "0|unchanged"; unset APSTK
 apmut bh5 helpers/merge.py 's/^LONG = 20$/LONG = 0/'; bhtr bhshort 20 5; eq "mutation BH5: without the threshold a short session is checked" "$(bhm bhshort null)" "out"; unset APSTK
-apmut bh3 bin/stk 's/ || jq -Rrn --arg sid "$sid" "$view" "$1" || die/ || die/'; eq "mutation BH3: read only as a whole, a live session shows nothing" "$(bhsaid bhlive)" ""; unset APSTK
-apmut bh2 bin/stk 's/(reverse | fit(17000))/0/'; eq "mutation BH2: without the tail the end is not in the text" "$(bhsaid bhlong)" "t0,t1,t2,t3,t4,t5,t6"; unset APSTK
+apmut bh3 bin/stk 's/ || out=$(jq -Rrn --arg sid "$sid" "$view" "$1") || die/ || die/'; eq "mutation BH3: read only as a whole, a live session shows nothing" "$(bhsaid bhlive)" ""; unset APSTK
+apmut bh2 bin/stk 's/(reverse | fit(19400))/0/'; eq "mutation BH2: without the tail the end is not in the text" "$(bhsaid bhlong)" "t0,t1,t2,t3,t4"; unset APSTK
 rm -f "$BHP"/bh*.jsonl
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="

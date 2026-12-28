@@ -116,8 +116,8 @@ A digest made from the beginning of a long conversation looks like a good one, a
 
 - **Earlier, null or not a date**: the digest is left out and named on stderr, the others go in, and the exit is 1. The record stays as it was, `last_indexed_uuid` included, so the next `stk scan` lists the session again; in the same pass, extract those sessions again and merge the new digests alone.
 - **The same or later** (the session went on after the scan): it goes in.
-- **No `read_up_to`** (a digest of a node with an older version, or of a prompt of yours): it goes in as before, and one line on stderr names the sessions that nothing vouches for. A digest that you checked yourself goes in the same way, without the field.
-- **Not checked**: a session of up to 20 turns, which `stk transcript` always shows whole, and one whose manifest has no `last_turn_at` (a `scan` of an older version).
+- **No `read_up_to`** (an older prompt, or one of yours): it goes in as before, and one line on stderr names the sessions that nothing vouches for. A digest that you checked yourself goes in the same way, without the field.
+- **Not checked**, and nothing is said: a session of up to 20 turns, of which `stk transcript` leaves none out, and one whose manifest has no `last_turn_at` (the `scan` of a node with an older version).
 
 It says how far the reader got, not that the digest is right: one that read the end and misjudged it goes in.
 

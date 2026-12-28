@@ -155,8 +155,8 @@ Local node only, 30-day window. `stk scan --since 30d`, then extract in batches 
 `canon_git=auto`). Validate taxonomy, extraction, dormancy and queries before adding remote legs.
 
 ### Incremental tick
-Same pass; the scan returns only the delta (changed/new). For every changed session re-read the
-new events (from the watermark) and ask: new open tasks? a new branch? a status change? Update
+Same pass; the scan returns only the delta (changed/new). For every changed session extract
+the digest again and ask: new open tasks? a new branch? a status change? The merge updates
 the record. Run by hand or on a schedule for a dormancy sweep.
 
 ### Notes between passes (no LLM)

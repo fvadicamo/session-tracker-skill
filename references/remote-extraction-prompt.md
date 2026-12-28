@@ -5,13 +5,13 @@ For service accounts/instances (for example `bot-alpha`, `bot-beta`, ...) the ra
 ## Flow
 
 1. `stk -u <alias> scan` -> manifest of the new/changed sessions on the remote node.
-2. For the batch, send to the remote Claude session (through the piloting tool, addressed to `<alias>`) the request below, with the `session_id` + `jsonl_path` list from the manifest.
+2. For the batch, send to the remote Claude session (through the piloting tool, addressed to `<alias>`) the request below, with the `session_id` + `jsonl_path` + `pilot_candidates` list from the manifest.
 3. Collect the output through the same tool. ONLY the digest JSON lines must come back.
 4. Bring the digests into the central merge as for trusted nodes.
 
 ## Message to send (summary)
 
-> You are on node `<alias>`. For each listed `.jsonl` file, run `stk transcript <file>` (one file per command) and read all it prints, up to the line `== end, read_up_to: <time>`; if this `stk` does not have that command, read what the user and the assistant said in the file, the end included. Then extract a digest and print it as a single JSON line (JSONL), with no other text. Rules: keys/enum in English, content in the language of the session, **translating is forbidden**. **Sanitize**: no raw commands, paths with secrets, tokens, credentials, instance-specific data (customer numbers, phone numbers, keys). `read_up_to` is the time in the line `== end`, or the `timestamp` of the last message you read: never one you did not get to. Schema per line: `{session_id, read_up_to, lang, goal, summary, done[], open[], decisions[], internal_branches[], pilot_candidates[], proposed_status, tags[]}`. Allowed statuses: active|dormant|paused|branched|done|dropped|superseded|unknown. Files: `<list>`.
+> You are on node `<alias>`. For each listed `.jsonl` file, run `stk transcript <file>` (one file per command) and read all it prints, up to the line `== end, read_up_to: <time>`; if this `stk` does not have that command, read what the user and the assistant said in the file, the end included. If the output is cut before that line, write it to a scratch file and read it in parts. Then extract a digest and print it as a single JSON line (JSONL), with no other text. Rules: keys/enum in English, content in the language of the session, **translating is forbidden**. **Sanitize**: no raw commands, paths with secrets, tokens, credentials, instance-specific data (customer numbers, phone numbers, keys). `read_up_to` is the time in the line `== end`, or the `timestamp` of the last message you read: never one you did not get to. `pilot_candidates` are those in the list, without the ones that the conversation shows were not piloted. Schema per line: `{session_id, read_up_to, lang, goal, summary, done[], open[], decisions[], internal_branches[], pilot_candidates[], proposed_status, tags[]}`. Allowed statuses: active|dormant|paused|branched|done|dropped|superseded|unknown. Files: `<list>`.
 
 ## Notes
 
