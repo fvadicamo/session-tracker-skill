@@ -6,12 +6,13 @@
 # Coloured output (ANSI) when stdout is a tty and NO_COLOR is not set: so queries
 # in a pipe/capture stay plain text (the tests run in command substitution -> no tty).
 # Override: NO_COLOR always disables, FORCE_COLOR forces it even outside a tty.
-import sys, os, json, glob
+import sys, os, json, glob, time
 root = sys.argv[1]
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_DIR", os.path.join(HOME, ".claude"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
+import limits  # noqa: E402
 CFG = stkconfig.load()
 STK_LOCAL = CFG["data_dir"]
 nf = os.path.join(STK_LOCAL, "node")
@@ -44,8 +45,21 @@ for s in glob.glob(os.path.join(CLAUDE, "sessions", "*.json")):
         try: os.kill(int(pid), 0); open_pid[sid] = pid
         except (OSError, ValueError): pass
 
-def jsonl_present(sid):
-    return bool(glob.glob(os.path.join(CLAUDE, "projects", "*", sid + ".jsonl")))
+TRANSCRIPTS = limits.transcripts(CLAUDE)
+try:
+    DAYS, DESKTOP_DAYS, _ = limits.retention(os.path.join(CLAUDE, "settings.json"))
+    UNKNOWN = ""
+except ValueError as e:
+    UNKNOWN = f"when Claude Code deletes these transcripts is not known: {e}"
+
+def until(sid):
+    """the day on which the cleanup of Claude Code takes the transcript, if nobody writes in the session before"""
+    if UNKNOWN or sid not in TRANSCRIPTS: return ""
+    now = time.time()
+    try: when = limits.goes_at(*TRANSCRIPTS[sid], DAYS, DESKTOP_DAYS)
+    except OSError: return ""
+    if when is None: return "  " + c("2", "(transcript kept: Claude Desktop or Cowork)")
+    return "  " + c("1;31" if when <= now + limits.NOTICE_DAYS * 86400 else "2", f"(transcript goes {limits.on_day(when, now)})")
 
 def cwd_of(r):
     if r.get("project_path"): return r["project_path"]
@@ -61,7 +75,7 @@ C = {"open": [], "resume": [], "pruned": [], "remote": []}
 for r in ap:
     if r.get("node") != LOCAL_NODE: C["remote"].append(r); continue
     sid = r["session_id"]
-    C["open" if sid in open_pid else ("resume" if jsonl_present(sid) else "pruned")].append(r)
+    C["open" if sid in open_pid else ("resume" if sid in TRANSCRIPTS else "pruned")].append(r)
 
 print(c("1", f"=== TRIAGE non-closed: {len(ap)} (local node: {LOCAL_NODE}) ==="))
 print("    " + " | ".join([
@@ -71,17 +85,18 @@ print("    " + " | ".join([
     c("1;36", f"other nodes {len(C['remote'])}"),
 ]) + "\n")
 
+if UNKNOWN and (C["open"] or C["resume"]): print(c("33", UNKNOWN) + "\n")
 if C["open"]:
     print(c("1;33", "## OPEN NOW in a tab (live pid) -- go to the tab, no resume"))
     for r in C["open"]:
         me = c("1;35", "  <- THIS ONE") if r["session_id"] == CUR else ""
         print("  " + stag(r.get("status")) + " " + label(r) + "  "
-              + c("2", f"(pid {open_pid[r['session_id']]}, {cwd_of(r)})") + me)
+              + c("2", f"(pid {open_pid[r['session_id']]}, {cwd_of(r)})") + until(r["session_id"]) + me)
     print()
 if C["resume"]:
     print(c("1;32", "## RESUMABLE -- copy and run"))
     for r in sorted(C["resume"], key=lambda x: str(x.get("last_activity_at")), reverse=True):
-        print("  " + c("2", "# ") + stag(r.get("status")) + " " + label(r))
+        print("  " + c("2", "# ") + stag(r.get("status")) + " " + label(r) + until(r["session_id"]))
         print("  " + c("1", f"cd {cwd_of(r) or '<no-path>'} && claude -r {r['session_id']}"))
     print()
 if C["pruned"]:

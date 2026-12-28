@@ -30,7 +30,7 @@ export STK_CANON_GIT=auto
 # behaviour with hook_*=on and naming_policy=error (a node with every clause on); the product defaults
 # (clauses off, naming warn) are proved in AB.
 export STK_HOOK_ASK_INTENT=on STK_HOOK_PLACEMENT=on STK_HOOK_PRIMARY_CHECK=on STK_HOOK_TMUX_TAB=on STK_NAMING_POLICY=error
-unset STK_NAMING_MAP STK_HOOK_EXTRA_CONTEXT_FILE
+unset STK_NAMING_MAP STK_HOOK_EXTRA_CONTEXT_FILE STK_HOOK_TRANSCRIPT_EXPIRY
 # section AD reads the plugin records from $CLAUDE_DIR/plugins: the Claude Code variables that
 # would move that folder, and the shim's pin, must not come from the host's environment
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PLUGIN_CACHE_DIR STK_PLUGIN_ROOT
@@ -1245,7 +1245,7 @@ if printf '%s' "$OUTT" | grep -q 'run first: stk sync pull'; then ok "config AA8
 
 echo "== AB: hook clauses and naming policy from the config (defaults off, warn, overlay, naming_map, kb_tiers) =="
 # environment of the cases: no STK_HOOK_*/STK_NAMING_* inherited from the suite, own XDG per case
-ABENV(){ env -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY -u STK_NAMING_MAP -u STK_HOOK_EXTRA_CONTEXT_FILE -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u TMUX_PANE "$@"; }
+ABENV(){ env -u STK_HOOK_TRANSCRIPT_EXPIRY -u STK_HOOK_ASK_INTENT -u STK_HOOK_PLACEMENT -u STK_HOOK_PRIMARY_CHECK -u STK_HOOK_TMUX_TAB -u STK_NAMING_POLICY -u STK_NAMING_MAP -u STK_HOOK_EXTRA_CONTEXT_FILE -u STK_CANON_PATH -u STK_CANON_HOST -u STK_CANON_GIT -u TMUX_PANE "$@"; }
 abhook(){ # <xdg> <sid> <source> [cwd]: additionalContext (empty if the hook emits nothing)
   printf '{"session_id":"%s","source":"%s","cwd":"%s"}' "$2" "$3" "${4:-/x/foo-repo}" | ABENV STK_LOCAL="$T/ab" XDG_CONFIG_HOME="$1" bash "$STK" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // empty'; }
 mkdir -p "$T/ab" "$T/xdg-none"; cp "$STK_LOCAL/naming-map.yaml" "$T/ab/naming-map.yaml"
@@ -3910,8 +3910,8 @@ with open(p, "w") as fh:
     fh.write("{\"type\":\"summary\"}\n" + "".join(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z", "entrypoint": e, "x": "\"entrypoint\""}) + "\n" for e in points) + "{\"entrypoint\":\"cut")
 t = time.time() - days * 86400; os.utime(p, (t, t))' "$BAH/projects/-b/$1.jsonl" "$3" "$4"; }
 # bacopy <folder>: stk with the managed settings in a folder of the test, not the ones of this machine
-bacopy(){ rm -rf "$BA/$1"; mkdir -p "$BA/$1/bin"; cp "$STK" "$BA/$1/bin/"; cp -R "$H" "$BA/$1/helpers"; printf '\nMANAGED_DIR = os.path.join(os.path.dirname(OWN_ROOT), "managed")\n' > "$BA/line"
-    awk -v f="$BA/line" '/^NOTICE_DAYS = /{while ((getline l < f) > 0) print l} {print}' "$H/doctor.py" > "$BA/$1/helpers/doctor.py"; BASTK="$BA/$1/bin/stk"; }
+bacopy(){ rm -rf "$BA/$1"; mkdir -p "$BA/$1/bin"; cp "$STK" "$BA/$1/bin/"; cp -R "$H" "$BA/$1/helpers"; printf '\nMANAGED_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "managed")\n' > "$BA/line"
+    awk -v f="$BA/line" '/^NOTICE_DAYS = /{while ((getline l < f) > 0) print l} {print}' "$H/limits.py" > "$BA/$1/helpers/limits.py"; BASTK="$BA/$1/bin/stk"; }
 bacopy r
 # ba [user settings] [project settings]: the line about the transcripts; bal: how many it warns about, and which
 ba(){ rm -f "$BAH/settings.json" "$BA/work/.claude/settings.json"; [ -z "${1:-}" ] || printf '%s' "$1" > "$BAH/settings.json"; [ -z "${2:-}" ] || printf '%s' "$2" > "$BA/work/.claude/settings.json"
@@ -3942,18 +3942,23 @@ eq "transcripts BA5: ... and a value that Claude Code refuses" "$(bawarn '{"clea
 eq "transcripts BA5: ... but a blank file sets nothing, and 60.0 is 60" "$(bal '
 ')|$(ba '{"cleanupPeriodDays":60.0}' | grep -c '^ok .* 60 days after')" "3: unreaddd, openlist, futurenn|1"
 # bam: retention() with the managed settings in a folder of the test
-bam(){ (cd "$BA/work" && $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import doctor; doctor.MANAGED_DIR = sys.argv[2]; print(*doctor.retention(sys.argv[3])[:2])" "$H" "$BA/managed" "$BAH/settings.json"); }
+bam(){ (cd "$BA/work" && $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import limits; limits.MANAGED_DIR = sys.argv[2]; print(*limits.retention(sys.argv[3])[:2])" "$H" "$BA/managed" "$BAH/settings.json"); }
 mkdir -p "$BA/managed/managed-settings.d"; echo '{"cleanupPeriodDays":90}' > "$BA/managed/managed-settings.json"; echo '{broken' > "$BAH/settings.json"; eq "transcripts BA6: a managed period holds, for Desktop too, whatever the other files are" "$(bam)" "90 90"
 echo '{"cleanupPeriodDays":12}' > "$BA/managed/managed-settings.d/10-x.json"; eq "transcripts BA6: ... and a file of managed-settings.d comes after" "$(bam)" "12 12"
 rm "$BA/managed/managed-settings.json" "$BA/managed/managed-settings.d/10-x.json"; echo '{}' > "$BAH/settings.json"; rm -f "$BA/work/.claude/settings.json"; eq "transcripts BA6: control, without them" "$(bam)" "30 None"
 echo '{"desktopSessionCleanupPeriodDays":45}' > "$BAH/settings.json"; echo '{"desktopSessionCleanupPeriodDays":0}' > "$BA/managed/managed-settings.json"; eq "transcripts BA6: ... a managed 0 for Desktop is no limit, whatever the user's is" "$(bam)" "30 None"; rm "$BA/managed/managed-settings.json"
 printf 'not a record\n' > "$BAS/openlist.md"; eq "transcripts BA7: a damaged record counts as open, and does not stop doctor" "$(bal)" "3: unreaddd, openlist, futurenn"
+# BA8: settings.local.json counts from the main checkout too, in a subfolder and in a worktree of it; settings.json from the folder of the session alone
+mkdir -p "$BA/main/.claude" "$BA/main/sub"; git init -q "$BA/main"; git -C "$BA/main" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x; git -C "$BA/main" worktree add -q "$BA/wt" -b w 2>/dev/null
+badays(){ (cd "$1" && $PY -c "import sys; sys.path.insert(0, sys.argv[1]); import limits; limits.MANAGED_DIR = '/none'; print(limits.retention('/none/settings.json')[0])" "${2:-$H}"); }
+echo '{"cleanupPeriodDays":20}' > "$BA/main/.claude/settings.local.json"; eq "transcripts BA8: the local settings of the main checkout, from its root, a subfolder and a worktree" "$(badays "$BA/main") $(badays "$BA/main/sub") $(badays "$BA/wt")" "20 20 20"
+mv "$BA/main/.claude/settings.local.json" "$BA/main/.claude/settings.json"; eq "transcripts BA8: ... the shared ones from the root alone" "$(badays "$BA/main") $(badays "$BA/main/sub") $(badays "$BA/wt")" "20 30 30"
 # bamut <sed>: doctor without that check
-bamut(){ bacopy m; sedi "$1" "$BA/m/helpers/doctor.py"; if cmp -s "$BA/r/helpers/doctor.py" "$BA/m/helpers/doctor.py"; then ko "mutation BA: '$1' changed nothing"; fi; }
-bamut 's/ or not is_open(records\[sid\])//'; eq "mutation BA2: without the look at the record a closed one counts" "$(bal | cut -d: -f1)" "5"
+bamut(){ bacopy m; sedi "$1" "$BA/m/helpers/limits.py"; if cmp -s "$BA/r/helpers/limits.py" "$BA/m/helpers/limits.py"; then ko "mutation BA: '$1' changed nothing"; fi; }
+bamut 's/ in ("done", "dropped", "superseded"):$/ == "x":/'; eq "mutation BA2: without the look at the status a closed one counts" "$(bal | cut -d: -f1)" "4"
 bas deskonly active 40 claude-desktop,cli -; bamut 's/^    return entrypoint(head.split(b"\\n")) in DESKTOP or /    return /'; eq "mutation BA3: without the first entrypoint a session started in Desktop counts" "$(bal | cut -d: -f1)" "4"
 rm "$BAS/deskonly.md"; babig claude-desktop,cli head; bamut 's/^DESKTOP_WINDOW = .*/DESKTOP_WINDOW = 10**9/'; eq "mutation BA3: with the whole file read, a session that goes is not counted" "$(bal | cut -d: -f1)" "3"; rm "$BAS/desklong.md"
-bamut 's/^        except (OSError, ValueError) as e:$/        except ZeroDivisionError as e:/'; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
+bacopy m; sedi 's/^        except ValueError as e:$/        except ZeroDivisionError as e:/' "$BA/m/helpers/doctor.py"; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
 echo "== BB: every argument of -u reaches the other node as it is, whatever the shell there (issue 84) =="
 # bb <env...> -- <text>: a note through -u, with an ssh that gives its words to dash, as a login shell does; -> the text recorded there
 BB="$T/bb"; mkdir -p "$BB"; BBSH=$(command -v dash || echo sh); printf '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec %s -c "$*"\n' "$BBSH" > "$BB/ssh"
@@ -4229,6 +4234,55 @@ apmut bh5 helpers/merge.py 's/^LONG = 20$/LONG = 0/'; bhtr bhshort 20 5; eq "mut
 apmut bh3 bin/stk 's/ || out=$(jq -Rrn --arg sid "$sid" "$view" "$1") || die/ || die/'; eq "mutation BH3: read only as a whole, a live session shows nothing" "$(bhsaid bhlive)" ""; unset APSTK
 apmut bh2 bin/stk 's/(reverse | fit(19400))/0/'; eq "mutation BH2: without the tail the end is not in the text" "$(bhsaid bhlong)" "t0,t1,t2,t3,t4"; unset APSTK
 rm -f "$BHP"/bh*.jsonl
+echo "== BI: the hook and dashboard --triage say when a transcript goes (issue 50) =="
+BI="$T/bi"; BIH="$BI/home"; BIS="$BI/local/shard/-any"; mkdir -p "$BIH/projects/-any" "$BIS" "$BI/repo/sub" "$BI/repo-other" "$BI/plain"
+bigit(){ git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}" 2>/dev/null; }
+bigit "$BI/repo" init -q; bigit "$BI/repo" commit -q --allow-empty -m x; bigit "$BI/repo" worktree add -q "$BI/wt" -b w; bigit "$BI/repo-other" init -q
+# bis <sid> <status> <days since the last write> <project folder> [name] [entrypoint]
+bis(){ printf -- '---\nsession_id: %s\nnode: testnode\nproject_path: %s\nname: %s\nstatus: %s\n---\n## extracted\ngoal: g\nopen:\n  - finish it\n\n## user_notes\n' "$1" "$4" "${5:-null}" "$2" > "$BIS/$1.md"
+    python3 -c 'import os,sys,time
+p, days, e = sys.argv[1:]; open(p, "w").write("{\"type\":\"user\",\"entrypoint\":\"%s\"}\n" % e); t = time.time() - float(days) * 86400; os.utime(p, (t, t))' "$BIH/projects/-any/$1.jsonl" "$3" "${6:-cli}"; }
+biday(){ python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d", time.gmtime(time.time() + float(sys.argv[1]) * 86400)))' "$1"; }
+# bih <cwd> [VAR=value...]: what the hook adds, with the check on and the name proposal off; BISTK is the stk under test
+bih(){ local d="$1"; shift; printf '{"session_id":"%s","source":"startup","cwd":"%s"}' "${BISID:-binewses}" "$d" | ABENV STK_NAMING_POLICY=off STK_HOOK_TRANSCRIPT_EXPIRY=on CLAUDE_DIR="$BIH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BI/local" STK_NODE=testnode "$@" bash "${BISTK:-$STK}" hook 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext'; }
+# biwho <text>: how many it counts and which it names
+biwho(){ sed -n 's/^\([0-9]*\) open session.*: \([a-z].*\)\. In your first turn.*/\1: \2/p' <<<"$1"; }
+bis bifarses active 10 "$BI/repo"; bis biclosed done 25 "$BI/repo"; bis biothers active 25 "$BI/repo-other"
+eq "expiry BI1: nothing to say, no text" "$(bih "$BI/repo")" ""
+eq "expiry BI1: ... and the text of the other clauses is the one without the check" "$(bih "$BI/repo" STK_NAMING_POLICY=warn)" "$(bih "$BI/repo" STK_NAMING_POLICY=warn STK_HOOK_TRANSCRIPT_EXPIRY=off)"
+bis binearse active 25 "$BI/repo" foo-readme-fix; bis biworktr active 24 "$BI/wt"; bis bisubfol unknown 24.5 "$BI/repo/sub"; bis bigonewt active 23.5 "$BI/repo/.claude/worktrees/gone"
+BIO=$(bih "$BI/repo"); eq "expiry BI2: the open sessions of the project near the limit, the first to go first, with subfolders and worktrees; not the ones of another project" "$(biwho "$BIO")" "4: binearse foo-readme-fix, bisubfol, biworktr and 1 more"
+if has "$BIO" "the first on $(biday 5): " && has "$BIO" "(cleanupPeriodDays: 30)" && has "$BIO" "Do none of them unless asked"; then ok "expiry BI2: with the date, the rule and what not to do"; else ko "expiry BI2: $BIO"; fi
+if [ "${#BIO}" -le 480 ]; then ok "expiry BI2: ${#BIO} characters (at most 480)"; else ko "expiry BI2: ${#BIO} characters, more than 480"; fi
+eq "expiry BI2: the same from a worktree and from a subfolder" "$(bih "$BI/wt")|$(bih "$BI/repo/sub")" "$BIO|$BIO"
+eq "expiry BI2: another project has its own" "$(biwho "$(bih "$BI/repo-other")")" "1: biothers"
+eq "expiry BI2: a folder outside git stands for itself alone" "$(bih "$BI/plain")$(bih "$BI")" ""
+eq "expiry BI3: not the session that is starting" "$(BISID=biothers bih "$BI/repo-other")" ""
+eq "expiry BI3: off by default" "$(bih "$BI/repo" STK_HOOK_TRANSCRIPT_EXPIRY=)" ""
+rm -f "$BI/local/hook.log"; echo '{broken' > "$BIH/settings.json"; eq "expiry BI4: settings that cannot be read, nothing in the text" "$(bih "$BI/repo")" ""
+eq "expiry BI4: ... and the log says that it did not look, and why" "$(cut -f4 "$BI/local/hook.log" | head -1)" "unchecked:hook_transcript_expiry $BIH/settings.json cannot be read (JSONDecodeError)"
+mkdir -p "$BI/nouv"; for x in bash env python3 jq git sed grep awk cat date mkdir dirname tr; do ln -sf "$(command -v $x)" "$BI/nouv/$x"; done; rm "$BIH/settings.json"
+eq "expiry BI5: without uv it works all the same" "$(PATH="$BI/nouv" command -v uv)|$(bih "$BI/repo" PATH="$BI/nouv")" "|$BIO"
+# bimut <sed>: the hook with another limits.py
+bimut(){ rm -rf "$BI/m"; mkdir -p "$BI/m/bin"; cp "$STK" "$BI/m/bin/"; cp -R "$H" "$BI/m/helpers"; ln -s "$H/../references" "$BI/m/references"; sedi "$1" "$BI/m/helpers/limits.py"; if cmp -s "$H/limits.py" "$BI/m/helpers/limits.py"; then ko "mutation BI: '$1' changed nothing"; fi; BISTK="$BI/m/bin/stk"; }
+bimut 's/^    signal.alarm(5) .*/    raise SystemExit(3)/'; rm "$BI/local/hook.log"
+if has "$(bih "$BI/repo" STK_NAMING_POLICY=warn)" "/rename wip-" && grep -q '	unchecked:limits helper-rc=3$' "$BI/local/hook.log"; then ok "expiry BI6: if the helper fails the rest goes out, and the log says it"; else ko "expiry BI6: $(cat "$BI/local/hook.log")"; fi
+bimut 's/^    signal.alarm(5) .*/    signal.alarm(1); time.sleep(20)/'; rm "$BI/local/hook.log"; SECONDS=0
+eq "expiry BI6: ... and if it takes too long" "$(bih "$BI/repo")$([ "$SECONDS" -lt 12 ] && cut -f4 "$BI/local/hook.log" | head -1)" "unchecked:limits helper-rc=142"
+bimut 's/^        if project:$/        if False:/'; eq "mutation BI2: without the look at the project every session gets the others' too" "$(biwho "$(bih "$BI/repo")" | cut -d: -f1)" "5"
+bimut 's/if common and own != common: .*/if False:/'; eq "mutation BI2: without the main checkout a worktree sees its own alone" "$(biwho "$(bih "$BI/wt")")" "1: biworktr"; unset BISTK
+# BI7: triage, for the sessions of this node; of another node only that node knows
+bis bidesk01 active 40 "$BI/repo" desk claude-desktop; bis bilatese active 40 "$BI/repo" late; mkdir -p "$BI/canon"
+for x in "bifarses testnode far" "binearse testnode near" "bidesk01 testnode desk" "bilatese testnode late" "bielsewh hubx else"; do set -- $x; printf '{"session_id":"%s","node":"%s","project_path":"/p","name":"%s","status":"active","last_activity_at":"2026-06-20T10:00:00Z"}\n' "$1" "$2" "$3"; done > "$BI/canon/index.jsonl"
+bit(){ (cd "$BI/plain" && ABENV CLAUDE_DIR="$BIH" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BI/local" STK_CANON_PATH="$BI/canon" STK_NODE=testnode "$@" bash "$STK" dashboard --triage 2>&1); }
+BIO=$(bit); eq "expiry BI7: triage gives the day for each session that can be resumed, and says which are kept" "$(sed -n 's/^  # \[active\] //p' <<<"$BIO" | sort)" "desk  (transcript kept: Claude Desktop or Cowork)
+far  (transcript goes on $(biday 20))
+late  (transcript goes at its next cleanup)
+near  (transcript goes on $(biday 5))"
+eq "expiry BI7: ... and nothing for a session of another node" "$(grep -A1 'hubx/active' <<<"$BIO" | grep -c 'else$')|$(grep 'hubx' <<<"$BIO" | grep -c 'transcript goes')" "1|0"
+eq "expiry BI7: near the limit in red, the others not" "$(bit FORCE_COLOR=1 | grep -c $'\033\[1;31m(transcript goes')" "2"
+echo '{broken' > "$BIH/settings.json"; BIO=$(bit); if has "$BIO" "when Claude Code deletes these transcripts is not known: $BIH/settings.json cannot be read" && ! has "$BIO" "(transcript" && has "$BIO" "claude -r binearse"; then ok "expiry BI7: settings that cannot be read, said once, and no date"; else ko "expiry BI7: $BIO"; fi
+rm "$BIH/settings.json"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

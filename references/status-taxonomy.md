@@ -27,6 +27,7 @@
 How likely a session is to be a "ghost" to recover. It is computed at merge:
 
 - `high`: `last_activity_at` older than 30 days **AND** `open[]` not empty **AND** status not closed.
+  With the default `cleanupPeriodDays` that is also when Claude Code deletes the transcript: `stk dashboard --triage` has the date.
 - `medium`: `last_activity_at` between 7 and 30 days, `open[]` not empty, status not closed.
 - `low`: otherwise.
 

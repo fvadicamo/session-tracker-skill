@@ -141,7 +141,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `edit (--current\|--session <id>) [--name <s>] [--add-tag <t>]... [--add-link <u>]... [--force]` | name, tags and links of a session that goes on, or of a closed one: its status stays as it is; name guard of `close`, no open-tab guard | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand; both names pass the name guard of `close` | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
-| `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes); without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
+| `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes) and gives the day on which Claude Code deletes each transcript of this node; without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
 | `where (--current\|--session <id> \| --cwd <p> --node <n>) [--intent <s>] [--human]` | read-only placement: the subject's home versus where you are, JSON `verdict` plus candidates | local (no network) |
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
@@ -199,6 +199,10 @@ stk dashboard --triage
 # under "## RESUMABLE" copy the line:
 cd /path/to/project && claude -r <sid>
 ```
+
+The line above it says on which day Claude Code deletes the transcript if nobody writes in the session before (`cleanupPeriodDays`), in red
+within 7 days: after that there is nothing to resume. The date comes from the file and from the settings of the node where it is, so the triage
+gives it for its own node alone, and `stk dashboard`, which runs where the canon is, does not have it. For another node use `-u`, as below.
 
 **See the live tabs of another node:**
 ```sh
@@ -410,7 +414,7 @@ opt-in. `bin/stk` and `helpers/config.py` read the same file.
 | `doctor_remotes` | `STK_DOCTOR_REMOTES` | (empty) | the hosts where `doctor --remote` looks for `stk`; empty = `remote_aliases` and `known_nodes`. Name them when some of your `remote_aliases` are pilot targets only, without `stk`, or no longer exist: they stay accepted as pilots, and `doctor --remote` no longer warns about them on every run |
 | `naming_policy` | `STK_NAMING_POLICY` | `warn` | `off`: the hook proposes no name, `close --name`, `edit --name` and `branch` do not check. `warn`: the hook proposes, they report a wrong subject or action on stderr but accept the name; `wip-` and characters outside the lexicon are refused anyway, `--force` included. `error`: they reject every violation without writing (`--force` passes, except those two). The three values are the severity levels of ESLint rules. Another value stops them (without `--force`); the hook logs it and acts as `warn` |
 | `naming_map` | `STK_NAMING_MAP` | `<data_dir>/naming-map.yaml` | the map read by the hook, `close`, `edit`, `branch` and `where`; `sync pull` copies it here from the canon if the canon has one. `~/` expanded. Declared (file or env) but missing: the guard cannot run (exit 2: with `error` `close`, `edit` and `branch` stop unless `--force`, which writes the name unchecked and says so; with `warn` they say so and accept; `wip-` and characters outside the lexicon are refused anyway, they are checked before the map), the hook says so and `where` exits 2; the default path missing means "no map, generic rules" |
-| `hook_ask_intent`, `hook_placement`, `hook_primary_check`, `hook_tmux_tab` | `STK_HOOK_ASK_INTENT`, `STK_HOOK_PLACEMENT`, `STK_HOOK_PRIMARY_CHECK`, `STK_HOOK_TMUX_TAB` | `off` | hook clauses, `on` or `off`. The tmux window needs `naming_policy` other than `off` (the prefix comes from the naming context). Another value acts as `off` and goes to `hook.log` when the clause is evaluated (the tmux one only inside tmux and with `naming_policy` other than `off`) |
+| `hook_ask_intent`, `hook_placement`, `hook_primary_check`, `hook_tmux_tab`, `hook_transcript_expiry` | `STK_HOOK_ASK_INTENT`, `STK_HOOK_PLACEMENT`, `STK_HOOK_PRIMARY_CHECK`, `STK_HOOK_TMUX_TAB`, `STK_HOOK_TRANSCRIPT_EXPIRY` | `off` | hook clauses, `on` or `off`. `hook_transcript_expiry` names the open sessions of the current project that are within 7 days of losing their transcript to the cleanup of Claude Code, and says nothing when there are none. The tmux window needs `naming_policy` other than `off` (the prefix comes from the naming context). Another value acts as `off` and goes to `hook.log` when the clause is evaluated (the tmux one only inside tmux and with `naming_policy` other than `off`) |
 | `hook_extra_context_file` | `STK_HOOK_EXTRA_CONTEXT_FILE` | (empty) | a file whose text the hook appends to its own context, as is: the injection point for a private overlay (rules in another language, house procedures). Unreadable: the rest goes through, `hook.log` says so. `~/` expanded |
 
 Example of a secondary node publishing to a remote canon:
@@ -438,7 +442,8 @@ with no intent recorded yet, the clauses enabled in the config: with the default
 proposal of a canonical name (`/rename wip-<name>`) with the naming context resolved from the
 current folder; opt-in, the intent question (`hook_ask_intent`), the placement check
 (`hook_placement`), the primary check (`hook_primary_check`), the tmux window rename
-(`hook_tmux_tab`), and the text of `hook_extra_context_file` at the end. On `resume`,
+(`hook_tmux_tab`), the open sessions of the project about to lose their transcript
+(`hook_transcript_expiry`), and the text of `hook_extra_context_file` at the end. On `resume`,
 `clear` and `fork` it always asks to register a possible branch. It never writes records. Log in
 `<data_dir>/hook.log`; `references/hook.md` has the clause-by-clause description.
 

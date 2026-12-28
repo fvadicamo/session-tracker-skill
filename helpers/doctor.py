@@ -47,15 +47,16 @@ Checks:
 
 CLI: doctor.py [--settings <settings.json>] [--plugins-dir <dir>] [--remote]
 """
-import argparse, difflib, glob, json, os, shutil, socket, subprocess, sys, time
+import argparse, difflib, json, os, shutil, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
+import limits  # noqa: E402
 from naming import load_naming_map  # noqa: E402
 
-ON_OFF = ("hook_ask_intent", "hook_placement", "hook_primary_check", "hook_tmux_tab")
+ON_OFF = ("hook_ask_intent", "hook_placement", "hook_primary_check", "hook_tmux_tab", "hook_transcript_expiry")
 DOMAIN = {"canon_mode": ("local", "ssh"), "canon_git": ("auto", "off"),
           "naming_policy": ("off", "warn", "error")}
 TOKEN_RE = r"[A-Za-z0-9_.-]+"
@@ -64,15 +65,6 @@ NODE_RE = r"[a-z0-9][a-z0-9_.-]*"
 PLUGIN_NAME = "session-tracker"
 SHIM_MARKER = "# session-tracker shim"
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-
-
-MANAGED_DIR = "/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code"
-# `entrypoint` of the lines that Claude Desktop and Cowork write. The cleanup keeps a transcript when the first one
-# in its first 64 KiB, or the last one in its last 64 KiB, is among these: a line that does not fit there whole does
-# not count (measured on Claude Code 2.1.355, like the date it goes by, which is the one of the file)
-DESKTOP = ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent")
-DESKTOP_WINDOW = 65536
-NOTICE_DAYS = 7
 
 
 def load_json(path):
@@ -133,99 +125,6 @@ def plugin_list_via_claude(plugins_dir):
             continue
         out.append((pid, bool(e.get("enabled")), e.get("readFromFolder") or e.get("installPath") or ""))
     return out
-
-
-def retention(user_settings):
-    """-> (days a transcript is kept, days for one of Desktop or Cowork or None for ever, where the first comes
-    from). ValueError when a settings file cannot be read or has a value that is not valid: Claude Code
-    then pauses its cleanup, and the default would be a guess. A managed value holds whatever the others are."""
-    def read(path):
-        try:
-            with open(path, encoding="utf-8-sig") as fh:
-                data = json.loads(fh.read().strip() or "{}")   # a blank file sets nothing
-        except (FileNotFoundError, NotADirectoryError):
-            return {}
-        except (OSError, ValueError) as e:
-            raise ValueError(f"{path} cannot be read ({e.__class__.__name__})") from None
-        if not isinstance(data, dict):
-            raise ValueError(f"{path} is not a JSON object")
-        for key, least in (("cleanupPeriodDays", 1), ("desktopSessionCleanupPeriodDays", 0)):
-            v = data.get(key, least)
-            if type(v) not in (int, float) or v != v // 1 or v < least:   # 60.0 is a whole number there too
-                raise ValueError(f"{path}: {key} is not a whole number from {least} up")
-        return data
-    managed, desktop = {}, None
-    for path in (os.path.join(MANAGED_DIR, "managed-settings.json"), *sorted(glob.glob(os.path.join(glob.escape(MANAGED_DIR), "managed-settings.d", "*.json")))):
-        data = read(path)
-        desktop = data.get("desktopSessionCleanupPeriodDays", desktop)
-        if "cleanupPeriodDays" in data:
-            managed = {"days": int(data["cleanupPeriodDays"]), "source": path}
-    if managed:
-        return managed["days"], managed["days"], managed["source"]
-    user = read(user_settings)
-    days, source = 30, "the default"
-    for path, data in ((user_settings, user), *((p, read(p)) for p in (os.path.join(os.getcwd(), ".claude", n) for n in ("settings.json", "settings.local.json")))):
-        if "cleanupPeriodDays" in data:   # the last one wins
-            days, source = int(data["cleanupPeriodDays"]), path
-    if desktop is None:
-        desktop = user.get("desktopSessionCleanupPeriodDays", 0)
-    return days, max(days, desktop) if desktop else None, source
-
-
-def is_open(records):
-    """a session that is not closed, unless a pass found nothing open in it and no `future` note says otherwise.
-    One that no pass has read counts: its transcript is all there is to read. So does a damaged record."""
-    pending = False
-    for path in records:
-        try:
-            fm, extracted, notes = stkconfig.read_record(path)
-        except (OSError, ValueError):
-            pending = True
-            continue
-        if fm.get("status") in ("done", "dropped", "superseded"):
-            return False
-        pending = pending or "open: []" not in extracted.splitlines() or "(future):" in notes
-    return pending
-
-
-def from_desktop(path):
-    def entrypoint(lines):
-        for ln in lines:
-            if b'"entrypoint"' in ln:
-                try:
-                    return json.loads(ln)["entrypoint"]
-                except (ValueError, KeyError, TypeError):   # cut short, or the word is in a text
-                    pass
-    with open(path, "rb") as fh:
-        head = fh.read(DESKTOP_WINDOW)
-        fh.seek(max(0, os.fstat(fh.fileno()).st_size - DESKTOP_WINDOW))
-        tail = fh.read()
-    return entrypoint(head.split(b"\n")) in DESKTOP or entrypoint(reversed(tail.split(b"\n"))) in DESKTOP
-
-
-def expiring(home, shard, days, desktop_days, until):
-    """[(when, session)] of the open sessions whose transcript goes before `until`, the first to go first"""
-    records, last = {}, {}
-    for path in glob.glob(os.path.join(glob.escape(shard), "*", "*.md")):
-        records.setdefault(os.path.basename(path)[:-3], []).append(path)
-    for path in glob.glob(os.path.join(glob.escape(home), "projects", "*", "*.jsonl")):
-        sid = os.path.basename(path)[:-6]
-        if sid in records:
-            try:
-                last[sid] = max(last.get(sid, (0, "")), (os.path.getmtime(path), path))
-            except OSError:   # gone meanwhile
-                pass
-    out = []
-    for sid, (written, path) in last.items():
-        if written + days * 86400 > until or not is_open(records[sid]):
-            continue
-        try:
-            keep = desktop_days if desktop_days != days and from_desktop(path) else days
-        except OSError:
-            continue
-        if keep and written + keep * 86400 <= until:
-            out.append((written + keep * 86400, sid))
-    return sorted(out)
 
 
 def second_line(path):
@@ -461,22 +360,22 @@ def run(settings_path, plugins_dir="", remote=False):
     # -- transcripts: the open sessions that the cleanup of Claude Code is about to take ------------------------
     if settings_path and os.path.isabs(cfg["data_dir"]):
         try:
-            days, desktop_days, source = retention(settings_path)
+            days, desktop_days, source = limits.retention(settings_path)
         except ValueError as e:
             r.warn("transcripts", f"{e}: I do not know when Claude Code deletes a transcript (cleanupPeriodDays), so I did not look for "
                                   "open sessions about to lose theirs. Claude Code pauses its cleanup until that file is right")
         else:
             now = time.time()
-            soon = expiring(os.path.dirname(settings_path), os.path.join(cfg["data_dir"], "shard"), days, desktop_days, now + NOTICE_DAYS * 86400)
+            soon = limits.expiring(os.path.dirname(settings_path), os.path.join(cfg["data_dir"], "shard"), days, desktop_days, now + limits.NOTICE_DAYS * 86400)
             rule = f"Claude Code deletes a transcript {days} days after its last write (cleanupPeriodDays, {source})"
             if soon:
-                first = "at its next cleanup" if soon[0][0] <= now else "on " + time.strftime("%Y-%m-%d", time.gmtime(soon[0][0]))
-                ids = ", ".join(sid[:8] for _, sid in soon[:5]) + (", ..." if len(soon) > 5 else "")
-                r.warn("transcripts", f"{len(soon)} open session{'s' * (len(soon) > 1)} about to lose the transcript within {NOTICE_DAYS} days, the first "
+                first = limits.on_day(soon[0][0], now)
+                ids = ", ".join(sid[:8] for _, sid, _ in soon[:5]) + (", ..." if len(soon) > 5 else "")
+                r.warn("transcripts", f"{len(soon)} open session{'s' * (len(soon) > 1)} about to lose the transcript within {limits.NOTICE_DAYS} days, the first "
                                       f"{first} ({ids}): {rule}, and then the session can be neither resumed nor scanned. "
                                       "Close it with its open points written down, or raise cleanupPeriodDays")
             else:
-                r.ok("transcripts", f"no open session loses its transcript within {NOTICE_DAYS} days: {rule}")
+                r.ok("transcripts", f"no open session loses its transcript within {limits.NOTICE_DAYS} days: {rule}")
 
     # -- shim: what `stk` finds in PATH --------------------------------------------------------
     own_bin = os.path.join(OWN_ROOT, "bin", "stk")
