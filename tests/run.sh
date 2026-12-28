@@ -3953,6 +3953,29 @@ bamut 's/ or not is_open(records\[sid\])//'; eq "mutation BA2: without the look 
 bas deskonly active 40 claude-desktop,cli -; bamut 's/^    return entrypoint(head.split(b"\\n")) in DESKTOP or /    return /'; eq "mutation BA3: without the first entrypoint a session started in Desktop counts" "$(bal | cut -d: -f1)" "4"
 rm "$BAS/deskonly.md"; babig claude-desktop,cli head; bamut 's/^DESKTOP_WINDOW = .*/DESKTOP_WINDOW = 10**9/'; eq "mutation BA3: with the whole file read, a session that goes is not counted" "$(bal | cut -d: -f1)" "3"; rm "$BAS/desklong.md"
 bamut 's/^        except (OSError, ValueError) as e:$/        except ZeroDivisionError as e:/'; eq "mutation BA5: without it a broken file stops doctor" "$(ba '{broken')|$(bal | cut -d: -f1)" "|3"; unset BASTK
+echo "== BB: every argument of -u reaches the other node as it is, whatever the shell there (issue 84) =="
+# bb <env...> -- <text>: a note through -u, with an ssh that gives its words to dash, as a login shell does; -> the text recorded there
+BB="$T/bb"; mkdir -p "$BB"; BBSH=$(command -v dash || echo sh); printf '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done; shift; exec %s -c "$*"\n' "$BBSH" > "$BB/ssh"
+printf '#!/bin/sh\nexec bash "%s" "$@"\n' "$STK" > "$BB/stk"; chmod +x "$BB/ssh" "$BB/stk"
+bb(){ local e=(); while [ "$1" != -- ]; do e+=("$1"); shift; done; rm -rf "$APS"
+  APENV PATH="$BB:$PATH" ${e[@]+"${e[@]}"} bash "${APSTK:-$STK}" -u other note --session bbsid --allow-unknown --kind past "$2" >/dev/null 2>&1; jq -r '.node + "|" + .text' "$APS/events.jsonl" 2>/dev/null; }
+eq "-u BB1: an accent, with LC_ALL=C" "$(bb LC_ALL=C -- "caffè")" "other|caffè"
+eq "-u BB1: ... with what a shell reads next to it" "$(bb LC_ALL=C -- "it's \"caffè\"; \$HOME \`id\` \\ *")" "other|it's \"caffè\"; \$HOME \`id\` \\ *"
+eq "-u BB1: a text of two lines, in any locale" "$(bb -- "one
+two")" "other|one
+two"
+# with every shell there is here, as the login shell there: what each one expands at the start of a word or after `=` and `:`
+for s in dash bash zsh; do if command -v "$s" >/dev/null; then BBO=""; sedi "s/exec [a-z\/]* -c/exec $s -c/" "$BB/ssh"
+    for v in "~/bin is x" "~root" "a=~/b" "x:~/b" "=x means y" "=ls" "{a,b} # !x" "caffè"; do [ "$(bb -- "$v")" = "other|$v" ] || BBO="$BBO [$v]"; done
+    eq "-u BB1: what $s would expand arrives as typed" "$BBO" ""; else skip "-u BB1: $s is not here"; fi; done
+sedi "s,exec [a-z]* -c,exec $BBSH -c," "$BB/ssh"
+bb -- "end
+" >/dev/null; eq "-u BB1: a newline at the end" "$(jq -c .text "$APS/events.jsonl")" '"end\n"'
+eq "-u BB1: control, a plain text with spaces" "$(bb -- "a b  c")" "other|a b  c"
+rm -rf "$APS"; APENV PATH="$BB:$PATH" LC_ALL=C bash "$STK" -u other close --session bbsid --allow-unknown --status done --summary "è fatto" --add-tag "città" >/dev/null 2>&1
+eq "-u BB1: close, its summary and its tag" "$(grep '^summary:' "$APS/_unindexed/bbsid.md")|$(ahf "$APS/_unindexed/bbsid.md" tags)" 'summary: è fatto|["città"]'
+if [ "$("$BBSH" -c "printf %s \$'a'")" = a ]; then skip "mutation BB1: %q alone ($BBSH reads \$'...' here)"; else
+  apmut bbq bin/stk 's/^\( *remote_args=""; for arg in .* \)remote_args+="$(_rq1 "$arg") "; done$/\1remote_args+="$(printf %q "$arg") "; done/'; eq "mutation BB1: with %q alone the text is broken" "$(bb LC_ALL=C -- "caffè" | grep -c 'caffè')" "0"; unset APSTK; fi
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

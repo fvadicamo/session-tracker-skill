@@ -165,8 +165,8 @@
 #   -u, --user <ssh-alias>   runs the subcommand on a remote node via ssh
 #                            (default: local). Allowlist: scan close note publish
 #                            dashboard repo-status. Open tab/resumability/shard
-#                            are local to the remote node: they run there (argument
-#                            quoting via %q). primary-check is deliberately
+#                            are local to the remote node: they run there (each argument
+#                            quoted for its shell). primary-check is deliberately
 #                            excluded (it would use -u to check the primary OF
 #                            ANOTHER remote node: a pointless double hop).
 #   -h, --help               this text; after a subcommand (also with -u) its lines alone,
@@ -862,10 +862,12 @@ cmd_link() {
 # _rq <value>: quotes a value for the shell on the canon host (every piece of canon_path, the
 # lock and the commit message that goes into an ssh command string): a path with a space or
 # a `;` must reach the host as one word and never as a second command. A leading `~/` stays
-# bare, because it is the HOST's home that expands it. The $'...' that %q gives for a byte it cannot print (an
-# accent, with LC_ALL=C) means nothing to dash, for one: that value goes between single quotes, which every shell reads.
+# bare, because it is the HOST's home that expands it. _rq1: the same for a value that is not a path. The $'...' that
+# %q gives for a byte it cannot print (a newline; an accent, with LC_ALL=C) means nothing to dash, for one; and it leaves bare
+# a `~` (bash 3.2) and a leading `=` (a command for zsh), which the shell there would expand. Those values go between
+# single quotes, which every shell reads. The dot keeps the newlines at the end from $(...).
 _rq() { if [[ "$1" == "~/"* ]]; then printf '~/%s' "$(_rq1 "${1#"~/"}")"; else _rq1 "$1"; fi; }
-_rq1() { local q; q=$(printf %q "$1"); [[ "$q" != "\$'"* ]] || q="'$(printf %s "$1" | LC_ALL=C sed "s/'/'\\\\''/g")'"; printf %s "$q"; }
+_rq1() { local q; q=$(printf %q "$1"); case "$q" in "\$'"*|[=~]*|*[=:]~*) q=$(printf %s. "$1" | LC_ALL=C sed "s/'/'\\\\''/g"); q="'${q%.}'";; esac; printf %s "$q"; }
 # _canon_remote <path>: <host>:<path> for rsync, quoted for the shell on the host like every other command.
 _canon_remote() { printf '%s:%s' "$STK_CANON_HOST" "$(_rq "$1")"; }
 # _rsync_or_die <what> <rsync args...>: a transfer that fails is an error, partial transfer
@@ -2251,8 +2253,8 @@ cmd_shim() {
 # Allowlist: scan|close|note|publish|dashboard|repo-status. primary-check is
 # deliberately excluded (see comment at the top of the file): it would use -u to
 # check the primary of ANOTHER remote node, a pointless double hop.
-# Safe quoting of the arguments with %q (holds spaces/special characters in --summary/--name
-# through ssh). ConnectTimeout/BatchMode avoid hangs on a down network or password/passphrase
+# Safe quoting of the arguments with _rq1 (holds spaces/special characters in --summary/--name
+# through ssh, whatever the locale here and the login shell there). ConnectTimeout/BatchMode avoid hangs on a down network or password/passphrase
 # prompts.
 if [[ -n "$REMOTE_USER" ]]; then
     case "$cmd" in
@@ -2267,7 +2269,7 @@ if [[ -n "$REMOTE_USER" ]]; then
     # the alias doubles as the remote node's slug (STK_NODE) inside the command string: the
     # slug lexicon keeps it one word, so an alias cannot carry a second command
     [[ "$REMOTE_USER" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || die "-u: '$REMOTE_USER' is not a node slug ([a-z0-9][a-z0-9_.-]*): the alias is also the remote node's slug (STK_NODE there). Declare the destination as an ssh config alias with a slug name (Host <slug>, HostName, User) and pass that"
-    remote_args=$(printf '%q ' "$cmd" "$@")
+    remote_args=""; for arg in "$cmd" "$@"; do remote_args+="$(_rq1 "$arg") "; done
     ssh -o ConnectTimeout=5 -o BatchMode=yes "$REMOTE_USER" "${fc}STK_NODE=$(printf %q "$REMOTE_USER") stk $remote_args"
     exit $?
 fi

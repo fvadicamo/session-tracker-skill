@@ -90,6 +90,10 @@ All notable changes to this project are documented here. The format follows
   into the local mirror the folder that has the name before the space, if there was one.
   A path with an accent also reaches a host whose login shell is `dash` when `stk` runs with `LC_ALL=C`:
   `sync pull` took that canon for a missing one and said "first round".
+- What `stk -u <alias>` passes on reaches a node whose login shell is `dash` as it was typed (#84). An accent in a note or in a `close --summary`
+  was recorded there as `$caff\303\250`, exit 0, with `LC_ALL=C` here or with bash 3.2, the one of macOS; a text of two lines as `$one\ntwo`, always.
+  Whatever that shell is, a text that starts with `~` no longer gets the home of the other node (from bash 3.2), nor one that starts
+  with `=` an error (from zsh there). The texts already recorded stay as they are.
 
 ## [2.4.0] - 2026-12-28
 
