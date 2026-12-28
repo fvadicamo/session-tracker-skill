@@ -1482,8 +1482,8 @@ _close_one() {
             # read as false, and warn wrote a wip- name). stderr is shown only when the JSON is unusable.
             # NB: not `if ! verdict=$(...); then grc=$?`: after `!` $? is the status of the `!`, always 0.
             errf=$(mktemp); verdict=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/naming.py" check \
-                    --cwd "${cwd:-}" --name "$name" --class "${sclass:-task}" \
-                    --naming-map "$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} 2>"$errf") && grc=0 || grc=$?
+                    --cwd="${cwd:-}" --name="$name" --class="${sclass:-task}" \
+                    --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} 2>"$errf") && grc=0 || grc=$?
             local vreason vrule vinvariant
             vreason=$(jq -er '.reason' <<<"$verdict" 2>/dev/null) || vreason="$verdict $(tr '\n' ' ' <"$errf")"
             rm -f "$errf"
@@ -1504,13 +1504,15 @@ _close_one() {
     # naming-guard-end
     mkdir -p "$SHARD/$encoded"
 
-    local args=("$md" --status "$status" --session "$sid" --node "$node" --project-path "${cwd:-}" --started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
-    if [[ ${#tags[@]} -gt 0 ]];  then for t in "${tags[@]}";  do args+=(--add-tag "$t");  done; fi
-    if [[ ${#links[@]} -gt 0 ]]; then for l in "${links[@]}"; do args+=(--add-link "$l"); done; fi
-    [[ -n "$summary" ]] && args+=(--summary "$summary")
-    [[ -n "$name" ]] && args+=(--name "$name")
-    [[ -n "$sclass" ]] && args+=(--class "$sclass")
-    [[ -n "$dtarget" ]] && args+=(--distill-target "$dtarget")
+    # `--flag=value`, for a value that comes from outside: argparse takes a word of its own that starts with a
+    # dash for another option, and a title, a tag or a summary may be one (`-fix`, `--force`)
+    local args=("$md" --status="$status" --session="$sid" --node="$node" --project-path="${cwd:-}" --started-at="$RESOLVED_STARTED" --last-activity-at="$RESOLVED_LAST")
+    if [[ ${#tags[@]} -gt 0 ]];  then for t in "${tags[@]}";  do args+=(--add-tag="$t");  done; fi
+    if [[ ${#links[@]} -gt 0 ]]; then for l in "${links[@]}"; do args+=(--add-link="$l"); done; fi
+    [[ -n "$summary" ]] && args+=(--summary="$summary")
+    [[ -n "$name" ]] && args+=(--name="$name")
+    [[ -n "$sclass" ]] && args+=(--class="$sclass")
+    [[ -n "$dtarget" ]] && args+=(--distill-target="$dtarget")
 
     local result
     result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/close.py" "${args[@]}") || die "close: helper failed ($sid)"
@@ -1629,9 +1631,9 @@ cmd_branch() {
             echo "[stk] branch --register: $sid is not a branch (no parent in its transcript), nothing to register"
             return 0
         fi
-        local args=("$md" --session "$sid" --node "$node" --project-path "${cwd:-}" --forked-from "$parent")
-        [[ -n "$title" ]] && args+=(--name "$title")
-        args+=(--started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
+        local args=("$md" --session="$sid" --node="$node" --project-path="${cwd:-}" --forked-from="$parent")
+        [[ -n "$title" ]] && args+=(--name="$title")
+        args+=(--started-at="$RESOLVED_STARTED" --last-activity-at="$RESOLVED_LAST")
         local result
         result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/stub.py" "${args[@]}") || die "branch --register: stub.py failed"
         echo "[stk] branch --register: $sid <- forked_from $node:$parent"
@@ -1640,9 +1642,9 @@ cmd_branch() {
     fi
 
     # TRUNK side: checkpoint at status=branched
-    local cargs=("$md" --status branched --session "$sid" --node "$node" --project-path "${cwd:-}" --started-at "$RESOLVED_STARTED" --last-activity-at "$RESOLVED_LAST")
-    [[ -n "$name" ]] && cargs+=(--name "$name")
-    if [[ ${#tags[@]} -gt 0 ]]; then for t in "${tags[@]}"; do cargs+=(--add-tag "$t"); done; fi
+    local cargs=("$md" --status=branched --session="$sid" --node="$node" --project-path="${cwd:-}" --started-at="$RESOLVED_STARTED" --last-activity-at="$RESOLVED_LAST")
+    [[ -n "$name" ]] && cargs+=(--name="$name")
+    if [[ ${#tags[@]} -gt 0 ]]; then for t in "${tags[@]}"; do cargs+=(--add-tag="$t"); done; fi
     local result
     result=$(uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/close.py" "${cargs[@]}") || die "branch: trunk checkpoint failed"
     local prev_status; prev_status=$(jq -r '.prev_status // "unknown"' <<<"$result")
@@ -1717,9 +1719,9 @@ cmd_where() {
     local reqmap=""
     [[ -n "$STK_NAMING_MAP_DECLARED" && "$nmap" == "$STK_NAMING_MAP" ]] && reqmap="--require-map"
     uv run --no-project --with pyyaml --python 3.12 -q python "$helpers/where.py" \
-        --node "$node" --cwd "$cwd" --session "${sid:-}" \
-        --forked-from "${forked:-}" --intent "${intent:-}" \
-        --index "$idx" --naming-map "$nmap" $reqmap $human
+        --node="$node" --cwd="$cwd" --session="${sid:-}" \
+        --forked-from="${forked:-}" --intent="${intent:-}" \
+        --index="$idx" --naming-map="$nmap" $reqmap $human
 }
 
 # ---- subcommand: repo-status -------------------------------------------------
@@ -1996,7 +1998,7 @@ cmd_hook() {
             if command -v uv >/dev/null 2>&1; then
                 local nrc=0
                 nctx=$(uv run --no-project --with pyyaml --python 3.12 -q python "$(_helpers_dir)/naming.py" context \
-                        --cwd "$cwd" --naming-map "$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} \
+                        --cwd="$cwd" --naming-map="$STK_NAMING_MAP" ${STK_NAMING_MAP_DECLARED:+--require-map} \
                         --policy "$policy" --text ${wargs[@]+"${wargs[@]}"} 2>/dev/null) || nrc=$?
                 [[ $nrc -eq 0 && -n "$nctx" ]] || { nctx=""; degraded="naming-context:helper-rc=$nrc"; }
             else

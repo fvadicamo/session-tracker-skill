@@ -3678,6 +3678,24 @@ ay $'tags: ops\nlinks: https://x/1'; apmerge ayodd -p >/dev/null; eq "odd list A
 ay 'tags: ops'; aprec "$APC" -p ayodd active auto 'tags: [a]'; ap sync pull >/dev/null; eq "odd list AY4: the merge with the canon" "$(ayf tags | jq -c sort)" '["a","ops"]'
 apmut ayread helpers/config.py 's/^    single = \[k for k in LIST_FIELDS .*$/    single = []/'; ay 'tags: ops'; ap close --session ayodd --status done --add-tag x >/dev/null; eq "mutation AY1: without it close writes the letters" "$(ayf tags)" '["o","p","s","x"]'
 ay 'tags: 5'; ap close --session ayodd --status done >/dev/null; unset APSTK; eq "mutation AY1: ... and a number stops it" "$(ayf status)" '"active"'
+echo "== AZ: a value that is one word starting with a dash reaches the helper as a value (issue 74) =="
+# az: a session with a transcript and no record, for the command that follows; azf <field>
+az(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon"; aptr azsid -p /x; }
+azf(){ ahf "$APS/-p/azsid.md" "$1"; }
+az; ap close --session azsid --status done --summary "-fix" --add-tag --force --add-tag -t --add-link -l --distill-target -d --class distill >/dev/null
+eq "dash AZ1: close" "$(azf status)|$(azf tags)|$(azf links)|$(azf distill_target)|$(grep '^summary:' "$APS/-p/azsid.md")" '"done"|["--force","-t"]|["-l"]|"-d"|summary: -fix'
+az; ap close --session azsid --status done --name "-fix" >/dev/null; eq "dash AZ1: ... and its --name, with naming_policy=off" "$(azf status)|$(azf name)" '"done"|"-fix"'
+az; AZO=$(APENV env STK_NAMING_POLICY=warn bash "$STK" close --session azsid --status done --name "-fix" 2>&1); AZR=$?
+if [ "$AZR" -ne 0 ] && has "$AZO" "refused:" && has "$AZO" "A record invariant" && [ ! -e "$APS/-p/azsid.md" ]; then ok "dash AZ1: the guard on the name reads it, and refuses it for its characters"; else ko "dash AZ1: guard: rc=$AZR $AZO"; fi
+az; ap branch --session azsid --name "-fix" --add-tag -t >/dev/null; eq "dash AZ2: branch" "$(azf status)|$(azf name)|$(azf tags)" '"branched"|"-fix"|["-t"]'
+# aztitle <title>: a child of azpar with that title, registered
+aztitle(){ az; printf '{"type":"user","cwd":"/x","timestamp":"2026-12-01T08:00:00Z","uuid":"u1","forkedFrom":{"sessionId":"azpar"}}\n{"type":"custom-title","customTitle":"%s","sessionId":"azsid"}\n' "$1" > "$AP/claude/projects/-p/azsid.jsonl"; ap branch --register --session azsid >/dev/null; }
+azreg(){ if [ -e "$APS/-p/azsid.md" ]; then echo "$(azf name)|$(azf forked_from | jq -r .session_id)"; else echo "no record"; fi; }
+aztitle "-fix"; eq "dash AZ3: branch --register, with a title that is such a word" "$(azreg)" '"-fix"|azpar'
+aztitle "--node"; eq "dash AZ3: ... or the name of an option" "$(azreg)" '"--node"|azpar'
+az; mkdir -p "$APC"; ap index >/dev/null; eq "dash AZ4: where takes such an intent" "$(ap where --cwd /x --intent "-fix" | jq -r .verdict)" "$(ap where --cwd /x --intent "fix" | jq -r .verdict)"
+apmut azold bin/stk 's/="\$title"/ "$title"/;s/="\$summary"/ "$summary"/'; aztitle "-fix"; eq "mutation AZ3: as a word of its own the title loses the link with the parent" "$(azreg)" "no record"
+az; AZO=$(ap close --session azsid --status done --summary "-fix"); unset APSTK; if has "$AZO" "argument --summary: expected one argument" && [ ! -e "$APS/-p/azsid.md" ]; then ok "mutation AZ1: ... and a summary leaves the session open"; else ko "mutation AZ1: $AZO"; fi
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

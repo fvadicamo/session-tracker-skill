@@ -53,6 +53,9 @@ All notable changes to this project are documented here. The format follows
 - `close`, `branch`, the merge of a pass and `sync` no longer break up a `tags` or `links` edited by hand that is not
   a list (#72): `tags: ops` is the tag `ops`, where `close --add-tag x` wrote `[o, p, s, x]` and lost it; `tags: 5`
   stopped `close` with a traceback.
+- A value of one word that starts with a dash is no longer taken for an option of a helper (#74): `close --summary "-fix"`
+  left the session open, and `branch --register` lost the link with the parent when the title given with `/rename` was
+  such a word. The guard on `close --name` and `where --intent` take one too.
 
 ## [2.4.0] - 2026-12-28
 
