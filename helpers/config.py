@@ -251,6 +251,13 @@ def _canon_root(node):
     return os.path.join(cfg["canon_path"] if cfg["canon_mode"] == "local" else os.path.join(cfg["data_dir"], "canon"), node)
 
 
+def record_project(fm, path, project):
+    """the `project` of a record whose session is in `path`. A worktree that Claude Code made is not a project: the record
+    keeps the one of its repo"""
+    repo, in_worktree, _ = path.partition("/.claude/worktrees/")
+    return fm["project"] if in_worktree and fm.get("project") == os.path.basename(repo) else project
+
+
 def record_folders(shard, node, sid, folder):
     """every folder that has a record of the session, the one to write in first: the staging's before the
     canon's, `folder` (the one of the transcript) before the others, _unindexed last. A session has one

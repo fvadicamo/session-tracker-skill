@@ -94,7 +94,7 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
 
 ```
 [1] RAW LOGS            ~/.claude/projects/<encoded-cwd>/<sid>.jsonl
-    (per node, source)     written by Claude Code, never modified by the skill
+    (per node, source)     written by Claude Code; of the skill only `stk rehome` touches them
         |  scan + extraction (LLM) + merge      <- one "pass"
         v
 [2] LOCAL STAGING       <data_dir> (default ~/.local/session-tracker/)
@@ -145,6 +145,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `where (--current\|--session <id> \| --cwd <p> --node <n>) [--intent <s>] [--human]` | read-only placement: the subject's home versus where you are, JSON `verdict` plus candidates | local (no network) |
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
+| `rehome --session <id> --to <folder> [--apply]` | moves a **closed** session to the project of another folder, as `/cd` does with an open one: transcript, the folder beside it, `project` and `project_path` of the record; without `--apply` it says what it would do. Refuses a session with a live tab, and stopped halfway it ends when run again (`references/rehome.md`) | home of Claude Code, staging |
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
 | `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 1 = not committed, exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
@@ -248,6 +249,12 @@ stk close --session <sid> --status done --force
 ```sh
 stk note --current --kind intent "refactoring the stk dispatcher"
 stk note --current --kind future "the open-tab guard still lacks a test"
+```
+
+**Move a session that was started in the wrong folder (open: type `/cd <folder>` in it):**
+```sh
+stk rehome --session <sid> --to ~/code/shop-web            # dry run: says what it would move
+stk rehome --session <sid> --to ~/code/shop-web --apply    # then `stk publish` for the record
 ```
 
 **Clean up orphan empty stubs (records with no information):**

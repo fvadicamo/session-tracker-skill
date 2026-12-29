@@ -49,6 +49,16 @@ def main_folder(path):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else common   # the repository itself, if bare
 
 
+def project_folder(path):
+    """the name of the folder of `projects/` where Claude Code keeps what is of `path`, "" when it is not known: over
+    200 characters it is cut and gets a hash"""
+    own = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", own):   # Claude Code ignores any other value
+        own = ""
+    name = own or re.sub(r"[^A-Za-z0-9]", lambda m: "-" * utf16(m[0]), unicodedata.normalize("NFC", path))
+    return name if len(name) <= 200 else ""
+
+
 # ---- settings of Claude Code ----------------------------------------------------
 def managed_files():
     return [os.path.join(MANAGED_DIR, "managed-settings.json"),
@@ -224,9 +234,8 @@ def memory_index(cwd, user_settings):
     if isinstance(folder, str) and folder.startswith(("/", "~/")):
         folder = os.path.expanduser(folder)
     else:
-        name = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
-        name = name or re.sub(r"[^A-Za-z0-9]", lambda m: "-" * utf16(m[0]), unicodedata.normalize("NFC", main_folder(cwd)))
-        if len(name) > 200:   # Claude Code cuts it there and adds a hash of its own
+        name = project_folder(main_folder(cwd))
+        if not name:
             return "", "the path of the project is too long to know its memory folder"
         folder = os.path.join(os.path.dirname(user_settings), "projects", name, "memory")
     path = os.path.join(folder, "MEMORY.md")

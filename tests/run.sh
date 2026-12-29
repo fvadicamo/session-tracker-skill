@@ -2153,7 +2153,7 @@ if [ "$(sh -c "printf %s \$'a'")" = a ]; then skip "mutation AF1: %q alone (sh r
 mkmut rq82 "" "" ""; sedi 's/^_canon_remote() { .*$/_canon_remote() { printf "%s:%s" "$STK_CANON_HOST" "$1"; }/' "$T/mut-rq82/bin/stk"
 eq "mutation AF1: with the path as it is, an rsync that leaves it to the shell fails" "$(af82 RSYNC_OLD_ARGS=1 "$T/mut-rq82/bin/stk")" "1,1|0|0,0|some"
 mkmut env82 "" "" ""; sedi 's/ RSYNC_OLD_ARGS=1 RSYNC_PROTECT_ARGS=0 "$@"/ "$@"/' "$T/mut-env82/bin/stk"
-if rsync --help 2>&1 | grep -q -e --old-args; then
+if grep -q -e --old-args <<<"$(rsync --help 2>&1)"; then   # not a pipe: with pipefail an rsync that is still writing makes it a no
     eq "mutation AF1: without the two variables an rsync that quotes by itself quotes twice" "$(af82 RSYNC_OLD_ARGS=0 "$T/mut-env82/bin/stk")" "1,1|0|0,0|none"
 else skip "mutation AF1: quoted twice (this rsync does not quote)"; fi
 # AF2: the -u alias is also the remote STK_NODE inside the command string: the slug lexicon keeps it one word
@@ -4333,6 +4333,185 @@ if has "$(bjd "$BJ/wt")" "warn   memory_index: over the limit: $BJM has 100 line
 eq "memory BJ8: ... and says when it did not look" "$(bjd "$BJ/plain")" "ok     memory_index: not checked for this folder: no $(bjdir "$BJ/plain")/MEMORY.md"
 bimut 's/^            common = .*/            return top/'; eq "mutation BJ4: without the main checkout a worktree looks at an index that is not there" "$(bjh "$BJ/wt")" ""
 bimut 's/ or chars > INDEX_CHARS$//'; bjx 100 25001 "$BJM"; eq "mutation BJ2: without the count of the characters it is not over" "$(bjs "$BJR")" "near 100 lines and 25001 characters"; unset BISTK
+
+echo "== BK: rehome moves a closed session to the project of another folder, as /cd does with an open one (issue 14) =="
+BK="$T/bk"; BKO="$BK/old.dir"; BKN="$BK/New dir_é&x|y\\z"; mkdir -p "$BKO" "$BKN" "$BK/other"
+bkdir(){ printf '%s/home/projects/%s' "$BK" "$(printf '%s' "$1" | $PY -c 'import re,sys; print(re.sub("[^A-Za-z0-9]", "-", sys.stdin.buffer.read().decode()), end="")')"; }
+BKA=$(bkdir "$BKO"); BKB=$(bkdir "$BKN"); BKS=bk000001-aaaa
+bkr(){ (cd "$BK" && ABENV -u CLAUDE_CODE_SESSION_ID CLAUDE_DIR="$BK/home" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BK/local" STK_CANON_PATH="$BK/canon" STK_NODE=testnode STK_LOCK_WAIT=1 ${BKENV:-BKENV=} bash "${BKSTK:-$STK}" "$@" 2>&1); }
+# bknew: a closed session of $BKO, of ten days ago, that has worked in two more folders, with its folder beside it, a record and an older /cd
+bknew(){ rm -rf "$BK/home" "$BK/local" "$BK/canon"; mkdir -p "$BKA/$BKS/tool-results" "$BK/home/sessions" "$BK/local/shard/-first" "$BK/canon"
+  { printf '{"type":"user","cwd":"%s","timestamp":"2026-12-01T10:00:00Z","uuid":"u1","message":{"role":"user","content":"the text says \\"cwd\\":\\"%s\\""}}\n' "$BKO" "$BKO"
+    printf '{"type":"relocated","relocatedCwd":"%s","sessionId":"%s"}\n' "$BKO" "$BKS"
+    printf '{"type":"assistant","cwd":"%s","timestamp":"2026-12-01T10:01:00Z","uuid":"u2","message":{"role":"assistant","content":"x"}}\n' "$BK/other" "$BKO/sub"
+    printf '{"type":"custom-title","customTitle":"stk-bk-fix","sessionId":"%s"}\n' "$BKS"; } > "$BKA/$BKS.jsonl"
+  echo '{"customTitle":"stk-bk-fix"}' > "$BKA/$BKS/custom-title.json"; echo out > "$BKA/$BKS/tool-results/a.txt"
+  chmod 600 "$BKA/$BKS.jsonl"; touch -t 202612010000 "$BKA/$BKS.jsonl"; cp -p "$BKA/$BKS.jsonl" "$BK/orig.jsonl"
+  printf -- '---\nschema: v0\nsession_id: %s\nnode: testnode\nproject: old.dir\nproject_path: %s\nname: stk-bk-fix\nstatus: done\nstatus_source: user\nchildren:\n- {node: testnode, session_id: bkchild}\npilots:\n- {node: bravo, session_id: bkpilot}\nforked_from: {node: testnode, session_id: bkparent}\nlast_indexed_uuid: u2\n---\n## extracted\ngoal: g\n\n## user_notes\n- a note  <!-- nid:1 -->\n## a heading of mine\n' "$BKS" "$BKO" > "$BK/local/shard/-first/$BKS.md"; }
+bktree(){ (cd "$BK" && find home local canon -type d | sort; cd "$BK" && find home local canon -type f ! -name '*.lock' -exec cksum {} + | sort -k3); }
+bkmd="$BK/local/shard/-first/$BKS.md"
+bkmtime(){ $PY -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns, oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+
+bknew; BK0=$(bktree); BKX=$(bkr rehome --session "$BKS" --to "$BKN"); BKC=$?
+eq "rehome BK1: without --apply nothing changes" "$BKC|$(bktree)" "0|$BK0"
+if has "$BKX" "dry run: nothing changed" && has "$BKX" "$BKA/$BKS.jsonl" && has "$BKX" "$BKB/ (new)" && has "$BKX" "project old.dir -> $(basename "$BKN")" && has "$BKX" "no longer in $BKO/sub"; then ok "rehome BK1: ... and it says what it would do"; else ko "rehome BK1: $BKX"; fi
+BKT=$(bkmtime "$BKA/$BKS.jsonl"); BKX=$(bkr rehome --session bk0000 --to "$BKN" --apply); eq "rehome BK2: done, from the prefix of an id" "$?" 0
+eq "rehome BK2: the transcript is the one it was, and one line" "$(sed '$d' "$BKB/$BKS.jsonl" | cmp - "$BK/orig.jsonl" && tail -n 1 "$BKB/$BKS.jsonl")" "$(jq -nc --arg s "$BKS" --arg p "$BKN" '{type:"relocated",sessionId:$s,relocatedCwd:$p}')"
+eq "rehome BK2: with its date and its mode" "$(bkmtime "$BKB/$BKS.jsonl")" "$BKT"
+eq "rehome BK2: the folder beside it went too, and the old project has nothing left" "$(cat "$BKB/$BKS/custom-title.json" "$BKB/$BKS/tool-results/a.txt")|$(ls "$BKA")" '{"customTitle":"stk-bk-fix"}
+out|'
+eq "rehome BK2: scan sees the new project, in both fields, and the session as read" "$(bkr scan --all | jq -r '[.project_path,.encoded_project,.custom_title,.scan_status]|join("#")')" "$BKN#$(basename "$BKB")#stk-bk-fix#unchanged"
+eq "rehome BK2: the record stays where it is with the new project, its links and its notes" "$(ls "$BK"/local/shard/*/*.md)|$(fmget "$bkmd" project)|$(fmget "$bkmd" project_path)|$(fmget "$bkmd" children)$(fmget "$bkmd" pilots)$(fmget "$bkmd" forked_from)|$(sed -n '/^## user_notes/,$p' "$bkmd")" \
+  "$bkmd|$(basename "$BKN")|$BKN|[{'node': 'testnode', 'session_id': 'bkchild'}][{'node': 'bravo', 'session_id': 'bkpilot'}]{'node': 'testnode', 'session_id': 'bkparent'}|## user_notes
+- a note  <!-- nid:1 -->
+## a heading of mine"
+BK0=$(bktree); BKX=$(bkr rehome --session "$BKS" --to "$BKN" --apply); eq "rehome BK2: a second time there is nothing to do" "$?|$BKX|$(bktree)" "0|[stk] rehome: $BKS is already in $BKN, nothing to do|$BK0"
+bkr sync publish >/dev/null; bkr sync pull >/dev/null; bkr index >/dev/null; eq "rehome BK2: the canon has one record, and a pull does not bring the old project back" "$(jq -r .project_path "$BK/canon/index.jsonl")|$(find "$BK/canon" -name "$BKS.md" | wc -l | tr -d ' ')|$(fmget "$bkmd" project_path)" "$BKN|1|$BKN"
+(cd "$BK/other" && BKX=$(ABENV CLAUDE_DIR="$BK/home" XDG_CONFIG_HOME="$T/xdg-none" STK_LOCAL="$BK/local" STK_CANON_PATH="$BK/canon" STK_NODE=testnode bash "$STK" rehome --session "$BKS" --to . --apply)); ln -s "$BKO" "$BK/link"
+eq "rehome BK3: --to a relative path" "$(fmget "$bkmd" project_path)" "$BK/other"
+bkr rehome --session "$BKS" --to "$BK/link" --apply >/dev/null; eq "rehome BK3: ... and back, through a link: the path is the real one" "$(fmget "$bkmd" project_path)|$(ls "$BKA")" "$BKO|$BKS
+$BKS.jsonl"
+bknew; rm "$bkmd"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: a session without a record gets none, and the pass files it in the new project" "$(find "$BK/local/shard" -name '*.md')|$(bkr scan | jq -r '.scan_status+" "+.encoded_project')" "|new $(basename "$BKB")"
+bknew; bkr sync publish >/dev/null; rm "$bkmd"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: a record that only the canon has comes back with the new project" "$(fmget "$bkmd" project_path)" "$BKN"
+bknew; mkdir "$BK/local/shard/-second"; cp "$bkmd" "$BK/local/shard/-second/"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: of two records from before, both" "$(fmget "$bkmd" project_path)|$(fmget "$BK/local/shard/-second/$BKS.md" project_path)" "$BKN|$BKN"
+bknew; printf '{"type":"user","cwd":"/cut' >> "$BKA/$BKS.jsonl"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: after a last line cut short the new one is a line of its own" "$(bkr scan --all | jq -r .project_path)" "$BKN"
+# done by hand halfway, as the page said up to 2.4.0: only the transcript moved
+bknew; mkdir "$BKB"; mv "$BKA/$BKS.jsonl" "$BKB/"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "rehome BK4: a transcript moved by hand gets the rest" "$(ls "$BKA")|$(ls "$BKB")|$(fmget "$bkmd" project_path)" "|$BKS
+$BKS.jsonl|$BKN"
+
+bknew; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; sedi "s/^project: .*/project: old.dir/; s|^project_path: .*|project_path: $BKO|" "$bkmd"; BKX=$(bkr rehome --session "$BKS" --to "$BKN" --apply)
+eq "rehome BK4: a pass that had scanned before put the old project back: again, and only the record changes" "$(fmget "$bkmd" project_path)|$(grep -cE '^  (transcript|its folder|one line) ' <<<"$BKX")" "$BKN|0"
+# what /cd leaves: the writers read the line too, not scan alone. bkcd: a session without a record, moved, and a note on it
+bkcd(){ bknew; rm "$bkmd"; printf '{"type":"relocated","relocatedCwd":"%s","sessionId":"%s"}\n' "$BK/other" "$BKS" >> "$BKA/$BKS.jsonl"; bkr note --session "$BKS" --kind present x >/dev/null; fmget "$(ls "$BK"/local/shard/*/"$BKS.md")" project_path; }
+eq "rehome BK4: note on a session moved with /cd has the new project" "$(bkcd)" "$BK/other"
+printf '{"type":"user","cwd":"%s","uuid":"u9","message":{"content":"\377"}}\n' "$BKO" >> "$BKA/$BKS.jsonl"; eq "rehome BK4: a line with a byte that is not UTF-8 counts, for scan and for rehome" "$(bkr scan --all | jq -r .project_path)|$(bkr rehome --session "$BKS" --to "$BK/other" | grep -c "no longer in $BKO$")" "$BKO|1"
+bknew; mkdir -p "$BKO/.claude/worktrees/w" "$BK/w2/.claude/worktrees/w"; bkr rehome --session "$BKS" --to "$BKO/.claude/worktrees/w" --apply >/dev/null; BKX=$(fmget "$bkmd" project); bkr rehome --session "$BKS" --to "$BK/w2/.claude/worktrees/w" --apply >/dev/null
+eq "rehome BK4: into a worktree of the same repo the project stays the repo's, of another one it does not" "$BKX|$(fmget "$bkmd" project)" "old.dir|w"
+bknew; mkdir "$BK/home/projects/mine"; BKENV="CLAUDE_CONFIG_DIR=$BK/home CLAUDE_CODE_PROJECT_DIR_NAME=mine"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; BKX=$(ls "$BK/home/projects/mine")
+BKENV="CLAUDE_CONFIG_DIR=$BK/home CLAUDE_CODE_PROJECT_DIR_NAME=../out"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; unset BKENV
+eq "rehome BK4: CLAUDE_CODE_PROJECT_DIR_NAME, and a value that Claude Code ignores" "$BKX|$(ls "$BKB")|$(ls "$BK/home")" "$BKS
+$BKS.jsonl|$BKS
+$BKS.jsonl|projects
+sessions"
+
+# BK5: what it refuses, with nothing changed, and the same without the check. bkno <what> <words of the reason> <args...>
+bkno(){ local what="$1" words="$2" x c; shift 2; BK0=$(bktree); x=$(bkr rehome "$@" --apply); c=$?; if [ "$c" -ne 0 ] && has "$x" "$words" && ! has "$x" Traceback && [ "$(bktree)" = "$BK0" ]; then ok "rehome BK5: refused, $what"; else ko "rehome BK5: $what (exit $c): $x"; fi; }
+# bkmut <file> <sed> <what> <args...>: with the check taken out the same command goes on, or fails later
+bkmut(){ local f="$1" s="$2" what="$3" x; shift 3; rm -rf "$BK/m"; mkdir -p "$BK/m/bin"; cp "$STK" "$BK/m/bin/"; cp -R "$H" "$BK/m/helpers"; sedi "$s" "$BK/m/$f"; cmp -s "$HERE/../$f" "$BK/m/$f" && ko "mutation BK5: '$s' changed nothing"
+  x=$(BKSTK="$BK/m/bin/stk" bkr rehome "$@" --apply); if has "$x" "Nothing changed" || ! has "$x" "[stk] rehome: $BKS -> " && ! has "$x" Traceback; then ko "mutation BK5: $what is refused all the same, or nothing ran: $x"; else ok "mutation BK5: without its check, $what is not refused"; fi; }
+bknew; sleep 60 & BKP=$!; printf '{"pid":%s,"sessionId":"%s"}' "$BKP" "$BKS" > "$BK/home/sessions/1.json"
+bkno "a session open in a tab, with the way out" "is OPEN now (pid $BKP): type /cd <folder> in it" --session "$BKS" --to "$BKN"
+bkmut bin/stk '/rehome: \$sid is OPEN now/d' "an open session" --session "$BKS" --to "$BKN"; kill "$BKP"; wait "$BKP" 2>/dev/null
+bknew; BKENV="CLAUDE_CODE_SESSION_ID=$BKS" bkno "the session that asks" "is OPEN now (pid this one)" --session "$BKS" --to "$BKN"
+bkno "a folder that is not there" "--to $BK/none is not a folder on this node" --session "$BKS" --to "$BK/none"
+bkmut helpers/rehome.py 's/if not os.path.isdir(to):/if False:/' "a folder that is not there" --session "$BKS" --to "$BK/none"
+bknew; mkdir "$BKB"; cp "$BKA/$BKS.jsonl" "$BKB/"; bkno "two transcripts of one session" "has 2 transcripts, and one is needed: " --session "$BKS" --to "$BKN"
+bkmut helpers/rehome.py 's/    if len(found) != 1:/    found = found[:1]\n    if False:/' "a session with two transcripts" --session "$BKS" --to "$BKN"
+bknew; mkdir -p "$BKB/$BKS"; echo mine > "$BKB/$BKS/x"; bkno "two folders beside it" "has 2 folders beside its transcript, and only one can go there: " --session "$BKS" --to "$BKN"
+bkmut helpers/rehome.py 's/if len(beside) > 1:/if False:/' "a session with two folders" --session "$BKS" --to "$BKN"
+bknew; echo 'no frontmatter' > "$bkmd"; bkno "a record that cannot be read" "unreadable record, left as it is" --session "$BKS" --to "$BKN"
+bkmut helpers/rehome.py 's/except (OSError, ValueError) as e:/except KeyError as e:/' "a record that cannot be read" --session "$BKS" --to "$BKN"
+bknew; bkr sync publish >/dev/null; mkdir "$BK/canon/testnode/-second"; echo 'no frontmatter' > "$BK/canon/testnode/-second/$BKS.md"; rm "$bkmd"; bkno "a record that cannot be read, and only the canon has" "unreadable record, left as it is" --session "$BKS" --to "$BKN"
+bknew; mv "$BKA/$BKS.jsonl" "$BKA/real"; ln -s real "$BKA/$BKS.jsonl"; bkno "a transcript that is a link" "$BKS.jsonl is a link: put the real file in its place" --session "$BKS" --to "$BKN"
+bkmut helpers/rehome.py 's/if os.path.islink(p) or os.path.isdir(p) == (p == path):/if False:/' "a link" --session "$BKS" --to "$BKN"
+bknew; mv "$BKA/$BKS" "$BKA/real"; ln -s real "$BKA/$BKS"; bkno "a folder beside it that is a link" "$BKS is a link: put the real folder in its place" --session "$BKS" --to "$BKN"
+bknew; rm -r "$BKA/$BKS"; mkdir "$BKB"; echo x > "$BKB/$BKS"; bkno "a file where the folder beside it goes" "is not what Claude Code puts there" --session "$BKS" --to "$BKN"
+if BKL="$BK/$(printf 'n\377')" && mkdir "$BKL" 2>/dev/null; then bknew; bkno "a folder whose name is not UTF-8" "is not UTF-8, and a transcript cannot hold it" --session "$BKS" --to "$BKL"; else skip "rehome BK5: this disk takes only names in UTF-8"; fi
+bknew; BKL="$BK/$(printf 'l%.0s' {1..200})"; mkdir -p "$BKL"; bkno "a path whose project folder is not known" "is too long to know the name" --session "$BKS" --to "$BKL"
+bkmut helpers/limits.py 's/return name if len(name) <= 200 else ""/return name/' "a long path" --session "$BKS" --to "$BKL"
+bknew; rm -r "$BKA"; bkno "a session without its transcript" "has a record and no transcript on this node" --session "$BKS" --to "$BKN"
+bknew; mkdir -p "$BK/canon/bravo/-x"; cp "$bkmd" "$BK/canon/bravo/-x/bkbravo1.md"; bkno "a session of another node" "is a session of node bravo" --session bkbravo1 --to "$BKN"
+bkno "an id that nothing has" "no session 'zz'" --session zz --to "$BKN"
+bkno "no --to" "--session <id> and --to <folder> required" --session "$BKS"
+bkno "an argument it does not know" "unknown argument '--dry-run'" --session "$BKS" --to "$BKN" --dry-run
+if BKX=$(bkr -u bravo rehome --session "$BKS" --to "$BKN"); then ko "rehome BK5: -u accepted"; else eq "rehome BK5: refused, on another node with -u" "$(grep -c "supported only with" <<<"$BKX")" 1; fi
+python3 - "$BK/local/shard.lock" <<'PYX' & BKP=$!
+import fcntl, sys, time
+fh = open(sys.argv[1], "a"); fcntl.flock(fh, fcntl.LOCK_EX); open(sys.argv[1] + ".held.lock", "w"); time.sleep(30)
+PYX
+for _ in {1..100}; do [ -e "$BK/local/shard.lock.held.lock" ] && break; sleep 0.1; done
+bkno "while another command writes the records" "another stk process holds" --session "$BKS" --to "$BKN"; kill "$BKP"; wait "$BKP" 2>/dev/null
+if [ "$(id -u)" = 0 ]; then skip "rehome BK5: root writes everywhere"; else
+  bknew; mkdir "$BKB"; chmod 500 "$BKB"; bkno "a project folder where it cannot write" "$BKB is not a folder where this user can write" --session "$BKS" --to "$BKN"
+  bkmut helpers/rehome.py 's/if not os.path.isdir(d) or not os.access(d, os.W_OK | os.X_OK):/if False:/' "a folder where it cannot write" --session "$BKS" --to "$BKN"; chmod 700 "$BKB"
+  bknew; chmod 400 "$BKA/$BKS.jsonl"; bkno "a transcript that it cannot write" "$BKS.jsonl cannot be read and written by this user" --session "$BKS" --to "$BKN"
+  bkmut helpers/rehome.py 's/if not os.access(path, os.R_OK | os.W_OK):/if False:/' "a transcript that it cannot write" --session "$BKS" --to "$BKN"; chmod 600 "$BKA/$BKS.jsonl"
+fi
+BKD=$(mktemp -d /dev/shm/stk-bk.XXXXXX 2>/dev/null) || BKD=""
+if [ -z "$BKD" ] || [ "$(df -P "$BKD" | awk 'END{print $6}')" = "$(df -P "$BK" | awk 'END{print $6}')" ]; then skip "rehome BK5: no second disk here"; else
+  bknew; ln -s "$BKD" "$BKB"; bkno "a project folder on another disk" "is on another disk than" --session "$BKS" --to "$BKN"
+  bkmut helpers/rehome.py 's/if os.stat(d).st_dev != os.stat(src).st_dev:/if False:/' "another disk" --session "$BKS" --to "$BKN"
+fi
+[ -z "$BKD" ] || rm -r "$BKD"
+
+# BK6: stopped before each operation on the disk, killed or with an error, then run again. A write is stopped halfway.
+bknew; cat > "$BK/stops.py" <<'PYX'
+import errno, glob, os, runpy, shutil, signal, sys
+bk, helper, sid, new, note = sys.argv[1:]
+home, orig = bk + "/home", open(bk + "/orig.jsonl", "rb").read()
+sys.path.insert(0, os.path.dirname(helper))
+for d in ("home", "local"): shutil.copytree(f"{bk}/{d}", f"{bk}/{d}.0", symlinks=True)
+def run(stop, how):
+    """-> (its exit, the operation where it was stopped)"""
+    pid = os.fork()
+    if pid == 0:
+        n = [0]
+        def wrap(name, real):
+            def f(*a, **k):
+                if name == "mkdir" and os.path.isdir(a[0]): return real(*a, **k)
+                n[0] += 1
+                if n[0] == stop:
+                    if name == "write": real(a[0], a[1][:len(a[1]) // 2])
+                    open(bk + "/at", "w").write(name)
+                    if how == "kill": os.kill(os.getpid(), signal.SIGKILL)
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real(*a, **k)
+            return f
+        for name in ("mkdir", "write", "fsync", "chmod", "replace", "rename"): setattr(os, name, wrap(name, getattr(os, name)))
+        sys.stdout = sys.stderr = open(bk + "/said", "w")
+        sys.argv = [helper, "--session", sid, "--node", "testnode", "--to", new, "--projects", home + "/projects", "--shard", bk + "/local/shard", "--apply"]
+        code = 0
+        try: runpy.run_path(helper, run_name="__main__")
+        except SystemExit as e: code = 1 if e.code else 0; print(e.code)
+        except BaseException as e: code = 9; print("Traceback", repr(e))
+        sys.stdout.flush(); os._exit(code)
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return code, open(bk + "/at").read() if os.path.exists(bk + "/at") else ""
+def state(done):
+    """what is wrong"""
+    t, d = glob.glob(home + f"/projects/*/{sid}.jsonl"), glob.glob(home + f"/projects/*/{sid}/tool-results/a.txt")
+    md, bad = glob.glob(bk + f"/local/shard/*/{sid}.md"), []
+    if len(t) != 1 or not open(t[0], "rb").read().startswith(orig): bad.append(f"transcripts {t}")
+    if len(d) != 1: bad.append(f"folders {d}")
+    if len(md) != 1 or note not in open(md[0]).read(): bad.append(f"records {md}")
+    if done and not bad:
+        import rehome
+        if rehome.last_folder(t[0]) != new or os.path.dirname(t[0]) != d[0].split(f"/{sid}/")[0]: bad.append("not in the new project")
+        if f"project_path: {new}" not in open(md[0]).read(): bad.append("record of the old project")
+    return bad
+for how in ("kill", "error"):
+    ops, stop = [], 0
+    while True:
+        stop += 1
+        for d in ("home", "local"): shutil.rmtree(f"{bk}/{d}"); shutil.copytree(f"{bk}/{d}.0", f"{bk}/{d}", symlinks=True)
+        if os.path.exists(bk + "/at"): os.unlink(bk + "/at")
+        code, at = run(stop, how)
+        if not at: break
+        ops.append(at)
+        bad = state(False) + ([] if code == (-9 if how == "kill" else 1) else [f"exit {code} {open(bk + '/said').read()}"])
+        if how == "error" and at in ("mkdir", "write", "fsync") and open(glob.glob(home + f"/projects/*/{sid}.jsonl")[0], "rb").read() != orig: bad.append("half a line is left")
+        code, _ = run(0, how)
+        bad += state(True) + ([f"again: exit {code} {open(bk + '/said').read()}"] if code else [])
+        if bad: print(how, stop, at, bad)
+    print(how, " ".join(ops))
+PYX
+BKX=$($PY "$BK/stops.py" "$BK" "$(cd "$H" && pwd -P)/rehome.py" "$BKS" "$BKN" "- a note  <!-- nid:1 -->" 2>&1); BKW="mkdir write fsync chmod replace rename rename"
+eq "rehome BK6: stopped at every step there is one transcript with all it had, and the same command does the rest" "$BKX" "kill $BKW
+error $BKW"
+sed 's/^            os.ftruncate(fd, before.st_size)$/            pass/' "$H/rehome.py" > "$BK/m/helpers/rehome.py"; rm -rf "$BK"/home.0 "$BK"/local.0; bknew
+if has "$($PY "$BK/stops.py" "$BK" "$BK/m/helpers/rehome.py" "$BKS" "$BKN" "- a note  <!-- nid:1 -->" 2>&1)" "half a line is left"; then ok "mutation BK6: without the way back a full disk leaves half a line"; else ko "mutation BK6: nothing seen"; fi
+bknew; sed 's/if .type == "relocated" then .relocatedCwd else .cwd end/.cwd/' "$STK" > "$BK/m/bin/stk"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "mutation BK2: scan that does not read the line has the old project" "$(BKSTK="$BK/m/bin/stk" bkr scan --all | jq -r .project_path)" "$BKO/sub"
+awk '/^_resolve_encoded\(\)/ { on = 1 } on && /\(\$e \| folder\)/ { sub(/\(\$e \| folder\)/, "$e.cwd"); on = 0 } { print }' "$STK" > "$BK/m/bin/stk"; eq "mutation BK4: note that does not read the line has the old project" "$(cmp -s "$STK" "$BK/m/bin/stk" || BKSTK="$BK/m/bin/stk" bkcd)" "$BKO/sub"
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
