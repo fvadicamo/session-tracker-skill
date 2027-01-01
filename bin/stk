@@ -66,6 +66,16 @@
 #                 also what its transcripts say now. The days are those of `timezone` (config). The last
 #                 lines say what is not in the numbers, if anything. --json: one object, with a row
 #                 for each day, model and project.
+#   search <word or phrase>... [--project <p>] [--who user|assistant] [--since <day>] [--until <day>]
+#          [--all] [--limit <n>] [--json]
+#                 when something was talked about: the sessions that have all the words in one turn, one
+#                 note or one line of the digest, the latest first, each with its passages. Case and
+#                 accents do not count; `*` at the end of a word takes all that begins so. The text is that
+#                 of the conversations of this node, names, notes and digests those of all. --who: the turns
+#                 of one of the two alone. Days as in `usage`. --all: also the sessions started by a program.
+#                 --limit: sessions shown (default 10). The first run makes <data_dir>/search.db, which
+#                 keeps the text after Claude Code deletes the conversations; from then on `publish`
+#                 updates it too. Delete it to turn this off. See references/search.md.
 #   dashboard [--triage]
 #                 global live view of "what was left open": runs dashboard.py
 #                 on the canon (on-host with canon_mode=local, otherwise via ssh). Exit 1
@@ -198,7 +208,7 @@
 # Global flags (before the subcommand):
 #   -u, --user <ssh-alias>   runs the subcommand on a remote node via ssh
 #                            (default: local). Allowlist: scan close edit note
-#                            publish dashboard repo-status. Open tab/resumability/shard
+#                            publish search dashboard repo-status. Open tab/resumability/shard
 #                            are local to the remote node: they run there (each argument
 #                            quoted for its shell). primary-check is deliberately
 #                            excluded (it would use -u to check the primary OF
@@ -1270,6 +1280,9 @@ cmd_publish() {
     _paths_check
     _py "$(_helpers_dir)/usage.py" --shard "$SHARD" --projects "$CLAUDE_DIR/projects" \
         || echo "[stk] publish: token usage not updated for every session (see above), publishing anyway" >&2
+    if [[ -f "$STK_LOCAL/search.db" ]]; then   # only where `stk search` made it
+        _search --update || echo "[stk] publish: the text for stk search not updated (see above), publishing anyway" >&2
+    fi
     cmd_sync publish
     cmd_index
     if [[ "$STK_CANON_GIT" == off ]]; then
@@ -1555,6 +1568,31 @@ cmd_usage() {
     local hint="stk sync pull"; [[ "$STK_CANON_MODE" == local ]] && hint="stk publish"
     _py "$(_helpers_dir)/usage_report.py" --index="$CANON/index.jsonl" --hint="$hint" --projects="$CLAUDE_DIR/projects" --node="$(resolve_node)" \
         --timezone="$STK_TIMEZONE" --day="$day" --since="$since" --until="$until" $json
+}
+
+# ---- subcommand: search -----------------------------------------------------
+_search() {
+    _py "$(_helpers_dir)/search.py" --db="$STK_LOCAL/search.db" --projects="$CLAUDE_DIR/projects" --turn="$JQ_FOLDER$JQ_TURN" \
+        --canon="$CANON" --shard="$SHARD" --node="$(resolve_node)" --timezone="$STK_TIMEZONE" "$@"
+}
+cmd_search() {
+    local -a words=() opts=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --project) require_arg "${2:-}" --project; opts+=("$1=$2"); shift 2;;
+            --who)     require_arg "${2:-}" --who;     opts+=("$1=$2"); shift 2;;
+            --since)   require_arg "${2:-}" --since;   opts+=("$1=$2"); shift 2;;
+            --until)   require_arg "${2:-}" --until;   opts+=("$1=$2"); shift 2;;
+            --limit)   require_arg "${2:-}" --limit;   opts+=("$1=$2"); shift 2;;
+            --all|--json) opts+=("$1"); shift;;
+            -*) die "search: unknown flag '$1'";;
+            *) words+=("$1"); shift;;
+        esac
+    done
+    [[ ${#words[@]} -gt 0 ]] || die "search: what? One or more words, or phrases in quotes"
+    _canon_check
+    local hint="stk sync pull"; [[ "$STK_CANON_MODE" == local ]] && hint="stk publish"
+    _search --hint="$hint" ${opts[@]+"${opts[@]}"} -- "${words[@]}"
 }
 
 # ---- subcommand: close ------------------------------------------------------
@@ -2453,7 +2491,7 @@ cmd_shim() {
 # -u <alias>: runs the subcommand on the remote node via ssh. Open tab, resumability
 # and the shard are LOCAL concepts of the node: they run there (e.g. `dashboard --triage`
 # detects the live tabs of THAT node; `close` respects its open-tab guard).
-# Allowlist: scan|close|edit|note|publish|dashboard|repo-status. primary-check is
+# Allowlist: scan|close|edit|note|publish|search|dashboard|repo-status. primary-check is
 # deliberately excluded (see comment at the top of the file): it would use -u to
 # check the primary of ANOTHER remote node, a pointless double hop.
 # Safe quoting of the arguments with _rq1 (holds spaces/special characters in --summary/--name
@@ -2461,8 +2499,8 @@ cmd_shim() {
 # prompts.
 if [[ -n "$REMOTE_USER" ]]; then
     case "$cmd" in
-        scan|close|edit|note|publish|dashboard|repo-status) ;;
-        *) die "-u/--user supported only with: scan close edit note publish dashboard repo-status (not '$cmd')";;
+        scan|close|edit|note|publish|search|dashboard|repo-status) ;;
+        *) die "-u/--user supported only with: scan close edit note publish search dashboard repo-status (not '$cmd')";;
     esac
     # colour: the remote stdout via ssh is not a tty, so we propagate FORCE_COLOR
     # if we are on a tty HERE (or FORCE_COLOR is already set) and NO_COLOR does not forbid it.
@@ -2486,6 +2524,7 @@ case "$cmd" in
     index) cmd_index "$@";;
     publish) cmd_publish "$@";;
     usage) cmd_usage "$@";;
+    search) cmd_search "$@";;
     dashboard) cmd_dashboard "$@";;
     where) cmd_where "$@";;
     repo-status) cmd_repo_status "$@";;

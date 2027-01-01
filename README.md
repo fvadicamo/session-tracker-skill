@@ -101,7 +101,8 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
     (per node, not git)    node, shard/<encoded>/<sid>.md, manifest.jsonl,
                            naming-map.yaml (copy), hook.log, shard.lock (held by
                            a command while it writes a record), sync.lock,
-                           base/ (the records at the last exchange with [3])
+                           base/ (the records at the last exchange with [3]),
+                           search.db (the text that `stk search` keeps)
         |  stk sync publish    (rsync into the node's subfolder of the canon)
         v
 [3] THE CANON           <data_dir>/store (canon_mode=local, default)
@@ -142,6 +143,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand; both names pass the name guard of `close` | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
 | `usage [<day> \| [--since <day>] [--until <day>]] [--json]` | tokens used in a day (default today) or in a range, both ends included, by day, model and project: every node from its records, this one also from the transcripts that changed since. The lines under the table say what is not in the numbers: sessions whose day is not known, a node with an older `stk`, or whose last records are not here yet, transcripts already deleted. Read-only | canon as seen here, transcripts of this node |
+| `search <word or phrase>... [--project <p>] [--who user\|assistant] [--since <day>] [--until <day>] [--all] [--limit <n>] [--json]` | when something was talked about: the sessions that have all the words in one turn, note or line of the digest, latest first, with the passages, the decisions and the open points. The first run makes `<data_dir>/search.db`, with the text of the conversations of this node: it stays after Claude Code deletes them, never leaves the node, and deleting the file turns it off (`references/search.md`) | text of this node, records of all; or `-u <alias>` |
 | `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes) and gives the day on which Claude Code deletes each transcript of this node; without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
 | `where (--current\|--session <id> \| --cwd <p> --node <n>) [--intent <s>] [--human]` | read-only placement: the subject's home versus where you are, JSON `verdict` plus candidates | local (no network) |
 | `repo-status <path>` | one-shot git state of a path (branch, dirty, ahead, behind), pure bash, no fetch | local, or `-u <alias>` |
@@ -155,7 +157,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `hook` | the `SessionStart` entry: injects the clauses enabled in the config ("Node configuration") | local |
 
 `-u <alias>` runs the subcommand on a remote node over ssh. **Allowlist**:
-`scan close edit note publish dashboard repo-status`. Everything runs **on the remote node**, because
+`scan close edit note publish search dashboard repo-status`. Everything runs **on the remote node**, because
 open tabs, resumability and the shard are local concepts of that node (for example
 `stk -u <alias> dashboard --triage` detects the live tabs *of that node*). The other subcommands
 stay local and talk to the canon over rsync and ssh.

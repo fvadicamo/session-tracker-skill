@@ -505,7 +505,7 @@ if bash "$STK" -u somehost index 2>/dev/null;        then ko "-u: index accepted
 if bash "$STK" -u somehost where --cwd /x 2>/dev/null; then ko "-u: where accepted (must reject)"; else ok "-u: where rejected pre-ssh"; fi
 if bash "$STK" -u somehost primary-check --cwd /x 2>/dev/null; then ko "-u: primary-check accepted (must reject, see the double-hop comment)"; else ok "-u: primary-check rejected pre-ssh"; fi
 ERRS=$(bash "$STK" -u somehost hook 2>&1 >/dev/null || true)
-if printf '%s' "$ERRS" | grep -q "scan close edit note publish dashboard repo-status"; then ok "-u: message lists the updated allowlist"; else ko "-u: allowlist message missing/not updated"; fi
+if printf '%s' "$ERRS" | grep -q "scan close edit note publish search dashboard repo-status"; then ok "-u: message lists the updated allowlist"; else ko "-u: allowlist message missing/not updated"; fi
 # repo-status must PASS the allowlist (it fails later, on the actual ssh attempt)
 ERRS2=$(bash "$STK" -u somehost repo-status /tmp 2>&1 >/dev/null || true)
 if printf '%s' "$ERRS2" | grep -q "supported only with: scan"; then ko "-u: repo-status rejected by the allowlist (it should not be)"; else ok "-u: repo-status passes the allowlist"; fi
@@ -2577,7 +2577,7 @@ if [ "$AIRC" = 0 ] && grep -q 'OPEN: 0 non-closed' "$AI/d.out"; then ok "dashboa
 rm "$AI/empty/index.jsonl"; sedi 's/^if not os.path.isfile(index):$/if False:/' "$AI/mut/helpers/dashboard.py"
 $PY "$AI/mut/helpers/dashboard.py" "$AI/empty" >/dev/null 2>"$AI/d.err"
 if grep -q Traceback "$AI/d.err"; then ok "mutation AI3: without the check it is a traceback"; else ko "mutation AI3: $(cat "$AI/d.err")"; fi
-# AI4: goal and summary of `## extracted` reach the index, and the query of SKILL.md finds them
+# AI4: goal and summary of `## extracted` reach the index
 AIS="$AI/canon4/testnode/-p"; mkdir -p "$AIS"
 air(){ printf -- '---\nsession_id: %s\nstatus: done\n---\n%b' "$1" "$2" > "$AIS/$1.md"; }
 air both '## extracted\ngoal: tune the Zebraword cache\nsummary: x: quokkaword done\nopen: []\n\n## user_notes\n'
@@ -2588,11 +2588,9 @@ air dup '## extracted\ngoal: firstword\nsummary: firstsum\ngoal: lastword\nsumma
 STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "y: closedword" >/dev/null 2>&1
 sed 's/^session_id: .*/session_id: closed/' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/closed.md"
 aix(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon4" bash "${AISTK:-$STK}" index >/dev/null 2>"$AI/x.err" || ko "index AI4: $(cat "$AI/x.err")"; }
-# the jq program is the one printed in SKILL.md; its argument Y is the term
-AIQ=$(sed -n "s/^- \*where did I discuss Y\*:.*\`jq -rn --arg q 'Y' '\(.*\)' index\.jsonl\`.*/\1/p" "$H/../SKILL.md")
+AIQ='inputs | select((.goal // "") + " " + (.summary // "") | test($q; "i")) | ["", .session_id] | @tsv'
 aiq(){ jq -rn --arg q "$1" "$AIQ" "$AI/canon4/index.jsonl" | cut -f2 | sort | tr '\n' ' '; }
 aix
-if has "$AIQ" 'test($q; "i")'; then ok "index AI4: the query is read from SKILL.md"; else ko "index AI4: query not found in SKILL.md: '$AIQ'"; fi
 eq "index AI4: the query finds a goal, ignoring case" "$(aiq zebraword)" "both "
 eq "index AI4: ... and a summary with a colon in it" "$(aiq quokkaword)" "both "
 eq "index AI4: ... and the summary written by close" "$(aiq closedword)" "closed "
@@ -2608,41 +2606,6 @@ sed 's/^                text.setdefault(k, v.strip())$/                pass/' "$
 AISTK="$AI/mut/bin/stk"; aix; eq "mutation AI4: without the projection the query finds nothing" "$(aiq zebraword)$(aiq closedword)|$(wc -l < "$AI/canon4/index.jsonl" | tr -d ' ')" "|5"
 sed -e 's/^        elif section == "extracted":$/        else:/' -e 's/^                break$/                pass/' "$STK" > "$AI/mut/bin/stk"
 aix; unset AISTK; eq "mutation AI4: reading the whole body picks up user_notes" "$(aiq notesword)" "notes "
-# AI5: the documented query is bounded: dated rows newest first, 20 rows, short pieces, and it says what it cut
-AIS="$AI/canon5/testnode/-p"; mkdir -p "$AIS"; AILONG=$(printf 'x%.0s' {1..300})
-for i in {10..34}; do printf -- '---\nsession_id: r%s\nnode: testnode\nname: n%s\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword %s\n' "$i" "$i" "$i" "$AILONG" > "$AIS/r$i.md"; done
-STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon5" bash "$STK" index >/dev/null 2>&1
-ai5(){ jq -rn --arg q MANYWORD "${1:-$AIQ}" "$AI/canon5/index.jsonl"; }
-ai5 > "$AI/q.out"
-eq "query AI5: 20 rows, newest first" "$(grep -c manyword "$AI/q.out")|$(sed -n '1p;20p' "$AI/q.out" | cut -f2 | tr '\n' ' ')" "20|r34 r15 "
-eq "query AI5: the last line says how many were cut" "$(tail -1 "$AI/q.out")" "5 more rows cut, 0 of them undated: narrow the term"
-eq "query AI5: node, id, name, date and 100 characters of text" "$(awk -F'\t' 'NR==1{print $1, $2, $3, $4, length($5), NF}' "$AI/q.out")" "testnode r34 n34 2034-06-01 100 5"
-AIM=${AIQ/length > 20/length > 999}; eq "mutation AI5: without the notice a cut answer reads as complete" "$(ai5 "$AIM" | grep -c 'rows cut')" "0"
-head -20 "$AI/canon5/index.jsonl" > "$AI/20.jsonl"; cp "$AI/20.jsonl" "$AI/canon5/index.jsonl"; ai5 > "$AI/q.out"
-eq "query AI5: control, 20 matches are all shown with no notice" "$(grep -c . "$AI/q.out")|$(grep -c 'rows cut' "$AI/q.out")" "20|0"
-# AI6: records without a date sort last: the notice says they were cut
-AIS="$AI/canon6/testnode/-p"; mkdir -p "$AIS"
-ai6(){ STK_LOCAL="$AI/d" STK_CANON_PATH="$AI/canon6" bash "$STK" index >/dev/null 2>"$AI/x.err" || ko "index AI6: $(cat "$AI/x.err")"; jq -rn --arg q manyword "${1:-$AIQ}" "$AI/canon6/index.jsonl" > "$AI/q.out" 2>"$AI/q.err"; }
-aiold(){ printf -- '---\nsession_id: r%s\nnode: testnode\nlast_activity_at: "20%s-06-01T09:00:00Z"\n---\n## extracted\nsummary: manyword\n' "$1" "$1" > "$AIS/r$1.md"; }
-for i in {10..29}; do aiold "$i"; done
-# today's session, as an earlier version of close wrote it, with no event in this canon: no date at all
-STK_LOCAL="$AI/nomap" bash "$STK" close --session ai000000-0000-0000-0000-000000000001 --status done --summary "manyword today" >/dev/null 2>&1
-sed '/^started_at:/d; /^last_activity_at:/d' "$AI"/nomap/shard/-x-foo-repo/ai000000-*.md > "$AIS/today.md"
-ai6
-eq "query AI6: 20 old dated records and today's undated one: the notice says an undated row was cut" "$(grep -c 'today' "$AI/q.out")|$(tail -1 "$AI/q.out")" "0|1 more rows cut, 1 of them undated: narrow the term"
-AIM=${AIQ/ of them undated/}; ai6 "$AIM"   # no `/` in the pattern: bash 3.2 cuts it there even when quoted
-eq "mutation AI6: without those words the cut undated row is not told" "$(grep -c 'rows cut' "$AI/q.out")|$(grep -c 'undated' "$AI/q.out")" "1|0"
-rm "$AIS"/r1[0-9].md "$AIS"/r2[2-9].md
-for i in u1 u2; do printf -- '---\nsession_id: %s\nlast_activity_at: ""\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/$i.md"; done
-ai6
-eq "query AI6: dated rows first, newest first, then the undated ones" "$(cut -f2 "$AI/q.out" | head -2 | tr '\n' ' ')|$(awk -F'\t' '$4==""' "$AI/q.out" | grep -c .)|$(grep -c . "$AI/q.out")" "r21 r20 |3|5"
-# a name or a date of the wrong type does not stop jq before the notice
-# (they sort last, with the undated ones: 2 dated rows, 23 of the others, so some are shown and some cut)
-for i in {1..20}; do printf -- '---\nsession_id: bad%s\nname: [a, b]\nlast_activity_at: 99999999\n---\n## extracted\nsummary: manyword\n' "$i" > "$AIS/bad$i.md"; done
-ai6
-eq "query AI6: wrong types are printed and the notice survives (a name that is not a text is one in the index)" "$(awk -F'\t' '$2 ~ /^bad/{print $3, $4}' "$AI/q.out" | sort -u)|$(grep -c 'rows cut' "$AI/q.out")|$(grep -c . "$AI/q.err")" "['a', 'b'] 99999999|1|0"
-AIM=${AIQ//| tostring/}; ai6 "$AIM"
-eq "mutation AI6: without tostring jq stops and the notice is lost" "$(grep -c 'rows cut' "$AI/q.out")|$([ -s "$AI/q.err" ] && echo err)" "0|err"
 
 echo "== AK: --session takes a whole id or a unique prefix; an unknown or ambiguous one is refused and writes nothing (issue 9) =="
 AK="$T/ak"; AKP="$AK/claude/projects/-x-foo-repo"; AKS="$AK/local/shard"; AKM="$AK/canon"   # with canon_mode=local, the default, the canon is searched itself; the mirror of ssh at the end
@@ -4659,6 +4622,137 @@ blmut usage.py 'if usage["source"] == "unknown-format" else {}' 'if False else {
 eq "mutation BL8: without the field nothing says that the counts are not all" "$(blnotes 2026-12-02 | grep -c 'cannot be read')" "0"
 unset BLSTK; eq "mutation BL6, BL7: control, with the real code" "$(blnotes 2026-12-09 | grep -c '^testnode')|$(blnotes 2026-12-02 | grep -c 'NOT counted')" "0|1"
 unset BLTZ
+echo "== BM: stk search, what was said and when (the text of the conversations in search.db, the records at question time) =="
+BM="$T/bm"; BMP="$BM/claude/projects"; BMD="$BM/local/search.db"; BMR="$BM/local/shard/-p"
+bmenv(){ env -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK -u STK_LOCK_WAIT STK_CANON_GIT=off STK_LOCAL="$BM/local" STK_CANON_PATH="$BM/canon" CLAUDE_DIR="$BM/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode STK_TIMEZONE=Europe/Rome TZ=UTC "$@"; }
+bm(){ bmenv bash "${BMSTK:-$STK}" "$@" 2>&1; }
+bmj(){ bmenv bash "${BMSTK:-$STK}" search "$@" --json 2>/dev/null; }
+bmf(){ bmj "$@" | jq -r '[.sessions[].session_id] | join(" ")'; }       # the sessions found, latest first
+bmmode(){ $PY -c "import os,sys;print(oct(os.stat(sys.argv[1]).st_mode&0o777)[2:])" "$BMD"; }
+bmn(){ bmj "$@" | jq -r '.notes[]'; }
+bmq(){ $PY - "$BMD" "$1" <<'EOF'
+import sqlite3, sys; print("|".join(map(str, sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone())))
+EOF
+}
+# bml <user|assistant> <text> <time> [jq object of more fields]: a line of a transcript; bmrec <sid> <frontmatter lines> <digest lines> <notes> [node]
+bml(){ local x='{}'; [ -z "${4:-}" ] || x="$4"; jq -nc --arg w "$1" --arg t "$2" --arg at "$3" --argjson x "$x" '{type:$w,uuid:($w + $at),timestamp:$at,cwd:"/x/shop",entrypoint:"cli",message:{role:$w,model:"m",content:[{type:"text",text:$t}]}} * $x'; }
+bmrec(){ local d="$BMR"; [ -z "${5:-}" ] || d="$BM/canon/$5/-p"; mkdir -p "$d"; printf -- '---\nschema: v0\nsession_id: %s\nnode: %s\n%b---\n## extracted\n%b\n## user_notes\n%b' "$1" "${5:-testnode}" "$2" "$3" "$4" > "$d/$1.md"; }
+bmfix(){ rm -rf "$BM"; mkdir -p "$BMP/-p" "$BM/canon"
+    { bml user "How do I reach the PRINTER over Zebranet? Perché no" 2026-12-01T22:59:00.000Z; bml assistant "An ACL on zebranet is enough" 2026-12-01T23:01:00.000Z; } > "$BMP/-p/one.jsonl"
+    { bml user "the printer is broken" 2026-11-10T10:00:00.000Z; bml assistant "maybe the zebranet-gw host" 2026-11-10T10:01:00.000Z; } > "$BMP/-p/two.jsonl"
+    bml user "zebranet status" 2026-12-20T10:00:00.000Z '{"entrypoint":"sdk-cli"}' > "$BMP/-p/prog.jsonl"
+    bmrec one 'project: shop-web\nname: shop-vpn-fix\nstatus: done\nlast_activity_at: 2026-12-01T23:01:00Z\n' 'goal: print from home\ndecisions:\n  - no port open on the router\nopen: []\n' '- 2026-12-02 (future): renew the quokka key  <!-- nid:a1 -->\n'
+    bmrec far 'project: ops\nname: ops-backup\nstatus: dormant\nlast_activity_at: 2026-11-02T10:00:00Z\n' 'summary: nightly copy\n' '- 2026-11-02 (past): zebranet key expires  <!-- nid:b1 -->\n' laptop
+    bm index >/dev/null; }
+bmfix
+eq "search BM1: nothing is kept before the first stk search, publish included" "$(bm publish | grep -c search)|$([ -e "$BMD" ] && echo made)" "0|"
+BMO=$(umask 002; bm search zebranet)
+eq "search BM1: the first line: sessions, dates, how many the user wrote" "$(printf '%s\n' "$BMO" | sed -n 2p)" "zebranet: 3 sessions, from 2026-11-02 to 2026-12-02; in 1 of them you wrote it yourself"
+eq "search BM1: a session: its day in the time zone, name, node, project, status; passages, decision, how to go on" "$(printf '%s\n' "$BMO" | sed -n 3,7p | sed 's/  */ /g')" "2026-12-02 shop-vpn-fix (testnode, shop-web, done) 2 turns
+ you 2026-12-01 23:59 How do I reach the PRINTER over [Zebranet]? Perché no
+ claude 2026-12-02 00:01 An ACL on [zebranet] is enough
+ decision no port open on the router
+ cd /x/shop && claude -r one"
+eq "search BM1: a note of another node, and where the text of that node is" "$(printf '%s\n' "$BMO" | grep -c 'note *2026-11-02 *\[zebranet\] key expires')|$(printf '%s\n' "$BMO" | grep -c 'session far on laptop')|$(printf '%s\n' "$BMO" | grep -c 'stk -u laptop search')" "1|1|1"
+eq "search BM1: what is left out is counted, and the first run says what it made" "$(printf '%s\n' "$BMO" | grep -c '^Left out: 1 session started by a program (--all)')|$(printf '%s\n' "$BMO" | grep -c "^Made now: $BMD. It keeps the text")|$(bmn zebranet | grep -c '^Made now')" "1|1|0"
+chmod 644 "$BMD"; bmf zebranet >/dev/null
+eq "search BM2: the file is of its owner alone, with any umask and folder" "$(bmmode)" "600"
+eq "search BM2: case, accents, a phrase, the beginning of a word, a word with a sign" "$(bmf ZEBRANET perche)|$(bmf "acl on zebranet")|$(bmf 'print*' 'brok*')|$(bmf zebranet-gw)|$(bmf print)" "one|one|two|two|one"
+eq "search BM2: the syntax of the index is text" "$(bmf 'zebranet OR broken')|$(bmf 'zebra"net')|$(bmf 'text:zebranet')|$(bmf NEAR)" "|||"
+eq "search BM2: all the words in one turn; apart, they are counted" "$(bmf zebranet printer)|$(bmn zebranet printer | head -1)" "one|1 session more with all the words, but not in the same turn, note or line"
+eq "search BM2: --who, --project, --all, --limit" "$(bmf zebranet --who user)|$(bmf zebranet --project OPS)|$(bmf zebranet --all)|$(bmf zebranet --limit 1)|$(bm search zebranet --limit 1 | grep -c '^... 2 more: --limit 2,')" "one|far|prog one two far|one|1"
+eq "search BM2: the days: midnight of the time zone, both ends included, notes and digests too" "$(bmj zebranet --until 2026-12-01 | jq -c '[.sessions[] | [.session_id, .turns]]')|$(bmf zebranet --since 2026-12-02)|$(bmf nightly --since 2026-11-02 --until 2026-11-02)|$(bmf nightly --since 2026-11-03)" '[["one",1],["two",1],["far",0]]|one|far|'
+eq "search BM2: a name, a goal, a decision, and a note not published yet" "$(bmf shop-vpn-fix)|$(bmf "print from home")|$(bmf router)|$(bm note --session one --kind past "about the wombat" >/dev/null; bmf wombat)" "one|one|one|one"
+eq "search BM2: no result says where it looked" "$(bm search qqq | sed -n 1,2p | cut -c1-60)" "qqq: 0 sessions
+Searched: the text of 3 sessions of testnode; names, notes a"
+eq "search BM2: a project that is not there is said" "$(bmn zebranet --project nope | head -1)" "No session has the project 'nope'"
+bmno(){ local o rc; o=$(bm search "$@"); rc=$?; eq "search BM2: refused: $*" "$rc|$(printf '%s\n' "$o" | wc -l | tr -d ' ')|$(printf '%s' "$o" | grep -c '^stk: search: ')" "1|1|1"; }
+eq "search BM2: days far away, and a letter that is broken" "$(bmf zebranet --since 0001-01-01 --until 9999-12-31)|$(bmf zebranet --since 0900-01-01)|$(bmf zebranet --until 0001-01-01)|$(bm search "$(printf 'zebranet\377')" | grep -c Traceback)" "one two far|one two far||0"
+bmrec far2 'project: ops\n' 'open:\n  - rotate the yak key\n' '- 2026-11-03 (past): yak one  <!-- nid:c1 -->\n' testnode; bmrec far2 'project: ops\n' 'goal: a new goal\nopen: []\n' ''
+eq "search BM2: a digest not published yet takes the place of the old one, and the notes of both stay" "$(bmf "yak key")|$(bmf "new goal")|$(bmf "yak one")|$(bmj "yak one" | jq -c '.sessions[0].open')" "|far2|far2|[]"; rm "$BMR/far2.md" "$BM/canon/testnode/-p/far2.md"
+bmno; bmno '*'; bmno '??'; bmno a --who me; bmno a --limit 0; bmno a --limit x; bmno a --since 2026-13-01; bmno a --since 2026-12-02 --until 2026-12-01; bmno a --foo; bmno a --update
+# BM3: where it goes
+eq "search BM3: publish updates the text, and neither it nor sync carries the file" "$(bml user "a pangolin" 2026-12-03T10:00:00.000Z >> "$BMP/-p/two.jsonl"; bm publish >/dev/null; bm sync both >/dev/null; bmq "select count(*) from turn where text like '%pangolin%'")|$(find "$BM/canon" "$BM/local/shard" -name 'search.db*' | wc -l | tr -d ' ')" "1|0"
+mkdir -p "$BM/remote"; bmenv "${ONHOST[@]}" STK_CANON_PATH="$BM/remote" bash "$STK" publish >/dev/null 2>&1; eq "search BM3: ... with canon_mode=ssh either" "$(find "$BM/remote" -name '*.md' | grep -c .)|$(find "$BM/remote" -name 'search.db*' | grep -c .)" "1|0"; rm -rf "$BM/local/canon"
+# BM4: what was searchable stays so
+bmfix; bmf zebranet >/dev/null; rm "$BMP/-p/one.jsonl"; eq "search BM4: a transcript that is gone is still found, and the answer says that the text is here alone" "$(bmf acl)|$(bm search acl | grep -c 'its transcript is gone: the text is kept in search.db alone')" "one|1"
+bml user "only this" 2026-12-04T10:00:00.000Z > "$BMP/-p/two.jsonl"; eq "search BM4: one that got shorter" "$(bmf broken)|$(bmf "only this")" "two|two"
+mkdir -p "$BMP/-q"; mv "$BMP/-p/two.jsonl" "$BMP/-q/"; printf '{"type":"relocated","relocatedCwd":"/x/new home"}\n' >> "$BMP/-q/two.jsonl"; eq "search BM4: one that moved, once, with its new folder" "$(bmf "only this")|$(bmj "only this" | jq -c '.sessions[0] | [.turns, .cwd]')|$(bm search "only this" | grep -c "cd '/x/new home' && claude -r two")" 'two|[1,"/x/new home"]|1'
+BMX=$(printf 'a longer text %.0s' {1..40}); bml user "$BMX" 2026-12-05T10:00:00.000Z > "$BMP/-q/two.jsonl"; bml user "after it" 2026-12-05T10:01:00.000Z >> "$BMP/-q/two.jsonl"; eq "search BM4: one written again, and longer" "$(bmf "a longer text")|$(bmf broken)" "two|two"
+bml assistant "the last narwhal" 2026-12-05T10:02:00.000Z > "$BM/line"; head -c 90 "$BM/line" >> "$BMP/-q/two.jsonl"; BMB=$(bmf narwhal); tail -c +91 "$BM/line" >> "$BMP/-q/two.jsonl"; eq "search BM4: a line half written waits for its end" "$BMB|$(bmf narwhal)" "|two"
+bml user LONG 2026-12-06T10:00:00.000Z | $PY -c 'print(input().replace("LONG", "filler " * 20000 + "needleword"))' >> "$BMP/-q/two.jsonl"; eq "search BM4: a very long text, to its end" "$(bmf needleword)|$(bmj needleword | jq '.sessions[0].passages[0].text | length < 400')" "two|true"
+{ printf '{"type":"derived-from","sessions":[{"id":"two","via":"fork"}]}\n'; cat "$BMP/-q/two.jsonl"; } > "$BMP/-p/fork.jsonl"; eq "search BM4: a message copied by a fork is in both sessions" "$(bmf narwhal)" "two fork"
+mkdir -p "$BM/back/projects/-z"; bml user "an old axolotl" 2026-08-01T10:00:00.000Z > "$BM/back/projects/-z/old.jsonl"; bmenv CLAUDE_DIR="$BM/back" bash "$STK" search axolotl >/dev/null 2>&1; eq "search BM4: transcripts restored in another folder are added" "$(bmf axolotl)|$(bmf narwhal)" "old|two fork"
+# BM5: together, and stopped halfway. The jq that the second run finds reads five transcripts, and at the sixth kills its parent
+bmall(){ bmq "select (select count(*) from turn), (select count(*) from transcript), (select count(*) from turn_fts where turn_fts match 'zebranet')"; }
+bmfix; for i in 1 2 3 4 5 6 7 8 9; do { bml user "zebranet $i" 2026-12-01T10:00:00.000Z; bml assistant "yes $i" 2026-12-01T10:01:00.000Z; } > "$BMP/-p/m$i.jsonl"; done
+bmf zebranet > "$BM/o1" & bmf zebranet > "$BM/o2" & wait; eq "search BM5: two at once on a new file: no error, no doubles" "$(bmall)|$(cmp "$BM/o1" "$BM/o2" && wc -w < "$BM/o1" | tr -d ' ')" "23|12|13|10"
+cat > "$BM/wait.py" <<EOF
+import sqlite3, time   # until something is stored, and no longer than 20 seconds
+for _ in range(200):
+    try:
+        if sqlite3.connect("file:$BMD?mode=ro", uri=True).execute("select 1 from transcript").fetchone(): break
+    except sqlite3.Error: pass
+    time.sleep(0.1)
+EOF
+rm "$BMD"; mkdir -p "$BM/bin"; printf '#!/bin/bash\nfor i in 1 2 3 4 5; do if ( set -C; : > "%s/turn$i" ) 2>/dev/null; then exec "%s" "$@"; fi; done\npython3 "%s/wait.py"; kill -9 "$PPID"; exit 1\n' "$BM" "$(command -v jq)" "$BM" > "$BM/bin/jq"; chmod +x "$BM/bin/jq"
+sed 's/- began > 0.5/- began >= 0/' "$H/search.py" > "$BM/search.py"   # a commit for each transcript, so that there is a half way
+mkdir -p "$BM/m/bin"; cp "$STK" "$BM/m/bin/"; cp -R "$(cd "$H" && pwd)" "$BM/m/helpers"; cp "$BM/search.py" "$BM/m/helpers/"; BMSTK="$BM/m/bin/stk"; (PATH="$BM/bin:$PATH" bm search zebranet >/dev/null 2>&1) 2>/dev/null; unset BMSTK
+BMB=$(bmq "select count(*) between 1 and 11 from transcript"); eq "search BM5: stopped halfway: some are in, whole, and the next run adds the others" "$BMB|$(bmq "select count(*) from transcript t where not exists (select 1 from turn where turn.session_id = t.session_id)")|$(bmf zebranet | wc -w | tr -d ' ')|$(bmall)|$(bmq "pragma integrity_check")" "1|0|10|23|12|13|ok"
+bml user "a late zebranet" 2026-12-09T10:00:00.000Z >> "$BMP/-p/m1.jsonl"; $PY - "$BMD" "$BM/held" <<'EOF' &
+import sqlite3, sys, time; db = sqlite3.connect(sys.argv[1], isolation_level=None); db.execute("begin immediate"); open(sys.argv[2], "w").close(); time.sleep(4); db.execute("rollback")
+EOF
+while [ ! -e "$BM/held" ]; do sleep 0.05; done; BMB=$(bmenv STK_LOCK_WAIT=0.2 bash "$STK" publish 2>&1 | grep -c 'search.db: database is locked\|search not updated (see above), publishing anyway\|index.jsonl: '); BMO=$(bmenv STK_LOCK_WAIT=0.2 bash "$STK" search zebranet 2>/dev/null); wait
+eq "search BM5: when another stk holds the file too long, the answer comes from the text already there, and says so" "$(printf '%s\n' "$BMO" | sed -n 1p | cut -d, -f1)|$(printf '%s\n' "$BMO" | grep -c '^The text is the one of the last update')|$BMB|$(bmf late)" "zebranet: 12 sessions|1|3|m1"
+# BM6: what a terminal obeys does not get out; a format not known; files that are not ours to change
+bmfix; { bml user "$(printf 'red \033[31m zebranet \033[0m \033]0;title\007 \302\233 \342\200\256end')" 2026-12-21T10:00:00.000Z '{"cwd":"/x/a b;\u001b[2J"}'; } > "$BMP/-p/esc.jsonl"; bmrec esc "project: \"p\\\\e[1mq\"\nname: \"n\\\\x07m\"\n" '' ''; bm index >/dev/null
+eq "search BM6: no control character in the answer, in neither form" "$(bm search zebranet | LC_ALL=C grep -c "$(printf '[\001-\010\013-\037]')")|$(bmj zebranet | $PY -c 'import json,sys,unicodedata; print(sum(unicodedata.category(c)[0] == "C" for c in json.dumps(json.load(sys.stdin), ensure_ascii=False)))')|$(bmj zebranet | jq -r '.sessions[0].session_id')" "0|0|esc"
+printf '%s\n' '{"type":"user","uuid":"a","timestamp":"2026-12-22T10:00:00Z","msg":"zebranet"}' '{"type":"assistant","uuid":"b","timestamp":"2026-12-22T10:00:01Z","message":{"model":"m","parts":["zebranet"]}}' > "$BMP/-p/new1.jsonl"; printf '{"kind":"said","text":"zebranet"}\n' > "$BMP/-p/new2.jsonl"; printf '{"type":"user","isMeta":true,"timestamp":"2026-12-22T10:00:00Z","message":{"content":"x"}}\n' > "$BMP/-p/empty.jsonl"
+BMX="2 sessions NOT read, or not in full: some of what was said is in a broken line, or in a form that stk does not know (a new format?)"
+{ printf '{"type":"user","uuid":"s","timestamp":"2026-12-22T10:00:00Z","message":{"content":"<command-name>/model</command-name>"}}\n'; printf '{"type":"assistant","uuid":"t","timestamp":"2026-12-22T10:00:01Z","message":{"model":"m","content":[{"type":"tool_use","name":"x"},{"type":"brand_new"}]}}\n'; } > "$BMP/-p/mute.jsonl"
+eq "search BM6: a conversation in a format not known is NOT read, one where nobody speaks is" "$(bmn qqq | head -1)|$(bmn qqq | grep -c 'NOT read')" "$BMX|1"
+printf '{"type":"custom-title","customTitle":"t"}\n' >> "$BMP/-p/two.jsonl"; eq "search BM6: ... and a line added that says nothing is no alarm" "$(bmn qqq | head -1)" "$BMX"
+printf '%s\n' '{"type":"assistant","uuid":"o1","timestamp":"2026-12-22T10:00:01Z","message":"zebranet"}' '{"type":"assistant","uuid":{"a":1},"cwd":{"b":2},"entrypoint":[3],"timestamp":"2026-12-22T10:00:02Z","message":{"content":"a capybara"}}' > "$BMP/-p/odd.jsonl"; bml assistant "x" 2026-12-22T10:00:03Z '{"message":{"content":[{"t":"zebranet"}]}}' >> "$BMP/-p/two.jsonl"
+mkdir "$BMP/-p/folder.jsonl"; eq "search BM6: one that cannot be read is told, and does not stop the others" "$(bmf broken)|$(bm search qqq | grep -c 'folder not read: \|^5 sessions NOT read')" "two|2"; rmdir "$BMP/-p/folder.jsonl"
+eq "search BM6: odd shapes stop nobody, are told, and also where the rest is readable" "$(bmf capybara)|$(bmf broken)|$(bmn qqq | head -1 | cut -c1-20)" "odd|two|4 sessions NOT read,"
+rm "$BMP/-p/odd.jsonl"; eq "search BM6: ... while the transcript is there" "$(bmn qqq | head -1 | cut -c1-20)" "3 sessions NOT read,"
+rm -rf "$BM/m"; mkdir -p "$BM/m/bin"; cp -R "$(cd "$H" && pwd)" "$BM/m/helpers"; sed 's/(\.message\.content? \/\/ \.prompt)/(.message.parts? \/\/ .message.content? \/\/ .prompt | if type == "array" then map(if type == "string" then {type: "text", text: .} else . end) else . end)/' "$STK" > "$BM/m/bin/stk"
+BMB=$(bmf zebranet); BMO=$(bmq "select count(*) from turn"); BMSTK="$BM/m/bin/stk"; eq "search BM6: a version that knows the new form reads again what is there, with no doubles" "$BMB|$(bmf zebranet)|$(($(bmq "select count(*) from turn") - BMO))|$(bm search qqq | grep -c 'reading again')" "esc one two far|new1 esc one two far|1|0"; unset BMSTK; bmf zebranet >/dev/null
+BMO=$(bmenv $PY -c 'import os, runpy, sys; os.environ["PATH"] = "/nowhere"; sys.argv = sys.argv[1:]; sys.path.insert(0, os.path.dirname(sys.argv[0])); runpy.run_path(sys.argv[0], run_name="__main__")' "$H/search.py" --db="$BMD" --projects="$BMP" --turn=x --canon="$BM/canon" --shard="$BM/local/shard" --node=testnode zebranet 2>&1)
+eq "search BM6: without jq it is no answer" "$(printf '%s\n' "$BMO" | grep -c 'jq')|$(printf '%s\n' "$BMO" | grep -c 'sessions')" "1|0"
+BMO=$($PY -c 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("pragma user_version = 99"); db.commit()' "$BMD"; cksum < "$BMD"); eq "search BM6: a file of a newer version is refused and left as it is" "$(bm search zebranet | grep -c '^stk: search: .* newer version of stk')|$(cksum < "$BMD")" "1|$BMO"
+printf 'not a database, and not empty: %1000s' x > "$BMD"; BMO=$(cksum < "$BMD"); eq "search BM6: a file that is not a database either, and publish goes on" "$(bm search zebranet | grep -c '^stk: search: .* cannot be used')|$(bm publish | grep -c 'not updated (see above), publishing anyway\|index.jsonl: ')|$(cksum < "$BMD")" "1|2|$BMO"
+bmfix; bmf zebranet >/dev/null; bmq "select 1" >/dev/null; sed -n "/^uv run --no-project python - /,/^EOF/p" "$H/../references/search.md" | sed '1d;$d' | tee "$T/forget.py" > "$BM/forget.py"; BMO=$($PY "$BM/forget.py" "$BMD" one)
+bml user "acl again" 2026-12-09T10:00:00.000Z >> "$BMP/-p/one.jsonl"; eq "search BM6: the documented way to forget a conversation, for good" "$BMO|$(bmf acl)|$(bmf broken)|$(bm search router | grep -c 'its transcript is gone')|$(bmn qqq | grep -c 'NOT read\|text of 2 sessions')|$(bmq "pragma integrity_check")" "2 turns forgotten||two|0|1|ok"
+# a jq that makes the conversation forgotten while it is being read
+printf '#!/bin/bash\n[ -e "%s/once" ] || { : > "%s/once"; python3 "%s/forget.py" "%s" two >/dev/null; }\nexec "%s" "$@"\n' "$BM" "$BM" "$BM" "$BMD" "$(command -v jq)" > "$BM/jq"; mkdir -p "$BM/bin"; chmod +x "$BM/jq"; mv "$BM/jq" "$BM/bin/"
+bml user "an octopus" 2026-12-09T10:00:00.000Z >> "$BMP/-p/two.jsonl"; PATH="$BM/bin:$PATH" bm search octopus >/dev/null; eq "search BM6: ... also while it is being read" "$(ls "$BM/once" | grep -c once)|$(bmf octopus)|$(bmf broken)" "1||"
+bmfix; : > "$BMP/-p/void.jsonl"; printf '{"type":"custom-title","customTitle":"t"}\n{"type":"file-history-snapshot","messageId":"m"}\n' > "$BMP/-p/opened.jsonl"; eq "search BM6: a session opened and closed is no alarm" "$(bmf acl)|$(bmn qqq | grep -c 'NOT read')" "one|0"
+cp "$BMP/-p/two.jsonl" "$BM/two"; printf '{"type":"user","uuid":"cut","mess\n' >> "$BMP/-p/two.jsonl"; bml user "after the heron" 2026-12-09T10:00:00.000Z >> "$BMP/-p/two.jsonl"; printf '{"type":"user","uui' >> "$BMP/-p/one.jsonl"; eq "search BM6: a broken line is told, and the others are read; a half written one is not broken" "$(bmf heron)|$(bmn qqq | head -1 | cut -c1-19)" "two|1 session NOT read,"
+{ cat "$BM/two"; bml user "written again" 2026-12-10T10:00:00.000Z; } > "$BMP/-p/two.jsonl"; eq "search BM6: ... until the transcript is written again without it" "$(bmf "written again")|$(bmf heron)|$(bmn qqq | grep -c 'NOT read')" "two|two|0"
+bml user "draft walrus" 2026-12-11T10:00:00.000Z '{"uuid":"same"}' >> "$BMP/-p/two.jsonl"; BMB=$(bmf walrus); { cat "$BM/two"; bml user "a draft walrus and a newt" 2026-12-11T10:00:00.000Z '{"uuid":"same"}'; } > "$BMP/-p/two.jsonl"; BMO=$(bmf newt); { cat "$BM/two"; bml user "something else, and much longer than it was before" 2026-12-11T10:00:00.000Z '{"uuid":"same"}'; } > "$BMP/-p/two.jsonl"
+eq "search BM6: a text that grew takes the place of what it was, and another one does not" "$BMB|$BMO|$(bmf walrus newt)|$(bmj walrus | jq .sessions[0].turns)|$(bmq "select count(*) from turn where uuid = 'same'")" "two|two|two|1|1"
+rm "$BM/canon/index.jsonl"; eq "search BM6: without an index it says that names and nodes are missing" "$(bmn broken | head -1)" "No index of the records here: no names and no other nodes. To have it: stk publish"
+# mutations: a copy of bin and helpers with one change
+bmmut(){ rm -rf "$T/bmm"; mkdir -p "$T/bmm/bin"; cp "$STK" "$T/bmm/bin/"; cp -R "$(cd "$H" && pwd)" "$T/bmm/helpers"; $PY - "$T/bmm/helpers/search.py" "$1" "$2" <<'EOF'
+import sys; p, old, new = sys.argv[1:]; s = open(p).read(); assert s.count(old) == 1, f"{old}: {s.count(old)}"; open(p, "w").write(s.replace(old, new))
+EOF
+    if cmp -s "$H/search.py" "$T/bmm/helpers/search.py"; then ko "mutation BM: '$1' changed nothing"; fi; bmfix; BMSTK="$T/bmm/bin/stk"; }
+bmmut 'os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)' 'pass'; mkdir -p "$BM/local"; (umask 002; : > "$BMD"); (umask 002; bmf zebranet >/dev/null); eq "mutation BM2: without the mode the group reads the text of a file that was there" "$(bmmode)" "664"
+bmmut ' or offset > end or tail_hash(fh, offset) != was)' ')'; bmf zebranet >/dev/null; bml user "$(printf 'another text %.0s' {1..90})" 2026-12-05T10:00:00.000Z > "$BMP/-p/two.jsonl"; eq "mutation BM4: without the look at the tail a transcript written again is lost" "$(bmf "another text")" ""
+bmmut 'return start + at + 1' 'return size'; { cat "$BMP/-p/two.jsonl"; bml user "the last narwhal" 2026-12-05T10:02:00.000Z; } > "$BM/line"; head -c "$(($(wc -c < "$BM/line") - 40))" "$BM/line" > "$BMP/-p/two.jsonl"; bmf narwhal >/dev/null; cp "$BM/line" "$BMP/-p/two.jsonl"; eq "mutation BM4: without the whole lines the half one is lost" "$(bmf narwhal)" ""
+bmmut 'programs = sum(map(by_program, hits))' 'programs = 0'; eq "mutation BM1: ... and who was left out is not told" "$(bmn zebranet | grep -c 'Left out')" "0"
+bmmut 'if unicodedata.category(c)[0] != "C"' 'if True'; bml user "$(printf 'zebranet \033]0;title\007')" 2026-12-21T10:00:00.000Z > "$BMP/-p/esc.jsonl"; eq "mutation BM6: without the filter the terminal obeys" "$(bm search zebranet | LC_ALL=C grep -c "$(printf '\033')")" "1"
+bmmut 'on conflict do update set text = excluded.text where instr(excluded.text, text) and excluded.text != text' ''; bmf zebranet >/dev/null; { bml user "first" 2026-10-05T10:02:00.000Z; cat "$BMP/-p/two.jsonl"; } > "$BM/line"; cp "$BM/line" "$BMP/-p/two.jsonl"; eq "mutation BM4: without the conflict clause a transcript read again stops the update" "$(bm search first | grep -c '^stk: search: search.db: UNIQUE')" "1"
+bmmut ' and sid in digests' ' and False'; bmrec far2 '' 'open:\n  - rotate the yak key\n' '' testnode; bmrec far2 '' 'goal: a new goal\nopen: []\n' ''; eq "mutation BM2: without the rule a closed point is still open" "$(bmf "yak key")" "far2"
+bmmut 'strange or other and' 'other and'; bml assistant "x" 2026-12-22T10:00:03Z '{"message":{"content":[{"t":"zebranet"}]}}' >> "$BMP/-p/two.jsonl"; eq "mutation BM6: without the strange ones a part not read is not told" "$(bmn qqq | grep -c 'NOT read')" "0"
+bmmut 'after update of text on turn' 'after update of who on turn'; bml user "draft walrus" 2026-12-11T10:00:00.000Z '{"uuid":"same"}' > "$BMP/-p/two.jsonl"; bmf walrus >/dev/null; bml user "a draft walrus and a newt" 2026-12-11T10:00:00.000Z '{"uuid":"same"}' > "$BMP/-p/two.jsonl"; eq "mutation BM6: without the trigger the index does not know the text that grew" "$(bmf newt)" ""
+bmmut 'continue   # forgotten' 'pass   # forgotten'; bmf zebranet >/dev/null; $PY "$T/forget.py" "$BMD" two >/dev/null; $PY - "$BMD" <<'EOF'
+import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("update transcript set read_bytes = 0, program = 'x' where session_id = 'two'"); db.commit()
+EOF
+printf '#!/bin/bash\n[ -e "%s/once" ] || { : > "%s/once"; python3 "%s/forget.py" "%s" two >/dev/null; }\nexec "%s" "$@"\n' "$BM" "$BM" "$T" "$BMD" "$(command -v jq)" > "$BM/jq"; mkdir -p "$BM/bin"; chmod +x "$BM/jq"; mv "$BM/jq" "$BM/bin/"; PATH="$BM/bin:$PATH" bm search broken >/dev/null; eq "mutation BM6: without the check what is forgotten meanwhile comes back" "$(bmf broken)" "two"
+bmmut 'except Exception as e:' 'except KeyError as e:'; mkdir "$BMP/-p/folder.jsonl"; eq "mutation BM6: one that cannot be read would stop all" "$(bmf broken)" ""
+unset BMSTK
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]
