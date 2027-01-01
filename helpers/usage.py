@@ -14,13 +14,14 @@
 #     nothing (Claude Code 2.1.355), so they are the ones that the transcript of the parent has too.
 #     Without that transcript they cannot be told apart, and `parent_calls` says so;
 #   - without the expected keys the source is `unknown-format`, never a zero.
-import argparse, glob, json, os, sys, tempfile
+import argparse, glob, io, json, os, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
+import rehome  # noqa: E402
 
 # name in the record -> key in the transcript, key in cost-state's modelUsage
 FIELDS = {"input": ("input_tokens", "inputTokens"),
@@ -254,6 +255,10 @@ def keep_gone(old, new):
     in the middle, is then counted in both: one in a thousand crosses an hour, and a record has no ids to tell it by"""
     if "by_model" not in new or not well_formed(old) or new.get("parent_calls") == "excluded" != old.get("parent_calls"):   # the last: what it had may be the parent's
         return new
+    if old.get("parent_calls") == "excluded" != new.get("parent_calls"):   # the parent's transcript is gone: its calls are in `new` again, all from before the old measure
+        since = str(stringify_datetimes(old.get("measured_at")))[:13] + "Z"
+        late = {h: models for h, models in new["by_hour"].items() if since <= h != "unknown"}
+        new = {**new, "parent_calls": "excluded", "by_hour": late, "by_model": {m: total(c[m] for c in late.values() if m in c) for m in sorted({m for c in late.values() for m in c})}}
     zero = dict.fromkeys(FIELDS, 0)
     before = old.get("by_hour") or {"unknown": {m: {f: c[f] - new["by_model"].get(m, zero)[f] for f in FIELDS}
                                                 for m, c in (old.get("by_model") or {}).items()}}   # measured up to 2.5.0
@@ -276,10 +281,8 @@ def keep_gone(old, new):
     return {**out, "subagents": subs} if any(subs.values()) else out
 
 
-def update(md, usage):
-    """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
-    fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
-    old = fm.get("usage") if isinstance(fm.get("usage"), dict) else {}
+def settle(old, usage):
+    """(what to write, whether the earlier counts stay), from what was written and a later measure"""
     # a fork that has made no call of its own is a measure: what it had was the parent's, unless `excluded` says no
     none = usage["source"] == "no-requests" and "parent_calls" in usage and old.get("parent_calls") != "excluded"
     kept = bool(old.get("by_model")) and "by_model" not in usage and not none
@@ -291,7 +294,15 @@ def update(md, usage):
     else:
         usage = keep_gone(old, usage)
     same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
-    if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
+    return (old if same(old) == same(usage) else usage), kept     # only the time would change: a publish without news writes nothing
+
+
+def update(md, usage):
+    """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
+    fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
+    old = fm.get("usage") if isinstance(fm.get("usage"), dict) else {}
+    usage, kept = settle(old, usage)
+    if usage is old:
         return "unchanged"
     fm["usage"] = usage
     if not write_record(md, fm, body, st):
@@ -308,6 +319,89 @@ def job(path):
         return None, e
 
 
+# -- the sessions without a record: <node>/usage.jsonl, a line for each, with the same `usage` as a record
+COUNTS = "usage.jsonl"
+KEYS = {"source", "cost_state", "measured_at"}   # in every measure
+
+
+def join(a, b):
+    """one line from two of the same session: two copies of the file, or what was written and a later measure, `b`"""
+    old, new = sorted((a, b), key=lambda r: str(r["usage"].get("measured_at")))
+    usage, _ = settle(old["usage"], new["usage"])
+    project = old.get("project") if new.get("project") == "(unknown)" else new.get("project")
+    return {**new, "project": project, "last_activity_at": max(str(r.get("last_activity_at") or "") for r in (a, b)),
+            "usage": {**usage, "measured_at": new["usage"]["measured_at"]}}
+
+
+def read_counts(path):
+    """({session id: line}, the lines that are not in this form: they are kept as they are)"""
+    rows, odd = {}, []
+    with open(path, "rb") if os.path.exists(path) else io.BytesIO() as fh:
+        for raw in filter(bytes.strip, fh.read().split(b"\n")):
+            try:
+                row = json.loads(raw)
+                sid, u = row["session_id"], row["usage"]
+                if not (isinstance(sid, str) and isinstance(row["project"], str) and well_formed(u) and KEYS <= u.keys() and ("by_model" in u) == ("by_hour" in u)
+                        and all(isinstance(u.get(k, {}), dict) for k in ("by_model", "by_hour")) and all(is_num(u["subagents"][f]) for f in FIELDS if "subagents" in u)):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                odd.append(raw)
+                continue
+            rows[sid] = join(rows[sid], row) if sid in rows else row
+    return rows, odd
+
+
+def add_counts(folder, rows, odd=()):
+    """puts these lines in the file, each in the place of the one of its session: it grows with the sessions, not with
+    the publishes -> how many changed"""
+    path = os.path.join(folder, COUNTS)
+    with stkconfig.lock_staging():
+        have, broken = read_counts(path)
+        new = {sid: join(have[sid], r) if sid in have else r for sid, r in rows.items()}
+        changed = sum(have.get(sid) != r for sid, r in new.items())
+        text = b"".join([json.dumps(r).encode() + b"\n" for _, r in sorted({**have, **new}.items())] + [raw + b"\n" for raw in sorted({*broken, *odd})])
+        if not os.path.exists(path) or open(path, "rb").read() != text:
+            os.makedirs(folder, exist_ok=True)   # the first publish of a node
+            tmp = f"{path}.{os.getpid()}.tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(text)
+            os.replace(tmp, path)
+    return changed
+
+
+def measure_now(path):
+    """(measure, error, project, last write) of a transcript"""
+    got, error = job(path)
+    folder, written = "", None
+    try:
+        written = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        folder = os.path.basename(rehome.last_folder(path) or "")
+    except (OSError, ValueError, TypeError):
+        pass
+    return got, error, folder or "(unknown)", written
+
+
+def without_record(shard, transcripts, failed):
+    """measures the sessions that have no record here, if their transcript changed -> how many lines changed"""
+    have, _ = read_counts(os.path.join(shard, COUNTS))
+    todo = []
+    for sid, path in transcripts.items():
+        try:
+            if not sid.startswith("agent-") and not (sid in have and is_fresh(have[sid]["usage"], path)):   # a subagent, where old versions of Claude Code put it
+                todo.append((sid, path))
+        except OSError:   # gone meanwhile
+            pass
+    rows = {}
+    if todo:
+        with ProcessPoolExecutor(min(8, os.cpu_count() or 1, len(todo))) as ex:
+            for (sid, _), (usage, error, project, written) in zip(todo, ex.map(measure_now, [p for _, p in todo], chunksize=4)):
+                if error:
+                    failed(sid, error)
+                elif sid in have or usage["source"] != "no-requests":   # many have no call at all
+                    rows[sid] = {"session_id": sid, "project": project, "last_activity_at": written, "usage": usage}
+    return add_counts(shard, rows) if rows else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--shard", required=True)
@@ -318,9 +412,10 @@ def main():
 
     def failed(md, why):
         count["failed"] += 1
-        print(f"[stk] usage: {os.path.basename(md)[:-3]} not measured: {type(why).__name__}: {' '.join(str(why).split())}", file=sys.stderr)
+        print(f"[stk] usage: {os.path.basename(md).removesuffix('.md')} not measured: {type(why).__name__}: {' '.join(str(why).split())}", file=sys.stderr)
 
-    for md in sorted(glob.glob(os.path.join(glob.escape(a.shard), "*", "*.md"))):
+    records = sorted(glob.glob(os.path.join(glob.escape(a.shard), "*", "*.md")))
+    for md in records:
         path = transcripts.get(os.path.basename(md)[:-3])
         if not path:
             continue
@@ -348,7 +443,12 @@ def main():
                 if done in ("kept", "busy"):
                     why = f"transcript now {usage['source']}, earlier token counts kept" if done == "kept" else "record written meanwhile, left to the next publish"
                     print(f"[stk] usage: {os.path.basename(md)[:-3]}: {why}", file=sys.stderr)
-    print(f"[stk] usage: {count['updated']} records updated" + (f", {count['failed']} failed" if count["failed"] else ""))
+    try:
+        others = without_record(a.shard, {sid: transcripts[sid] for sid in transcripts.keys() - {os.path.basename(md)[:-3] for md in records}}, failed)
+    except (OSError, TimeoutError) as e:
+        others = 0
+        failed(COUNTS, e)
+    print(f"[stk] usage: {count['updated']} records updated" + (f", {others} sessions without a record" if others else "") + (f", {count['failed']} failed" if count["failed"] else ""))
     return 1 if count["failed"] else 0
 
 

@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   The first `stk publish` after the update measures once more every session whose transcript is still there, and rewrites its record.
   For the others the day stays unknown, and the command says how many they are. It says also when the records of a node come from an older `stk`.
 - `usage.incomplete` in a record: the transcript is now of a format that stk does not know, and the counts are the ones of before.
+- `stk publish` keeps also the tokens of the sessions without a record (those started by a program, for one), in `<node>/usage.jsonl`, and `stk usage`
+  counts them: until now only as long as their transcript was there. It holds counts and the name of the project, and stays out of git.
 - `stk search <word or phrase>...` says when something was talked about, in which session and in which words: what was said in the conversations
   of this node, and the names, notes and digests of all. The first run makes `<data_dir>/search.db` (readable by its owner alone), which keeps the
   text after Claude Code deletes the conversations; `publish` updates it, and never sends it anywhere. Without a first `stk search` nothing is kept.
@@ -22,6 +24,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - A record no longer loses tokens when its session is measured again after Claude Code deleted the file of a subagent, or after the transcript got shorter (#94).
+- A session born from a fork no longer takes the calls of its parent when the transcript of the parent is deleted after the fork was measured.
 
 ### Changed
 
