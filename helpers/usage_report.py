@@ -36,7 +36,7 @@ def when(stamp):
         return None
 
 
-def day_of(text, flag, today):
+def day_of(text, flag, today, refuse=refuse):
     """YYYY-MM-DD, `today`, `yesterday`; for --since also <n>d, as in `stk scan`"""
     back = re.fullmatch(r"([0-9]{1,5})d", text) if flag == "--since" else None
     try:
@@ -58,6 +58,15 @@ def counts_of(row):
         return u
     except (AttributeError, KeyError, TypeError):
         return {"source": "unknown-format"}
+
+
+def zone_of(name, refuse=refuse):
+    """(time zone, how to call it); the time zone is None for the one of the system"""
+    try:
+        zone = ZoneInfo(name) if name else None
+    except (KeyError, ValueError, OSError):
+        refuse(f"timezone '{name}' is not a time zone of this system (a name like Europe/Rome, in the config or STK_TIMEZONE)")
+    return zone, name or f"{datetime.now().astimezone().tzname()}, the time zone of the system"
 
 
 def read_index(path):
@@ -103,12 +112,8 @@ def main():
     a = ap.parse_args()
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    try:
-        zone = ZoneInfo(a.timezone) if a.timezone else None   # None: the one of the system
-    except (KeyError, ValueError, OSError):
-        refuse(f"timezone '{a.timezone}' is not a time zone of this system (a name like Europe/Rome, in the config or STK_TIMEZONE)")
+    zone, zone_name = zone_of(a.timezone)
     now = datetime.now(timezone.utc).astimezone(zone)
-    zone_name = a.timezone or f"{now.tzname()}, the time zone of the system"
     today = now.date()
     if a.day or not (a.since or a.until):
         since = until = day_of(a.day or "today", "", today)

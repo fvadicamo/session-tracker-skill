@@ -15,7 +15,7 @@ description: |-
     folder with the project's home;
   - see the global state of open items ("what is still hanging?", "dormant
     sessions", "open points in the sessions about X");
-  - find or navigate past sessions ("find the session about X", "tree of
+  - find or navigate past sessions ("when did we talk about X?", "tree of
     the sessions of Y", "which sessions did I have open");
   - see the tokens used by day ("how much did I use on the 25th?");
   - record an intent or a note ("note the intent", "record as future");
@@ -24,7 +24,7 @@ description: |-
   Mark tracker content with "(tracker, last pass <date>)": records are
   snapshots, not live state.
 
-  Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|usage|dashboard|close|edit|branch|where|
+  Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|usage|search|dashboard|close|edit|branch|where|
   primary-check|repo-status|rehome|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
@@ -65,7 +65,7 @@ limits of a plan: `stk usage` counts tokens, by day.
 
 ## Architecture (summary)
 
-- **`stk`** (dispatcher, deterministic, no LLM): `scan | transcript | note | link | sync | index | usage | close |
+- **`stk`** (dispatcher, deterministic, no LLM): `scan | transcript | note | link | sync | index | usage | search | close |
   edit | branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
 - **Extraction** (LLM, scoped): from JSONL to a sanitized digest. Driver-side (subagent,
   **a small model at low effort**) for nodes whose transcripts the driver can read; on-node for
@@ -170,7 +170,7 @@ forward-reference pilot links of the bootstrap. Requires the ssh aliases configu
 driver.
 
 `-u <alias>` is not only for `scan`: the allowlist is `scan close edit note publish
-dashboard repo-status`. Everything runs **on the remote node** (open tab, resumability and the shard are
+search dashboard repo-status`. Everything runs **on the remote node** (open tab, resumability and the shard are
 local concepts of that node), with safe argument quoting. Useful cases: `stk -u <alias>
 dashboard --triage` (the **live tabs of that node**), `stk -u <alias> close --session <sid>
 --status done` (close a session that lives there), then `stk -u <alias> publish` to propagate to
@@ -226,7 +226,7 @@ local side.
 - *tree of X*: records with `forked_from.session_id == X` (the authoritative edge) plus the
   `pilots` branch. `children[]` is a convenience denormalization, materialized only when trunk
   and child fall in the same pass: navigate on `forked_from`, not on the reciprocal.
-- *where did I discuss Y*: Y is a case-insensitive regex on `goal` + `summary`; dated records newest first, then undated ones in no order; at most 20 rows, and a last line says what was cut; a match may be past the 100 characters shown (open the record), and `'` in Y needs shell quoting: `jq -rn --arg q 'Y' '[inputs | select((.goal // "") + " " + (.summary // "") | test($q; "i"))] | (.[:20][] | [.node, .session_id, (.name // "" | tostring), (.last_activity_at // "" | tostring)[:10], (.summary // .goal)[:100]] | @tsv), (if length > 20 then "\(length - 20) more rows cut, \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated: narrow the term" else empty end)' index.jsonl`.
+- *when did we talk about Y, where did I decide Y*: `stk search Y` (a word, a "phrase", `begins*`): what was said on this node, plus names, notes and digests of all. Report the lines at the end too: where it looked, what it left out. First run: it says that it keeps the text, tell the user. See `references/search.md`.
 - *find the session "X"* (by name): filter on `name` (indexed; reflects `/rename`, falls back
   to the AI title), then `goal` + `summary`.
 - *how much did I use on the 25th / in the last 7 days*: `stk usage 2026-12-25`, `stk usage --since 6d`. Report the lines under the table too: they say what is not counted.

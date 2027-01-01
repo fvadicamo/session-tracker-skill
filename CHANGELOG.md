@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   The first `stk publish` after the update measures once more every session whose transcript is still there, and rewrites its record.
   For the others the day stays unknown, and the command says how many they are. It says also when the records of a node come from an older `stk`.
 - `usage.incomplete` in a record: the transcript is now of a format that stk does not know, and the counts are the ones of before.
+- `stk search <word or phrase>...` says when something was talked about, in which session and in which words: what was said in the conversations
+  of this node, and the names, notes and digests of all. The first run makes `<data_dir>/search.db` (readable by its owner alone), which keeps the
+  text after Claude Code deletes the conversations; `publish` updates it, and never sends it anywhere. Without a first `stk search` nothing is kept.
+  In the skill it takes the place of the `jq` line on goals and summaries. See `references/search.md`.
 - `timezone` in the config (`STK_TIMEZONE`): the time zone of those days. Empty, the default, is the one of the system. `stk doctor` checks it.
 
 ### Changed
