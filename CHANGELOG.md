@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   In the skill it takes the place of the `jq` line on goals and summaries. See `references/search.md`.
 - `timezone` in the config (`STK_TIMEZONE`): the time zone of those days. Empty, the default, is the one of the system. `stk doctor` checks it.
 
+### Fixed
+
+- A record no longer loses tokens when its session is measured again after Claude Code deleted the file of a subagent, or after the transcript got shorter (#94).
+
 ### Changed
 
 - `stk index` and `stk publish` read the records with the C loader of PyYAML where there is one: on 4,700 records a publish takes a quarter of the time.
