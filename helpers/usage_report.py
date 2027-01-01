@@ -2,11 +2,11 @@
 """usage_report.py — `stk usage`: the tokens used in a day, or in a range of days, by model and by project.
 
 The numbers are those that `stk publish` wrote in the records (`usage.by_hour`, references/schema.md), of every node, as
-the global index has them. A transcript of this node that is newer than its record, or that has no record, is measured
-now with the rules of usage.py. Nothing is written.
+the global index has them, and those of the sessions without a record, in <node>/usage.jsonl. A transcript of this node
+that is newer than them, or that is in neither, is measured now with the rules of usage.py. Nothing is written.
 
 What is not in the numbers is said, never shown as a zero: sessions whose hours nobody kept, nodes whose last measure is
-older than the end of the range, sessions without a record whose transcript is gone.
+older than the end of the range, sessions whose transcript was gone before anybody measured it.
 """
 import argparse, glob, json, os, re, sys
 from concurrent.futures import ProcessPoolExecutor
@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import rehome, usage  # noqa: E402
+import usage  # noqa: E402
 
 FIELDS = ("output", "input", "cache_write", "cache_read")
 TOP = 12          # projects shown; the others are one line, and --json has them all
@@ -75,14 +75,33 @@ def read_index(path):
         return None
 
 
-def measure_now(path):
-    """(usage, project) of a transcript, with the rules of `publish`"""
-    got, error = usage.job(path)
-    try:
-        folder = rehome.last_folder(path)
-    except (OSError, ValueError):
-        folder = None
-    return got, error, os.path.basename(folder or "") or "(unknown)"
+def add_lines(rows, canon):
+    """adds to the rows the sessions that only a <node>/usage.jsonl has. Where there is a record too, born later, the line
+    is what the session had used by then -> {node: the last activity of the line that ends first}"""
+    oldest = {}
+    for path in sorted(glob.glob(os.path.join(glob.escape(canon), "*", usage.COUNTS))):
+        node = os.path.basename(os.path.dirname(path))
+        lines, odd = usage.read_counts(path)
+        if odd:
+            print(f"[stk] usage: {len(odd)} lines of {path} cannot be read, not counted", file=sys.stderr)
+        for sid, line in lines.items():
+            row, u = rows.get(sid), line["usage"]
+            hours = sorted(filter(None, (when(h.replace("Z", ":00:00Z")) for h in u.get("by_hour", {}))))
+            last = when(line.get("last_activity_at"))
+            if last:
+                oldest[node] = min(last, oldest.get(node, last))
+            if row is None:
+                rows[sid] = {"session_id": sid, "node": node, "project": line.get("project"), "usage": u, "line": True,
+                             "started_at": hours[0].isoformat() if hours else None, "last_activity_at": line.get("last_activity_at")}
+                continue
+            had = counts_of(row)
+            if row.get("line"):   # two nodes without a record
+                row["usage"] = usage.join({"usage": had}, {"usage": u})["usage"]
+            elif not usage.KEYS <= had.keys():
+                row["usage"] = had if had.get("by_model") else u
+            elif "by_hour" in had or "by_model" not in had:
+                row["usage"] = usage.settle(u, had)[0]
+    return oldest
 
 
 def short(n):
@@ -131,6 +150,7 @@ def main():
     if rows is None:
         rows = {}
         notes.append(f"No index of the records here ({a.index}): only the transcripts of this node. To have it: {a.hint}")
+    lines_from = add_lines(rows, os.path.dirname(a.index))
 
     # -- what to measure now: the transcripts of this node written since the range began, newer than their record
     paths = {os.path.basename(p)[:-6]: p for p in glob.glob(os.path.join(glob.escape(a.projects), "*", "*.jsonl"))
@@ -140,7 +160,7 @@ def main():
     for sid, path in sorted(paths.items(), key=lambda kv: -size(kv[1])):   # the longest first, or one of them is waited for at the end
         row = rows.get(sid)
         had = counts_of(row or {})
-        if row and row.get("node") != a.node and had.get("by_model"):   # the same session, counted by another node
+        if row and row.get("node") != a.node and had.get("by_model") and not row.get("line"):   # the same session, counted by another node
             continue
         try:
             written = max(os.path.getmtime(p) for p in [path] + usage.subagent_files(path))
@@ -155,20 +175,20 @@ def main():
     now_read = {}
     if todo:
         with ProcessPoolExecutor(min(8, os.cpu_count() or 1, len(todo))) as ex:
-            for (sid, path), (got, error, project) in zip(todo, ex.map(measure_now, [p for _, p in todo])):
+            for (sid, path), (got, error, project, _) in zip(todo, ex.map(usage.measure_now, [p for _, p in todo])):
                 if error:
                     print(f"[stk] usage: {sid} not measured: {type(error).__name__}: {error}", file=sys.stderr)
                     got = {"source": "unreadable"}
                 now_read[sid] = got, project
 
     # -- the sums
-    cells, sessions = {}, {"record": set(), "transcript": set()}   # (day, model, project) -> tokens
+    cells, sessions = {}, {"record": set(), "line": set(), "transcript": set()}   # (day, model, project) -> tokens
     unplaced, shared = [], 0          # (node, first and last activity, output tokens | why there are none); calls of a parent
     no_hours, last_measure, last_seen = {}, {}, {}   # node -> whether none of its records has hours; its last measure, activity
     latest = lambda d, node, at: d.__setitem__(node, max(filter(None, (at, d.get(node))), default=None))
     for sid in rows.keys() | now_read.keys():
         row = rows.get(sid) or {}
-        node, u, project, source = row.get("node") or a.node, counts_of(row), row.get("project") or "(unknown)", "record"
+        node, u, project, source = row.get("node") or a.node, counts_of(row), row.get("project") or "(unknown)", "line" if row.get("line") else "record"
         first, last = when(row.get("started_at")), when(row.get("last_activity_at"))
         if row:
             if u.get("source") == "no-requests":   # a session without calls has no hours in any version
@@ -183,7 +203,7 @@ def main():
             if got["source"] == "no-requests" and (not u.get("by_model") or ("parent_calls" in got and u.get("parent_calls") != "excluded")):
                 continue   # no calls, or those that the record of a fork had were the parent's
             if "by_model" in got:   # otherwise the record keeps what it had, as `publish` does
-                u, source, project = usage.keep_gone(u, got), "transcript", row.get("project") or folder
+                u, source, project = usage.keep_gone(u, got), "transcript", not row.get("line") and row.get("project") or folder
             else:
                 if got["source"] != "no-requests":
                     unplaced.append((node, first, last, "unread"))
@@ -243,9 +263,10 @@ def main():
         notes.append(f"{many(without['unread'])} whose transcript cannot be read, or is of a format that stk does not know: what they used since their last measure is not counted")
     if shared:
         notes.append(f"{many(shared)} born from a fork may count some calls of the parent too")
-    begin = local(datetime.fromtimestamp(oldest, timezone.utc)) if oldest else None
+    begin = min(filter(None, (datetime.fromtimestamp(oldest, timezone.utc) if oldest else None, lines_from.get(a.node))), default=None)
+    begin = local(begin) if begin else None
     if not begin or since < begin:
-        notes.append(f"{a.node} has no transcript {f'older than {begin}' if begin else 'here'}: a session without a record{' that ended before' if begin else ''} is not counted")
+        notes.append(f"{a.node} has no transcript {f'and no count older than {begin}' if begin else 'here'}: a session without a record{' that ended before' if begin else ''} is not counted")
 
     def table(key):
         out = {}
@@ -280,7 +301,7 @@ def main():
                 line(f"{len(part) - len(shown)} more", {f: sum(c[f] for _, c in part[TOP:]) for f in FIELDS})
     else:
         print("  no call found in these days")
-    print(f"{many(len(sessions['record']) + len(sessions['transcript']))}: {len(sessions['record'])} from the records, {len(sessions['transcript'])} measured now from the transcripts of {a.node}")
+    print(f"{many(sum(map(len, sessions.values())))}: {len(sessions['record'])} from the records, " + (f"{len(sessions['line'])} without a record, " if sessions["line"] else "") + f"{len(sessions['transcript'])} measured now from the transcripts of {a.node}")
     for n in notes:
         print(f"- {n}")
 

@@ -11,6 +11,7 @@ import argparse, json, os, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config as stkconfig  # noqa: E402
+import usage  # noqa: E402
 
 # fields that only make sense together: they are taken from one side, all of them. Where the second one
 # is a `*_source`, a value of the user is never replaced by an automatic one.
@@ -187,6 +188,13 @@ def take_events(staging, canon):
                 fh.write((b"\n" if mine and not read(log).endswith(b"\n") else b"") + b"".join(new))
 
 
+def take_counts(staging, canon):
+    """adds to the staging's counts of the sessions without a record what the canon's have more"""
+    theirs, odd = usage.read_counts(os.path.join(canon, usage.COUNTS))
+    if theirs or odd:
+        usage.add_counts(staging, theirs, odd)
+
+
 def pull(staging, canon, base):
     for rel in canon:
         try:
@@ -198,6 +206,7 @@ def pull(staging, canon, base):
         except ValueError as e:
             print(f"[stk] sync: {e}", file=sys.stderr)
     take_events(staging.root, canon.root)
+    take_counts(staging.root, canon.root)
 
 
 def publish(staging, canon, base, out):
@@ -235,6 +244,14 @@ def publish(staging, canon, base, out):
         with open(os.path.join(out, "events.jsonl"), "wb") as fh:
             fh.writelines(theirs + new)
         shutil.copystat(log, fh.name)
+    try:
+        take_counts(staging.root, canon.root)
+    except TimeoutError as e:
+        print(f"[stk] sync: {e}; {usage.COUNTS} is left to the next publish", file=sys.stderr)
+    else:
+        counts = [os.path.join(c.root, usage.COUNTS) for c in (staging, canon)]
+        if os.path.exists(counts[0]) and not (os.path.exists(counts[1]) and read(counts[0]) == read(counts[1])):
+            copy(counts[0], os.path.join(out, usage.COUNTS))
     if os.path.isdir(out):   # rsync gives the folders of the canon the mode of these
         for d in os.scandir(out):
             if d.is_dir():

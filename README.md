@@ -109,6 +109,7 @@ loads the plugin in place (dogfood): changes apply from the next session or afte
     (central store)        or <canon_host>:<canon_path> (canon_mode=ssh)
                            <node>/<encoded>/<sid>.md   one record per session
                            <node>/events.jsonl         append-only shard of the node (gitignored)
+                           <node>/usage.jsonl          tokens of the sessions without a record (gitignored)
                            <node>/events/<xx>/<sid>.jsonl   the same events, one file per
                                                        session, written for git (canon_git=auto)
                            index.jsonl                 derived global index (gitignored)
@@ -142,7 +143,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `edit (--current\|--session <id>) [--name <s>] [--add-tag <t>]... [--add-link <u>]... [--force]` | name, tags and links of a session that goes on, or of a closed one: its status stays as it is; name guard of `close`, no open-tab guard | staging, or `-u <alias>` |
 | `branch (--current\|--session <id>) --name <trunk> --child <child> [--add-tag <t>]... [--force]` | trunk side: checkpoint at `status=branched` and prints the `/rename` and `/branch` to run by hand; both names pass the name guard of `close` | staging |
 | `branch --register (--current\|--session <id>)` | child side (first turn after `/branch`): writes the `forked_from` stub read from the transcript | staging |
-| `usage [<day> \| [--since <day>] [--until <day>]] [--json]` | tokens used in a day (default today) or in a range, both ends included, by day, model and project: every node from its records, this one also from the transcripts that changed since. The lines under the table say what is not in the numbers: sessions whose day is not known, a node with an older `stk`, or whose last records are not here yet, transcripts already deleted. Read-only | canon as seen here, transcripts of this node |
+| `usage [<day> \| [--since <day>] [--until <day>]] [--json]` | tokens used in a day (default today) or in a range, both ends included, by day, model and project: every node from what its `publish` measured, this one also from the transcripts that changed since. The lines under the table say what is not in the numbers: sessions whose day is not known, a node with an older `stk`, or whose last records are not here yet, transcripts already deleted. Read-only | canon as seen here, transcripts of this node |
 | `search <word or phrase>... [--project <p>] [--who user\|assistant] [--since <day>] [--until <day>] [--all] [--limit <n>] [--json]` | when something was talked about: the sessions that have all the words in one turn, note or line of the digest, latest first, with the passages, the decisions and the open points. The first run makes `<data_dir>/search.db`, with the text of the conversations of this node: it stays after Claude Code deletes them, never leaves the node, and deleting the file turns it off (`references/search.md`) | text of this node, records of all; or `-u <alias>` |
 | `dashboard [--triage]` | global open items (risk-ranked, `unknown` included, `EV` column); `--triage` clusters by actionability (open now / resumable / not resumable / other nodes) and gives the day on which Claude Code deletes each transcript of this node; without an `index.jsonl` both views exit 1 and say what to run | canon, or `-u <alias>` |
 | `where (--current\|--session <id> \| --cwd <p> --node <n>) [--intent <s>] [--human]` | read-only placement: the subject's home versus where you are, JSON `verdict` plus candidates | local (no network) |
@@ -150,7 +151,7 @@ alias used for `-u <alias>`. Every node owns only its own `<node>/` subfolder of
 | `primary-check (--current\|--session <id> \| --cwd <p> --node <n>) [--human] [--force]` | extends `where`: compares the live local state with the primary over ssh (remote `repo-status`, 30-minute cache); `issues` and `related_sessions` say where to resume | local plus network to the primary |
 | `rehome --session <id> --to <folder> [--apply]` | moves a **closed** session to the project of another folder, as `/cd` does with an open one: transcript, the folder beside it, `project` and `project_path` of the record; without `--apply` it says what it would do. Refuses a session with a live tab, and stopped halfway it ends when run again (`references/rehome.md`) | home of Claude Code, staging |
 | `hygiene [--apply]` | lists (dry run) and with `--apply` removes orphan empty stubs | local staging |
-| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records, `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 1 = not committed, exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
+| `publish [--no-push]` | end-of-block pass: token usage of the node's sessions into their records (of those without one, into `<node>/usage.jsonl`), `sync publish` + `index` and, with `canon_git=auto`, `git commit` of the subtree **and `git push`** (`--no-push` for the commit only; exit 1 = not committed, exit 3 = committed, not pushed, see "Commit versus push"); with `canon_git=off` (default) it stops at the index | local, canon, git |
 | `init [--node <slug>] [--canon-mode local\|ssh] [--canon-host <h>] [--canon-path <p>] [--canon-git auto\|off] [--naming-policy off\|warn\|error] [--force]` | writes the config file: the keys passed are active, the others commented with their default and a line saying what they do; never overwrites without `--force` | config |
 | `doctor [--remote]` | says what is configured and what is not: unknown or misspelled keys (warn, with the nearest key), values out of their domain, relative paths, a `naming_map` declared but missing or malformed, an unreadable overlay, the installed plugin, where the hook comes from (plugin or `settings.json`; both means double injection), how many open sessions lose their transcript within 7 days to the cleanup of Claude Code, and the nearest date (`cleanupPeriodDays`; a settings file that cannot be read is said), how much of the memory index of this folder's project Claude Code loads, what `stk` resolves to in PATH, tools, a copy of the whole canon left in `canon/` with `canon_mode=local`. Exit 1 on any error. No network, except `--remote`: over ssh `command -v stk` on the hosts of `doctor_remotes`, by default every alias of `remote_aliases` and every slug of `known_nodes`, other than this node | config |
 | `shim (install [--dest <path>] [--force] \| resolve)` | `install`: writes the shim to `<path>` (default `~/.local/bin/stk`); replaces its own shim or a symlink to a session-tracker `bin/stk`; anything else only with `--force`. `resolve`: prints the `bin/stk` the shim would run here | node |
@@ -330,6 +331,8 @@ Details of the commit:
   characters of the id: a publish rewrites only the files of the sessions it touches. The first
   publish of a store that tracked the two files untracks them in a commit of its own and leaves
   them on disk; what is already in the history stays there until you rewrite it.
+- `<node>/usage.jsonl` is gitignored for the same reason, and has no other form in git: its copies are
+  the staging of the node and the canon on disk, and a fresh clone of the store does not have it.
 - on a fresh clone of the store the first `publish` regenerates the index from the records and
   completes each `<node>/events.jsonl` from its shards.
 - `publish` stops, and commits nothing, if `.gitattributes` gives `<node>/events.jsonl` a filter
@@ -470,7 +473,7 @@ development setup and the privacy guard.
 - Driving a remote tmux or Claude session is not covered: `stk -u <alias>` only runs `stk`
   there over ssh.
 - Each record carries the tokens and the estimated cost of its session (`usage`, see
-  `references/schema.md`), and `stk usage` adds up the tokens by day, model and project. The cost is known by session
+  `references/schema.md`), `<node>/usage.jsonl` those of the sessions without one, and `stk usage` adds up the tokens by day, model and project. The cost is known by session
   only, not by day, and the limits of a plan are not covered.
 
 ## License
