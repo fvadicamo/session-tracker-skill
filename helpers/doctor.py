@@ -50,6 +50,8 @@ Checks:
 CLI: doctor.py [--settings <settings.json>] [--plugins-dir <dir>] [--remote]
 """
 import argparse, difflib, json, os, shutil, socket, subprocess, sys, time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 HOME = os.path.expanduser("~")
 
@@ -202,6 +204,12 @@ def run(settings_path, plugins_dir="", remote=False):
         r.ok("pilot_commands", "empty: scan produces no pilot candidates")
     for key in ("known_nodes", "remote_aliases"):
         r.ok(key, ", ".join(cfg[key]) if cfg[key] else "empty")
+
+    try:
+        zone = ZoneInfo(cfg["timezone"]) if cfg["timezone"] else None
+        r.ok("timezone", cfg["timezone"] if zone else f"empty: the days of stk usage are those of the system ({datetime.now().astimezone().tzname()})")
+    except (KeyError, ValueError, OSError):
+        r.error("timezone", f"`{cfg['timezone']}` is not a time zone of this system (a name like Europe/Rome): stk usage refuses it")
 
     # -- path --------------------------------------------------------------------
     perrs = stkconfig.path_errors(cfg)

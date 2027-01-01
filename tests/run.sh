@@ -22,7 +22,7 @@ export STK_LOCAL="$T/local" STK_NODE=testnode STK_CANON_PATH="$T/canon" CLAUDE_D
 # node config: the suite does not read the host's (XDG in the empty temporary dir) and
 # starts without inherited STK_* beyond the ones above. Section AA proves it with its own file.
 export XDG_CONFIG_HOME="$T/xdg"
-unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES STK_DOCTOR_REMOTES
+unset STK_CANON_MODE STK_CANON_HOST STK_KNOWN_NODES STK_REMOTE_ALIASES STK_DOCTOR_REMOTES STK_TIMEZONE
 # sections E, F and V measure the commit and push of publish: it is the behaviour with canon_git=auto
 # (a node whose canon lives in a git repository); the product default is off, proved in AA.
 export STK_CANON_GIT=auto
@@ -3844,11 +3844,11 @@ eq "fork usage AX3: /branch: the copied subagent files are left out too" "$(axu 
 eq "fork usage AX4: the fork of a fork leaves out the calls of both" "$(axu axgra)" '["transcript","excluded",9,null,"absent"]'
 eq "fork usage AX5: a fork without a call of its own" "$(axu axnon)" '["no-requests","excluded",null,null,"absent"]'
 eq "fork usage AX6: control, the parent and a session that another one started" "$(axu axpar)$(axu axsub)" '["transcript",null,230,100,"absent"]["transcript",null,100,null,"absent"]'
-# a record measured before: with counts, after the last write of the transcript, and without the new field
+# a record measured before: with counts, after the last write of the transcript, and without the later fields
 axbefore(){ local f; for f in "$AXS"/*.md; do printf -- '---\nsession_id: x\nstatus: done\nusage:\n  source: transcript\n  by_model:\n    model-a: {input: 1, output: 555, cache_read: 3, cache_write: 4}\n  cost_state: {coverage: absent}\n  measured_at: "2030-01-01T00:00:00Z"\n---\n## extracted\n\n## user_notes\n' > "$f"; done; }
 axout(){ local s; for s in axnew axbra axnon axpar axsub; do ahu $s "$AXS" '.by_model["model-a"].output'; done | paste -sd' ' -; }
-axbefore; AXO=$(axrun); eq "fork usage AX7: a fork measured by an older version is measured again, the others are not" "$(axout)" "7 12 null 555 555"
-eq "fork usage AX7: ... once" "$(printf '%s' "$AXO" | grep -c ' 6 records updated')|$(axrun)" "1|[stk] usage: 0 records updated"
+axbefore; AXO=$(axrun); eq "fork usage AX7: a record measured by an older version is measured again, that of a fork too" "$(axout)" "7 12 null 230 100"
+eq "fork usage AX7: ... once" "$(printf '%s' "$AXO" | grep -c ' 8 records updated')|$(axrun)" "1|[stk] usage: 0 records updated"
 rm "$AXP/-a/axpar.jsonl"; printf '{"type":"user"}\n' >> "$AXP/-b/axnew.jsonl"; touch -t 203101010000 "$AXP/-b/axnew.jsonl"; axrun >/dev/null; eq "fork usage AX2: ... also when that transcript goes away later" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output,.cost_state.coverage]')" '["included",107,"partial"]'
 # a fork whose transcript is cut after the measure, or is of a format not known, measured now or before
 axcut(){ { axder "$1" axpar fork; printf '%s\n' "${2:-}"; } > "$AXP/-b/$1.jsonl"; touch -t 203101010000 "$AXP/-b/$1.jsonl"; }
@@ -3865,9 +3865,9 @@ axmut 'if parent and parent not in marked:' 'if False:'; eq "mutation AX1: witho
 axmut 'if p != path and (d.get("sessionId") or sid) != sid:' 'if False:'; eq "mutation AX3: without the look at the session of the line the parent's subagents count" "$(axu axbra | jq -c '.[2]')|$(axu axnew | jq -c '.[2]')" "112|7"
 axmut 'any(epoch(t) >= start for t in copied if t)' 'False'; eq "mutation AX1: without the dates of the copies the cost looks complete" "$(axu axfor | jq -c '.[4]')|$(axu axnew | jq -c '.[4]')" '"complete"|"complete"'
 axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: without it the counts lie in silence" "$(axu axgon | jq -c '.[1:3]')" '["excluded",107]'
-axmut ' or ("parent_calls" not in usage and is_fork(path))' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
+axmut ' or ("by_model" in usage and "by_hour" not in usage)' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
 axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
-axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
+axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 230 100"
 echo "== AY: a value that is not a list, for who writes the record (issue 72) =="
 # ay <frontmatter line>: a record of the staging with that line, for the command that follows
 ay(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon" "$AP/local/base" "$AP/claude/projects"; aprec "$APS" -p ayodd active auto "$1"; }
@@ -4512,6 +4512,133 @@ sed 's/^            os.ftruncate(fd, before.st_size)$/            pass/' "$H/reh
 if has "$($PY "$BK/stops.py" "$BK" "$BK/m/helpers/rehome.py" "$BKS" "$BKN" "- a note  <!-- nid:1 -->" 2>&1)" "half a line is left"; then ok "mutation BK6: without the way back a full disk leaves half a line"; else ko "mutation BK6: nothing seen"; fi
 bknew; sed 's/if .type == "relocated" then .relocatedCwd else .cwd end/.cwd/' "$STK" > "$BK/m/bin/stk"; bkr rehome --session "$BKS" --to "$BKN" --apply >/dev/null; eq "mutation BK2: scan that does not read the line has the old project" "$(BKSTK="$BK/m/bin/stk" bkr scan --all | jq -r .project_path)" "$BKO/sub"
 awk '/^_resolve_encoded\(\)/ { on = 1 } on && /\(\$e \| folder\)/ { sub(/\(\$e \| folder\)/, "$e.cwd"); on = 0 } { print }' "$STK" > "$BK/m/bin/stk"; eq "mutation BK4: note that does not read the line has the old project" "$(cmp -s "$STK" "$BK/m/bin/stk" || BKSTK="$BK/m/bin/stk" bkcd)" "$BKO/sub"
+echo "== BL: stk usage, the tokens of a day (usage.by_hour in the record, the transcripts that changed since, what is not counted) =="
+BL="$T/bl"; BLP="$BL/claude/projects"; BLC="$BL/canon"; BLR="$BL/local/shard/-p"
+blenv(){ env -u STK_TIMEZONE -u STK_CANON_MODE -u STK_CANON_HOST -u STK_CANON_LOCK STK_CANON_GIT=off STK_LOCAL="$BL/local" STK_CANON_PATH="$BLC" CLAUDE_DIR="$BL/claude" XDG_CONFIG_HOME="$T/xdg-none" STK_NODE=testnode TZ=UTC "$@"; }
+bl(){ blenv ${BLTZ+STK_TIMEZONE="$BLTZ"} bash "${BLSTK:-$STK}" "$@" 2>&1; }
+BLTZ=Europe/Rome
+# blt <sid> <file time> <line>...: a transcript; blrec <sid> [frontmatter lines] [node]: a record, in the staging or in the canon of another node
+blt(){ local f="$BLP/-p/$1.jsonl" at="$2"; shift 2; mkdir -p "$BLP/-p"; printf '%s\n' "$@" > "$f"; TZ=UTC touch -t "$at" "$f"; }
+blrec(){ local d="$BLR"; [ -z "${3:-}" ] || d="$BLC/$3/-p"; mkdir -p "$d"; printf -- '---\nschema: v0\nsession_id: %s\nnode: %s\nproject: shop\nstatus: done\n%s---\n## extracted\n\n## user_notes\n' "$1" "${3:-testnode}" "${2:+$2
+}" > "$d/$1.md"; }
+blout(){ bl usage "$@" --json | jq -c '[.rows[].output] | add // 0'; }       # output tokens of the range
+bldays(){ bl usage "$@" --json | jq -c 'reduce .rows[] as $r ({}; .[$r.day] += $r.output)'; }
+blnotes(){ bl usage "$@" --json | jq -r '.notes[]'; }
+# sum of the files of the tracker, to see that nothing is written
+blsum(){ find "$BL/local" "$BLC" "$BLP" -type f -exec cksum {} + | LC_ALL=C sort | cksum; }
+blfix(){ rm -rf "$BL"; mkdir -p "$BL/claude" "$BLC"
+    # night: an answer on two lines across the hour, calls around midnight in Rome (23:00 UTC in winter), a subagent
+    blt night 202612030000 "$(ahl n1 5 '{}' 2026-12-01T21:59:59.000Z)" "$(ahl n1 10 '{}' 2026-12-01T22:00:01.000Z)" "$(ahl n2 200 '{}' 2026-12-01T22:59:59.999Z)" "$(ahl n3 3000 '{}' 2026-12-01T23:00:00.000Z)"
+    mkdir -p "$BLP/-p/night/subagents"; ahl n4 40000 '{"message":{"model":"model-b"}}' 2026-12-02T09:30:00.000Z > "$BLP/-p/night/subagents/agent-1.jsonl"; TZ=UTC touch -t 202612030000 "$BLP/-p/night/subagents/agent-1.jsonl"
+    # clock: the 25th of October 2026 has 25 hours in Rome, from 22:00 UTC of the 24th to 23:00 UTC of the 25th
+    blt clock 202610270000 "$(ahl k1 1 '{}' 2026-10-24T21:59:00Z)" "$(ahl k2 10 '{}' 2026-10-24T22:00:00Z)" "$(ahl k3 100 '{}' 2026-10-25T22:59:00Z)" "$(ahl k4 1000 '{}' 2026-10-25T23:00:00Z)"
+    blrec night 'last_activity_at: 2026-12-02T09:30:00Z'; blrec clock 'last_activity_at: 2026-10-25T23:00:00Z'; bl publish > "$BL/publish.out"; }
+blfix
+eq "usage BL1: the record has the counts by UTC hour, of the last line of each call" "$(ahu night "$BLR" '.by_hour | map_values(map_values(.output))')" '{"2026-12-01T22Z":{"model-a":210},"2026-12-01T23Z":{"model-a":3000},"2026-12-02T09Z":{"model-b":40000}}'
+eq "usage BL1: the hours add up to by_model, for every kind of token" "$(ahu night "$BLR" '[([.by_hour[]["model-a"] // empty] | [(map(.input)|add),(map(.output)|add),(map(.cache_read)|add),(map(.cache_write)|add)]), (.by_model["model-a"] | [.input,.output,.cache_read,.cache_write])] | .[0] == .[1]')" "true"
+eq "usage BL1: the index carries them" "$(jq -c 'select(.session_id=="night").usage.by_hour["2026-12-02T09Z"]["model-b"].output' "$BLC/index.jsonl")" "40000"
+eq "usage BL2: midnight is the one of the time zone" "$(bldays --since 2026-12-01 --until 2026-12-02)" '{"2026-12-01":210,"2026-12-02":43000}'
+eq "usage BL2: ... and in UTC the same records give other days" "$(BLTZ=UTC bldays --since 2026-12-01 --until 2026-12-02)" '{"2026-12-01":3210,"2026-12-02":40000}'
+eq "usage BL2: the day on which the clocks go back" "$(bldays --since 2026-10-24 --until 2026-10-26)|$(blout 2026-10-25)" '{"2026-10-24":1,"2026-10-25":110,"2026-10-26":1000}|110'
+eq "usage BL2: both ends of a range count, and a range without a start begins with the first call" "$(blout --since 2026-12-02 --until 2026-12-02)|$(bl usage --until 2026-10-25 --json | jq -c '[.since,.until]')" '43000|["2026-10-24","2026-10-25"]'
+BLO=$(bl usage 2026-12-02)
+eq "usage BL3: the table: title, total, models by output, project" "$(printf '%s\n' "$BLO" | awk '{print $1, $2, $3}' | sed -n '1p;3,8p' | paste -sd'|' -)" "Tokens, 2026-12-02 (Europe/Rome)|total 43.0k 2|by model |model-b 40.0k 1|model-a 3.0k 1|by project |shop 43.0k 2"
+eq "usage BL3: ... and it says where the numbers come from" "$(printf '%s\n' "$BLO" | tail -1)" "1 session: 1 from the records, 0 measured now from the transcripts of testnode"
+# BL4: what changed after the publish, and what has no record; nothing is written
+ahl n5 500000 '{}' 2026-12-02T10:00:00Z >> "$BLP/-p/night.jsonl"; blt loose 202612030000 "$(ahl l1 6000000 '{"cwd":"/x/first"}' 2026-12-02T08:00:00Z)" '{"type":"relocated","relocatedCwd":"/x/tools"}'; BLB=$(blsum)
+eq "usage BL4: a transcript that changed after its record, and one without a record, are measured now" "$(bl usage 2026-12-02 --json | jq -c '[.sessions, (.rows | group_by(.project) | map([.[0].project, (map(.output) | add)]))]')" '[{"record":0,"transcript":2},[["shop",543000],["tools",6000000]]]'
+eq "usage BL4: ... and nothing is written" "$(blsum)" "$BLB"
+# BL5: the transcript goes, moves, or gives no counts any more
+rm "$BLP/-p/loose.jsonl"; bl publish >/dev/null; mkdir -p "$BLP/-elsewhere"; mv "$BLP/-p/night.jsonl" "$BLP/-p/night" "$BLP/-elsewhere/"; eq "usage BL5: a transcript that moved counts once" "$(blout 2026-12-02)" "543000"
+printf '{"type":"user"}\n' > "$BLP/-elsewhere/night.jsonl"; rm -r "$BLP/-elsewhere/night"; eq "usage BL5: one that gives no counts any more leaves those of the record" "$(blout 2026-12-02)" "543000"
+bl publish >/dev/null; eq "usage BL5: ... after a publish too" "$(blout 2026-12-02)|$(ahu night "$BLR" '.by_hour["2026-12-02T10Z"]["model-a"].output')" "543000|500000"
+rm -r "$BLP/-elsewhere"; eq "usage BL5: without a transcript the record is enough" "$(blout 2026-12-02)|$(blnotes 2026-12-02)" "543000|"
+# BL6: a record that has the tokens and not the hours is named on the days that it can regard, and on no other
+blfix; BLU='usage: {source: transcript, by_model: {model-a: {input: 1, output: 7000, cache_read: 3, cache_write: 4}}}'
+blrec oldrec "last_activity_at: 2026-12-05T10:00:00Z
+$BLU"; bl publish >/dev/null
+eq "usage BL6: on the day of its last activity" "$(blout 2026-12-05)|$(blnotes 2026-12-05)" "0|testnode: 1 session active in these days, 7.0k output in all, not counted: their records do not say on which day"
+eq "usage BL6: after it, nothing to say" "$(blnotes 2026-12-06)" ""
+eq "usage BL6: before it, without a known start" "$(blnotes 2026-12-04)" "1 session without the hours ended after these days, and when they began is not known: some of their tokens may be of these days"
+blrec oldrec "started_at: 2026-12-04T10:00:00Z
+last_activity_at: 2026-12-05T10:00:00Z
+$BLU"; bl publish >/dev/null; eq "usage BL6: with a start, from there on" "$(blnotes 2026-12-03)|$(blnotes 2026-12-04 | grep -c 'do not say on which day')" "|1"
+blrec oldrec 'last_activity_at: 2026-12-05T10:00:00Z'; bl publish >/dev/null; eq "usage BL6: a record without any count is not a zero" "$(blnotes 2026-12-05)|$(blnotes 2026-12-06)" "1 session of these days never measured: there is a record, and no count of the tokens|"
+blt oldrec 202612060000 "$(ahl o1 7 '{}' 2026-12-05T10:00:00Z)"; blrec oldrec "last_activity_at: 2026-12-05T10:00:00Z
+$BLU"; eq "usage BL6: where the transcript is still there its hours are measured, by usage and by publish" "$(blout 2026-12-05)|$(blnotes 2026-12-05)|$(bl publish | grep -c ' 1 records updated')|$(ahu oldrec "$BLR" '.by_hour["2026-12-05T10Z"]["model-a"].output')" "7||1|7"
+# BL7: the other nodes: with the hours, with an older stk, silent for long
+BLH='usage: {source: transcript, by_model: {model-a: {input: 1, output: 900, cache_read: 3, cache_write: 4}}, by_hour: {2026-12-02T11Z: {model-a: {input: 1, output: 900, cache_read: 3, cache_write: 4}}}, measured_at: "2026-12-02T12:00:00Z"}'
+blfix; blrec b1 "last_activity_at: 2026-12-02T11:00:00Z
+$BLH" bravo; blrec c1 "last_activity_at: 2026-12-02T11:00:00Z
+$BLU" charlie; blrec d1 "last_activity_at: 2026-09-02T11:00:00Z
+$BLU" delta; blrec e1 'last_activity_at: 2026-12-02T11:00:00Z' echo; bl index >/dev/null
+BLV="None of its records has the hours: its stk is of an older version, or what it published since the update is not here"
+eq "usage BL7: the node with the hours is counted, the one with an older stk is named" "$(blout 2026-12-02)|$(blnotes 2026-12-02 | sed -n 1,3p | paste -sd'|' -)" "43900|bravo: as of its last measure, 2026-12-02 13:00: what it used later, if anything, is not here|charlie: NOT counted. $BLV (1 session active in these days, 7.0k output in all)|echo: NOT counted. $BLV"
+eq "usage BL7: ... also on a day on which it has no session; after its last measure the other one is named too" "$(blnotes 2026-12-04 | cut -d: -f1 | paste -sd, -)|$(blnotes 2026-12-01 | cut -d: -f1 | sed -n 1,2p | paste -sd, -)" "bravo,charlie,echo|charlie,echo"
+eq "usage BL7: a node silent for more than a month is named in its own days alone" "$(blnotes 2026-12-04 | grep -c delta)|$(blnotes 2026-09-20 | grep -c '^delta: NOT counted')" "0|1"
+blrec f1 'usage: {source: no-requests, measured_at: "2026-12-02T12:00:00Z"}' foxtrot; bl index >/dev/null; eq "usage BL7: a node whose only record has no calls is not an older one" "$(blnotes 2026-12-02 | grep '^foxtrot')" "foxtrot: as of its last measure, 2026-12-02 13:00: what it used later, if anything, is not here"
+# one session in the records of two nodes, in both orders of the index: the one with more tokens, and the transcript here when the other has no counts
+blfix; blrec two "last_activity_at: 2026-12-02T11:00:00Z
+$BLH" bravo; blrec two "last_activity_at: 2026-12-02T10:00:00Z
+${BLH//900/5000}" charlie; bl index >/dev/null; BLB=$(blout 2026-12-02); sed 's/2026-12-02T10:00:00Z/2026-12-02T15:00:00Z/' "$BLC/charlie/-p/two.md" > "$BL/two"; cp "$BL/two" "$BLC/charlie/-p/two.md"; bl index >/dev/null
+eq "usage BL7: a session that two nodes have counts once, with the larger count" "$BLB|$(blout 2026-12-02)" "48000|48000"
+blfix; blrec night 'last_activity_at: 2026-12-02T11:00:00Z' bravo; rm "$BLR/night.md"; rm -rf "$BLC/testnode"; bl index >/dev/null; eq "usage BL7: ... and the transcript here counts when the record of the other node has no count" "$(blout 2026-12-02)" "43000"
+# BL8: what cannot be read, and what the record says in another form
+blfix; blt odd 202612030000 '{"type":"assistant","requestId":"r1","timestamp":"2026-12-02T10:00:00Z","message":{"model":"model-a","usage":{"tokens_out":9}}}'; BLX="1 session whose transcript cannot be read, or is of a format that stk does not know: what they used since their last measure is not counted"
+eq "usage BL8: an unknown format is said" "$(blout 2026-12-02)|$(blnotes 2026-12-02)" "43000|$BLX"
+blrec odd 'last_activity_at: 2026-12-02T10:00:00Z'; bl publish >/dev/null; eq "usage BL8: ... also when the record is the one that says it, and only on its days" "$(ahu odd "$BLR" .source)|$(blnotes 2026-12-02)|$(blnotes 2026-12-03)" "\"unknown-format\"|$BLX|"
+printf '%s\n' '{"type":"assistant","requestId":"r1","timestamp":"2026-12-03T10:00:00Z","message":{"model":"model-a","usage":{"tokens_out":9}}}' > "$BLP/-p/night.jsonl"; rm -r "$BLP/-p/night"; bl publish >/dev/null
+eq "usage BL8: ... and when the record keeps the counts of before, it says that they are not all" "$(ahu night "$BLR" '[.source,.incomplete]')|$(blout 2026-12-02)|$(blnotes 2026-12-02)|$(bl publish | grep -c ' 0 records updated')" '["transcript","unknown-format"]|43000|'"${BLX/1 session/2 sessions}|1"
+rm "$BLP/-p/night.jsonl"; eq "usage BL8: ... also once the transcript is gone" "$(blnotes 2026-12-02)|$(blnotes 2026-12-01 | grep -c 'cannot be read')" "${BLX/1 session/2 sessions}|0"
+blfix; blrec far 'started_at: "0001-01-01T00:00:00Z"
+last_activity_at: "9999-12-31T23:59:59Z"'; bl publish >/dev/null; eq "usage BL8: a date out of the calendar stops nothing" "$(blout 2026-12-02)" "43000"
+blfix; blrec odd "last_activity_at: 2026-12-02T10:00:00Z
+usage: {by_model: 5, by_hour: {2026-12-02T10Z: [1]}}"; bl publish >/dev/null; eq "usage BL8: a record with something else in the field does not stop the others" "$(blout 2026-12-02)|$(blnotes 2026-12-02)" "43000|$BLX"
+blt odd 202612030000 "$(ahl u1 5 '{}' 2026-12-02T10:00:00Z)" "$(ahl u2 60 '{"timestamp":null}')"; blrec odd 'last_activity_at: 2026-12-02T10:00:00Z'; bl publish >/dev/null
+eq "usage BL8: a call without a date is in no day, and is said" "$(ahu odd "$BLR" '.by_hour.unknown["model-a"].output')|$(blout 2026-12-02)|$(blnotes 2026-12-02)" "60|43005|testnode: 1 session active in these days, 60 output in all, not counted: their records do not say on which day"
+# BL9: nothing there
+blfix; eq "usage BL9: a day without calls" "$(bl usage 2026-12-20 | sed -n 2,3p | paste -sd'|' -)" "  no call found in these days|0 sessions: 0 from the records, 0 measured now from the transcripts of testnode"
+cp "$BLP/-p/night.jsonl" "$BLP/-p/agent-1.jsonl"; eq "usage BL9: a subagent beside the sessions, as old versions of Claude Code wrote it, is not one" "$(blout 2026-12-02)" "43000"; rm "$BLP/-p/agent-1.jsonl"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do blt "s$i" 202612200000 "$(ahl "s$i" "$i" "{\"cwd\":\"/x/p$i\"}" 2026-12-20T10:00:00Z)"; done
+eq "usage BL9: after twelve projects one line has the others, unless it is one alone" "$(bl usage 2026-12-20 | grep -c '^  p[0-9]')|$(blt s14 202612200000 "$(ahl s14 14 '{"cwd":"/x/p14"}' 2026-12-20T10:00:00Z)"; bl usage 2026-12-20 | grep -A1 '^  p3 ' | awk '{print $1,$2,$3}' | paste -sd'|' -)" "13|p3 3 1|2 more 3"; rm "$BLP"/-p/s[0-9]*.jsonl
+eq "usage BL9: without a record a session counts as long as its transcript is there, and it says so" "$(blnotes 2026-10-25)|$(blnotes 2026-10-26 | wc -l | tr -d ' ')" "testnode has no transcript older than 2026-10-27: a session without a record that ended before is not counted|1"
+rm "$BLC/index.jsonl"; eq "usage BL9: without an index the transcripts are measured, and it says so" "$(blout 2026-12-02)|$(blnotes 2026-12-02 | sed 's/ (.*)//')" "43000|No index of the records here: only the transcripts of this node. To have it: stk publish"
+eq "usage BL9: ... with canon_mode=ssh another command brings it" "$(blenv "${ONHOST[@]}" bash "$STK" usage 2026-12-02 --json | jq -r '.notes[]' | grep -c 'To have it: stk sync pull')" "1"
+# BL10: today, the time zone of the config, and what is refused
+blfix; BLN=$(date -u +%Y-%m-%dT%H:%M:%SZ); blt now "$(date -u +%Y%m%d%H%M)" "$(ahl w1 77 '{}' "$BLN")"
+eq "usage BL10: without a day it is today" "$(BLTZ=UTC blout)|$(BLTZ=UTC blout today)|$(BLTZ=UTC blout --since 1d)|$(BLTZ=UTC blout yesterday)" "77|77|77|0"
+mkdir -p "$BL/xdg/session-tracker"; echo 'timezone = Asia/Tokyo' > "$BL/xdg/session-tracker/config"; blz(){ blenv XDG_CONFIG_HOME="$BL/xdg" "$@" bash "$STK" usage 2026-12-02 --json | jq -c '[.timezone,([.rows[].output]|add)]'; }
+eq "usage BL10: the time zone: the file, the variable before it, the system without either" "$(blz)|$(blz STK_TIMEZONE=UTC)|$(blenv TZ=Europe/Rome bash "$STK" usage 2026-12-02 --json | jq -c '[.timezone,([.rows[].output]|add)]')" '["Asia/Tokyo",43210]|["UTC",40000]|["CET",43000]'
+eq "usage BL10: doctor knows the key, and refuses a zone that is not one" "$(blenv XDG_CONFIG_HOME="$BL/xdg" bash "$STK" doctor | grep -E 'timezone')|$(BLTZ=Mars/Base bl doctor | grep -c '^error  timezone: `Mars/Base` is not')" "ok     timezone: Asia/Tokyo|1"
+blno(){ local o rc; o=$(bl usage "$@"); rc=$?; eq "usage BL10: refused: $*" "$rc|$(printf '%s\n' "$o" | wc -l | tr -d ' ')|$(printf '%s' "$o" | grep -c '^stk: usage: ')" "1|1|1"; }
+blno 2026-13-01; blno 20261202; blno 3d; blno --until 3d; blno 2026-12-01 2026-12-02; blno 2026-12-01 --until 2026-12-02; blno --since 2026-12-02 --until 2026-12-01; blno 2999-01-01; blno --day 2026-12-01; blno ''
+BLTZ=Mars/Base; blno 2026-12-01; BLTZ=../etc/passwd; blno 2026-12-01; BLTZ=Europe/Rome
+# BL11: a parent and its forks on one day: every call once
+axfix; rm -rf "$BL"; mkdir -p "$BL/claude" "$BLC"; cp -R "$AXP" "$BLP"; rm "$BLP/-b/axsub.jsonl" "$BLP/-b/axgon.jsonl"
+eq "usage BL11: a call that a fork copied counts once, in the day too" "$(blout 2026-12-01)" "$((230+7+7+12+9))"
+cp "$AXP/-b/axgon.jsonl" "$BLP/-b/"; eq "usage BL11: a fork whose parent is gone may hold its calls, and it says so" "$(blnotes 2026-12-01 | grep 'fork' | cut -d' ' -f2-)" "session born from a fork may count some calls of the parent too"
+rm "$BLP/-b/axgon.jsonl"
+# mutations: a copy of bin and helpers with one change
+blmut(){ rm -rf "$T/blm"; mkdir -p "$T/blm/bin"; cp "$STK" "$T/blm/bin/"; cp -R "$(cd "$H" && pwd)" "$T/blm/helpers"; python3 - "$T/blm/helpers/$1" "$2" "$3" <<'EOF'
+import sys; p, old, new = sys.argv[1:]; s = open(p).read(); assert s.count(old) == 1, f"{old}: {s.count(old)}"; open(p, "w").write(s.replace(old, new))
+EOF
+    if cmp -s "$H/$1" "$T/blm/helpers/$1"; then ko "mutation BL: '$2' changed nothing"; fi; BLSTK="$T/blm/bin/stk"; }
+blmut usage.py 'if parent and parent not in marked:' 'if False:'; eq "mutation BL11: without the rule of the forks the copies count" "$(blout 2026-12-01)" "$((230+107+107+12+16+100))"; unset BLSTK
+blmut usage.py 'req[rid] = (' 'req[rid] = req.get(rid) or ('; blfix; eq "mutation BL1: with the first line of a call the hour changes" "$(ahu night "$BLR" '.by_hour["2026-12-01T21Z"]["model-a"].output')" "5"; unset BLSTK; blfix
+blmut usage_report.py 'local = lambda at: at.astimezone(zone).date()' 'local = lambda at: at.date()'; eq "mutation BL2: without the time zone the days are the ones of UTC" "$(bldays --since 2026-12-01 --until 2026-12-02)" '{"2026-12-01":3210,"2026-12-02":40000}'
+blmut usage_report.py 'if row and usage.is_fresh(had, path)' 'if row'; ahl n5 500000 '{}' 2026-12-02T10:00:00Z >> "$BLP/-p/night.jsonl"; eq "mutation BL4: without the look at the date what came after the publish is missing" "$(blout 2026-12-02)" "43000"
+unset BLSTK; blfix; blrec oldrec "last_activity_at: 2026-12-05T10:00:00Z
+$BLU"; blrec c1 "last_activity_at: 2026-12-02T11:00:00Z
+$BLU" charlie; bl publish >/dev/null
+blmut usage_report.py 'if (last and local(last) < since) or (first and local(first) > until):' 'if False:'; eq "mutation BL6: without the look at its dates it is named on every day" "$(blnotes 2026-12-09 | grep -c '^testnode: 1 session active')" "1"
+blmut usage_report.py 'if other and no_hours[node]:' 'if False:'; eq "mutation BL7: without it the older node looks like a low consumption" "$(blnotes 2026-12-02 | grep -c 'NOT counted')" "0"
+blmut usage_report.py ', key=output)' ', key=lambda r: -output(r))'; blrec two "last_activity_at: 2026-12-02T11:00:00Z
+$BLH" bravo; blrec two "last_activity_at: 2026-12-02T10:00:00Z
+${BLH//900/5000}" charlie; bl index >/dev/null; eq "mutation BL7: with the smaller count of two nodes tokens are lost" "$(blout 2026-12-02)" "43900"; rm -r "$BLC/bravo" "$BLC/charlie/-p/two.md"; unset BLSTK; bl index >/dev/null
+blmut usage.py 'if usage["source"] == "unknown-format" else {}' 'if False else {}'; printf '%s\n' '{"type":"assistant","requestId":"r1","timestamp":"2026-12-03T10:00:00Z","message":{"model":"model-a","usage":{"tokens_out":9}}}' > "$BLP/-p/night.jsonl"; rm -r "$BLP/-p/night"; bl publish >/dev/null; rm "$BLP/-p/night.jsonl"
+eq "mutation BL8: without the field nothing says that the counts are not all" "$(blnotes 2026-12-02 | grep -c 'cannot be read')" "0"
+unset BLSTK; eq "mutation BL6, BL7: control, with the real code" "$(blnotes 2026-12-09 | grep -c '^testnode')|$(blnotes 2026-12-02 | grep -c 'NOT counted')" "0|1"
+unset BLTZ
 echo
 echo "=== RESULT: $P passed, $F failed, $K skipped ==="
 [ "$F" -eq 0 ]

@@ -35,6 +35,7 @@ KEYS = {
     "remote_aliases":          ("STK_REMOTE_ALIASES",          ""),
     "pilot_commands":          ("STK_PILOT_COMMANDS",          ""),
     "doctor_remotes":          ("STK_DOCTOR_REMOTES",          ""),
+    "timezone":                ("STK_TIMEZONE",                ""),
     "naming_policy":           ("STK_NAMING_POLICY",           "warn"),
     "naming_map":              ("STK_NAMING_MAP",              ""),
     "hook_ask_intent":         ("STK_HOOK_ASK_INTENT",         "off"),

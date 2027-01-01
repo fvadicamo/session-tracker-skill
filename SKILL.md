@@ -17,19 +17,18 @@ description: |-
     sessions", "open points in the sessions about X");
   - find or navigate past sessions ("find the session about X", "tree of
     the sessions of Y", "which sessions did I have open");
-  - record an intent or a note ("note the intent of this session", "record
-    as future");
+  - see the tokens used by day ("how much did I use on the 25th?");
+  - record an intent or a note ("note the intent", "record as future");
   - update the map ("update the session index").
 
   Mark tracker content with "(tracker, last pass <date>)": records are
   snapshots, not live state.
 
-  Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|dashboard|close|edit|branch|where|
+  Dispatcher `stk` (scan|transcript|note|link|sync|index|publish|usage|dashboard|close|edit|branch|where|
   primary-check|repo-status|rehome|hygiene|hook|init|doctor|shim);
   extraction through subagents.
 
-  NOT for driving a remote tmux or Claude session, and NOT for usage
-  reports by day or plan limits.
+  NOT for driving a remote tmux or Claude session, nor for plan limits.
 ---
 
 # session-tracker
@@ -61,12 +60,12 @@ sessions (same `project_path` or branch, fork, pilot).
 
 ## When not to use it
 
-Driving a remote tmux or Claude session (only `stk` runs there, through `-u <alias>`), and usage
-reports by day or plan (a record carries its session's `usage`, see `references/schema.md`).
+Driving a remote tmux or Claude session (only `stk` runs there, through `-u <alias>`), and the
+limits of a plan: `stk usage` counts tokens, by day.
 
 ## Architecture (summary)
 
-- **`stk`** (dispatcher, deterministic, no LLM): `scan | transcript | note | link | sync | index | close |
+- **`stk`** (dispatcher, deterministic, no LLM): `scan | transcript | note | link | sync | index | usage | close |
   edit | branch | hook | init | doctor | shim`. See `stk -h`, `stk <subcommand> --help`.
 - **Extraction** (LLM, scoped): from JSONL to a sanitized digest. Driver-side (subagent,
   **a small model at low effort**) for nodes whose transcripts the driver can read; on-node for
@@ -230,6 +229,7 @@ local side.
 - *where did I discuss Y*: Y is a case-insensitive regex on `goal` + `summary`; dated records newest first, then undated ones in no order; at most 20 rows, and a last line says what was cut; a match may be past the 100 characters shown (open the record), and `'` in Y needs shell quoting: `jq -rn --arg q 'Y' '[inputs | select((.goal // "") + " " + (.summary // "") | test($q; "i"))] | (.[:20][] | [.node, .session_id, (.name // "" | tostring), (.last_activity_at // "" | tostring)[:10], (.summary // .goal)[:100]] | @tsv), (if length > 20 then "\(length - 20) more rows cut, \(.[20:] | map(select((.last_activity_at // "") == "")) | length) of them undated: narrow the term" else empty end)' index.jsonl`.
 - *find the session "X"* (by name): filter on `name` (indexed; reflects `/rename`, falls back
   to the AI title), then `goal` + `summary`.
+- *how much did I use on the 25th / in the last 7 days*: `stk usage 2026-12-25`, `stk usage --since 6d`. Report the lines under the table too: they say what is not counted.
 - *am I in the right place / where do I continue*: `stk where --current` (deterministic
   placement: the subject's home versus where you are). See "Placement".
 
