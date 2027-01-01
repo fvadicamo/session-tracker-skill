@@ -3847,7 +3847,7 @@ eq "fork usage AX6: control, the parent and a session that another one started" 
 # a record measured before: with counts, after the last write of the transcript, and without the later fields
 axbefore(){ local f; for f in "$AXS"/*.md; do printf -- '---\nsession_id: x\nstatus: done\nusage:\n  source: transcript\n  by_model:\n    model-a: {input: 1, output: 555, cache_read: 3, cache_write: 4}\n  cost_state: {coverage: absent}\n  measured_at: "2030-01-01T00:00:00Z"\n---\n## extracted\n\n## user_notes\n' > "$f"; done; }
 axout(){ local s; for s in axnew axbra axnon axpar axsub; do ahu $s "$AXS" '.by_model["model-a"].output'; done | paste -sd' ' -; }
-axbefore; AXO=$(axrun); eq "fork usage AX7: a record measured by an older version is measured again, that of a fork too" "$(axout)" "7 12 null 230 100"
+axbefore; AXO=$(axrun); eq "fork usage AX7: a record measured by an older version is measured again, that of a fork too; outside the forks what it had more stays" "$(axout)" "7 12 null 555 555"
 eq "fork usage AX7: ... once" "$(printf '%s' "$AXO" | grep -c ' 8 records updated')|$(axrun)" "1|[stk] usage: 0 records updated"
 rm "$AXP/-a/axpar.jsonl"; printf '{"type":"user"}\n' >> "$AXP/-b/axnew.jsonl"; touch -t 203101010000 "$AXP/-b/axnew.jsonl"; axrun >/dev/null; eq "fork usage AX2: ... also when that transcript goes away later" "$(ahu axnew "$AXS" '[.parent_calls,.by_model["model-a"].output,.cost_state.coverage]')" '["included",107,"partial"]'
 # a fork whose transcript is cut after the measure, or is of a format not known, measured now or before
@@ -3867,7 +3867,7 @@ axmut 'any(epoch(t) >= start for t in copied if t)' 'False'; eq "mutation AX1: w
 axmut 'mixed = theirs is None and bool(req)' 'mixed = False'; eq "mutation AX2: without it the counts lie in silence" "$(axu axgon | jq -c '.[1:3]')" '["excluded",107]'
 axmut ' or ("by_model" in usage and "by_hour" not in usage)' '' before; eq "mutation AX7: without it an old record stays as it is" "$(axout)" "555 555 555 555 555"
 axmut ' and old.get("parent_calls") != "excluded"' ''; axcut axnew; axrun "$T/axm" >/dev/null; eq "mutation AX8: without it the counts of the fork go away" "$(ahu axnew "$AXS" '[.source,.by_model]')" '["no-requests",null]'
-axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 230 100"
+axmut ' and not none' '' before; eq "mutation AX5: without it the counts of the parent stay" "$(axout)" "7 12 555 555 555"
 echo "== AY: a value that is not a list, for who writes the record (issue 72) =="
 # ay <frontmatter line>: a record of the staging with that line, for the command that follows
 ay(){ rm -rf "$APS" "$AP/canon" "$AP/local/canon" "$AP/local/base" "$AP/claude/projects"; aprec "$APS" -p ayodd active auto "$1"; }
@@ -4613,17 +4613,37 @@ eq "usage BL10: doctor knows the key, and refuses a zone that is not one" "$(ble
 blno(){ local o rc; o=$(bl usage "$@"); rc=$?; eq "usage BL10: refused: $*" "$rc|$(printf '%s\n' "$o" | wc -l | tr -d ' ')|$(printf '%s' "$o" | grep -c '^stk: usage: ')" "1|1|1"; }
 blno 2026-13-01; blno 20261202; blno 3d; blno --until 3d; blno 2026-12-01 2026-12-02; blno 2026-12-01 --until 2026-12-02; blno --since 2026-12-02 --until 2026-12-01; blno 2999-01-01; blno --day 2026-12-01; blno ''
 BLTZ=Mars/Base; blno 2026-12-01; BLTZ=../etc/passwd; blno 2026-12-01; BLTZ=Europe/Rome
+# BL12 (issue 94): what was used stays used when a part of the transcript is gone. blsub: the file of the subagent goes, the session is resumed
+blsub(){ blfix; rm -r "$BLP/-p/night"; ahl n6 7 '{}' 2026-12-20T10:00:00Z >> "$BLP/-p/night.jsonl"; }
+blnight(){ ahu night "$BLR" '[(.by_model | map_values(.output)), .subagents.output, ([.by_hour[][].output] | add)]'; }
+blsub; eq "usage BL12: without the file of a subagent, stk usage gives what the record had and what is new" "$(blout 2026-12-02)|$(blout 2026-12-20)" "43000|7"
+bl publish >/dev/null; eq "usage BL12: ... and so does the record" "$(blnight)|$(blout 2026-12-02)" '[{"model-a":3217,"model-b":40000},40000,43217]|43000'
+ahl n6 7 '{}' 2026-12-20T10:00:00Z > "$BLP/-p/night.jsonl"; eq "usage BL12: a transcript that got shorter takes nothing away" "$(bl publish | grep -c ' 0 records updated')|$(blnight)" '1|[{"model-a":3217,"model-b":40000},40000,43217]'
+ahl n6 9 '{}' 2026-12-20T10:00:00Z >> "$BLP/-p/night.jsonl"; bl publish >/dev/null; eq "usage BL12: an answer that goes on is not counted twice" "$(blnight)" '[{"model-a":3219,"model-b":40000},40000,43219]'
+blfix; blrec night "usage: {source: transcript, by_model: {model-a: {input: 3, output: 3210, cache_read: 0, cache_write: 0}, model-b: {input: 1, output: 90000, cache_read: 0, cache_write: 0}}}"; bl publish >/dev/null
+eq "usage BL12: what a record without the hours had more has no day" "$(ahu night "$BLR" '[.by_model["model-b"].output, .by_hour.unknown["model-b"], .by_hour.unknown["model-a"]]')" '[90000,{"input":0,"output":50000,"cache_read":0,"cache_write":0},null]'
+blsub; mkdir -p "$BLP/-p/night/subagents"; ahl n7 300 '{}' 2026-12-20T11:00:00Z > "$BLP/-p/night/subagents/agent-2.jsonl"; bl publish >/dev/null
+eq "usage BL12: subagents that are gone and new ones add up" "$(blnight)|$(bl publish | grep -c ' 0 records updated')" '[{"model-a":3517,"model-b":40000},40300,43517]|1'
+blfix; blrec night "last_activity_at: 2026-12-02T09:30:00Z
+usage: {source: transcript, subagents: {output: null}, by_model: {model-a: {input: 1, output: 9000, cache_read: 0, cache_write: 0}}}"; bl index >/dev/null
+eq "usage BL12: a share of the subagents edited by hand stops neither stk usage nor publish" "$(blout 2026-12-02)|$(bl publish | grep -c ' 1 records updated')|$(blnight)" '43000|1|[{"model-a":9000,"model-b":40000},40000,49000]'
+blfix; blrec night "usage: {source: transcript, by_model: 5}"; bl publish >/dev/null; eq "usage BL12: a field edited by hand gives way to the measure" "$(blnight)" '[{"model-a":3210,"model-b":40000},40000,43210]'
 # BL11: a parent and its forks on one day: every call once
 axfix; rm -rf "$BL"; mkdir -p "$BL/claude" "$BLC"; cp -R "$AXP" "$BLP"; rm "$BLP/-b/axsub.jsonl" "$BLP/-b/axgon.jsonl"
 eq "usage BL11: a call that a fork copied counts once, in the day too" "$(blout 2026-12-01)" "$((230+7+7+12+9))"
 cp "$AXP/-b/axgon.jsonl" "$BLP/-b/"; eq "usage BL11: a fork whose parent is gone may hold its calls, and it says so" "$(blnotes 2026-12-01 | grep 'fork' | cut -d' ' -f2-)" "session born from a fork may count some calls of the parent too"
 rm "$BLP/-b/axgon.jsonl"
+ahl r9 5000 > "$BL/sub"; mkdir -p "$BLP/-b/axnew/subagents"; cp "$BL/sub" "$BLP/-b/axnew/subagents/agent-1.jsonl"; blrec axnew; bl publish >/dev/null; BLB=$(ahu axnew "$BLR" '[.parent_calls, .by_model["model-a"].output]')
+mv "$BLP/-a/axpar.jsonl" "$BL/par"; rm "$BLP/-b/axnew/subagents/agent-1.jsonl"; bl publish >/dev/null; eq "usage BL12: a fork that loses its parent and a subagent keeps what the subagent used" "$BLB|$(ahu axnew "$BLR" '[.parent_calls, (.by_model["model-a"].output >= 5007)]')" '["excluded",5007]|["included",true]'
+mv "$BL/par" "$BLP/-a/axpar.jsonl"; rm -r "$BLP/-b/axnew" "$BLR/axnew.md" "$BLC/testnode"; bl index >/dev/null
 # mutations: a copy of bin and helpers with one change
 blmut(){ rm -rf "$T/blm"; mkdir -p "$T/blm/bin"; cp "$STK" "$T/blm/bin/"; cp -R "$(cd "$H" && pwd)" "$T/blm/helpers"; python3 - "$T/blm/helpers/$1" "$2" "$3" <<'EOF'
 import sys; p, old, new = sys.argv[1:]; s = open(p).read(); assert s.count(old) == 1, f"{old}: {s.count(old)}"; open(p, "w").write(s.replace(old, new))
 EOF
     if cmp -s "$H/$1" "$T/blm/helpers/$1"; then ko "mutation BL: '$2' changed nothing"; fi; BLSTK="$T/blm/bin/stk"; }
 blmut usage.py 'if parent and parent not in marked:' 'if False:'; eq "mutation BL11: without the rule of the forks the copies count" "$(blout 2026-12-01)" "$((230+107+107+12+16+100))"; unset BLSTK
+blmut usage.py 'usage = keep_gone(old, usage)' 'pass'; blsub; bl publish >/dev/null; eq "mutation BL12: without it the record loses the subagent" "$(blnight)" '[{"model-a":3217},null,3217]'
+blmut usage_report.py 'usage.keep_gone(u, got)' 'got'; blsub; eq "mutation BL12: ... and stk usage too" "$(blout 2026-12-02)" "3000"; unset BLSTK
 blmut usage.py 'req[rid] = (' 'req[rid] = req.get(rid) or ('; blfix; eq "mutation BL1: with the first line of a call the hour changes" "$(ahu night "$BLR" '.by_hour["2026-12-01T21Z"]["model-a"].output')" "5"; unset BLSTK; blfix
 blmut usage_report.py 'local = lambda at: at.astimezone(zone).date()' 'local = lambda at: at.date()'; eq "mutation BL2: without the time zone the days are the ones of UTC" "$(bldays --since 2026-12-01 --until 2026-12-02)" '{"2026-12-01":3210,"2026-12-02":40000}'
 blmut usage_report.py 'if row and usage.is_fresh(had, path)' 'if row'; ahl n5 500000 '{}' 2026-12-02T10:00:00Z >> "$BLP/-p/night.jsonl"; eq "mutation BL4: without the look at the date what came after the publish is missing" "$(blout 2026-12-02)" "43000"
