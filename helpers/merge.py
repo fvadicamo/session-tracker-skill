@@ -145,6 +145,13 @@ for sid, dg in digests.items():
     if os.path.exists(md_path):
         try:
             existing_fm, _, existing_user_notes = stkconfig.read_record(md_path)
+            for rel in ("children", "pilots", "piloted_by"):
+                refs = existing_fm.get(rel)
+                if refs is not None and (not isinstance(refs, list)
+                                         or any(not isinstance(ref, dict) or "node" not in ref for ref in refs)):
+                    raise ValueError(f"{md_path}: unreadable record, left as it is "
+                                     f"({rel} is not a list of references with a node): "
+                                     "repair it by hand, then run this again")
         except ValueError as e:
             print(f"merge.py: {e}", file=sys.stderr)
             lock.close(); unreadable += 1
