@@ -4634,7 +4634,7 @@ eq "usage BL11: a call that a fork copied counts once, in the day too" "$(blout 
 cp "$AXP/-b/axgon.jsonl" "$BLP/-b/"; eq "usage BL11: a fork whose parent is gone may hold its calls, and it says so" "$(blnotes 2026-12-01 | grep 'fork' | cut -d' ' -f2-)" "session born from a fork may count some calls of the parent too"
 rm "$BLP/-b/axgon.jsonl"
 ahl r9 5000 > "$BL/sub"; mkdir -p "$BLP/-b/axnew/subagents"; cp "$BL/sub" "$BLP/-b/axnew/subagents/agent-1.jsonl"; blrec axnew; bl publish >/dev/null; BLB=$(ahu axnew "$BLR" '[.parent_calls, .by_model["model-a"].output]')
-mv "$BLP/-a/axpar.jsonl" "$BL/par"; rm "$BLP/-b/axnew/subagents/agent-1.jsonl"; bl publish >/dev/null; eq "usage BL12: a fork that loses its parent and a subagent keeps what the subagent used" "$BLB|$(ahu axnew "$BLR" '[.parent_calls, (.by_model["model-a"].output >= 5007)]')" '["excluded",5007]|["included",true]'
+mv "$BLP/-a/axpar.jsonl" "$BL/par"; rm "$BLP/-b/axnew/subagents/agent-1.jsonl"; touch "$BLP/-b/axnew.jsonl"; bl publish >/dev/null; eq "usage BL12: a fork that loses its parent and a subagent keeps what the subagent used" "$BLB|$(ahu axnew "$BLR" '[.parent_calls, (.by_model["model-a"].output >= 5007)]')" '["excluded",5007]|["included",true]'
 mv "$BL/par" "$BLP/-a/axpar.jsonl"; rm -r "$BLP/-b/axnew" "$BLR/axnew.md" "$BLC/testnode"; bl index >/dev/null
 # mutations: a copy of bin and helpers with one change
 blmut(){ rm -rf "$T/blm"; mkdir -p "$T/blm/bin"; cp "$STK" "$T/blm/bin/"; cp -R "$(cd "$H" && pwd)" "$T/blm/helpers"; python3 - "$T/blm/helpers/$1" "$2" "$3" <<'EOF'
