@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) and live in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Added
+
+- `stk usage [<day> | --since <day> --until <day>] [--json]` says how many tokens were used in a day or in a range of days, by model and by project,
+  on every node. `usage` in a record has a new field, `by_hour`, the counts by UTC hour: until now those of a session could only go to its last day.
+  The first `stk publish` after the update measures once more every session whose transcript is still there, and rewrites its record.
+  For the others the day stays unknown, and the command says how many they are. It says also when the records of a node come from an older `stk`.
+- `usage.incomplete` in a record: the transcript is now of a format that stk does not know, and the counts are the ones of before.
+- `timezone` in the config (`STK_TIMEZONE`): the time zone of those days. Empty, the default, is the one of the system. `stk doctor` checks it.
+
+### Changed
+
+- `stk index` and `stk publish` read the records with the C loader of PyYAML where there is one: on 4,700 records a publish takes a quarter of the time.
+
 ## [2.5.0] - 2026-12-31
 
 ### Added

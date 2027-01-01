@@ -59,6 +59,13 @@
 #                 commit only (deliberate staging). index and commit are serialized
 #                 via flock (see STK_CANON_LOCK). --push is accepted as a synonym
 #                 of the default.
+#   usage [<day> | [--since <day>] [--until <day>]] [--json]
+#                 the tokens used in a day (default: today) or in a range of days, both ends included, by model
+#                 and by project (READ-ONLY, no network). <day> is YYYY-MM-DD, today or yesterday;
+#                 --since also <n>d (n days ago, to today). All the nodes, from the records that `publish` measured; of this one
+#                 also what its transcripts say now. The days are those of `timezone` (config). The last
+#                 lines say what is not in the numbers, if anything. --json: one object, with a row
+#                 for each day, model and project.
 #   dashboard [--triage]
 #                 global live view of "what was left open": runs dashboard.py
 #                 on the canon (on-host with canon_mode=local, otherwise via ssh). Exit 1
@@ -226,6 +233,8 @@
 #   doctor_remotes  STK_DOCTOR_REMOTES   (empty) the hosts where `doctor --remote` looks for stk
 #                                        (empty = remote_aliases and known_nodes): with it, an
 #                                        alias that is only a pilot target gives no warning
+#   timezone        STK_TIMEZONE         (empty) the time zone of the days of `usage`, by its IANA name
+#                                        (Europe/Rome); empty = the one of the system
 #   naming_policy   STK_NAMING_POLICY    warn    (off: the hook does not propose names, `close --name`,
 #                                        `edit` and `branch` do not check; warn: the hook proposes the name
 #                                        and they report an out-of-rule name but accept
@@ -354,6 +363,7 @@ _cfg_resolve STK_KNOWN_NODES     known_nodes     ""
 _cfg_resolve STK_REMOTE_ALIASES  remote_aliases  ""
 _cfg_resolve STK_PILOT_COMMANDS  pilot_commands  ""
 _cfg_resolve STK_DOCTOR_REMOTES  doctor_remotes  ""
+_cfg_resolve STK_TIMEZONE        timezone        ""
 _cfg_resolve STK_NAMING_POLICY   naming_policy   warn
 _cfg_resolve STK_NAMING_MAP      naming_map      ""
 # declared (file or env) or default: if declared, the file must exist (naming.py --require-map)
@@ -374,7 +384,7 @@ _cfg_resolve STK_HOOK_EXTRA_CONTEXT_FILE hook_extra_context_file ""
 [[ "$STK_HOOK_EXTRA_CONTEXT_FILE" == "~/"* ]] && STK_HOOK_EXTRA_CONTEXT_FILE="$HOME/${STK_HOOK_EXTRA_CONTEXT_FILE#\~/}"
 # the map lives where `sync pull` copies it from the canon, next to the mirror
 [[ -n "$STK_NAMING_MAP" ]] || STK_NAMING_MAP="$STK_LOCAL/naming-map.yaml"
-export STK_LOCAL STK_NODE STK_CANON_MODE STK_CANON_HOST STK_CANON_PATH STK_CANON_GIT STK_KNOWN_NODES STK_REMOTE_ALIASES STK_PILOT_COMMANDS STK_DOCTOR_REMOTES
+export STK_LOCAL STK_NODE STK_CANON_MODE STK_CANON_HOST STK_CANON_PATH STK_CANON_GIT STK_KNOWN_NODES STK_REMOTE_ALIASES STK_PILOT_COMMANDS STK_DOCTOR_REMOTES STK_TIMEZONE
 export STK_NAMING_POLICY STK_NAMING_MAP STK_NAMING_MAP_DECLARED STK_HOOK_ASK_INTENT STK_HOOK_PLACEMENT STK_HOOK_PRIMARY_CHECK STK_HOOK_TMUX_TAB STK_HOOK_TRANSCRIPT_EXPIRY STK_HOOK_MEMORY_INDEX STK_HOOK_EXTRA_CONTEXT_FILE
 # CLAUDE_CONFIG_DIR moves settings, sessions and plugin records together: scan, the open-tab guard,
 # doctor and the shim must read the same home. CLAUDE_DIR is stk's override and wins;
@@ -1136,7 +1146,7 @@ for md in sorted(glob.glob(os.path.join(root, "*", "*", "*.md"))):
         parts = re.split(r"(?m)^---[ \t]*$\n?", txt, maxsplit=2) if txt.startswith("---") else []
         if len(parts) < 3:   # same rule as read_record() in helpers/config.py
             raise ValueError("no frontmatter between two `---` lines")
-        data = yaml.safe_load(parts[1])
+        data = yaml.load(parts[1], Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))   # the same rules in C, ten times faster
         if not isinstance(data, dict):
             raise ValueError("the frontmatter is not a list of `key: value` lines")
         row = {k: data.get(k) for k in fields if k in data}
@@ -1526,6 +1536,25 @@ cmd_dashboard() {
         if [[ -z "${NO_COLOR:-}" ]] && { [[ -t 1 ]] || [[ -n "${FORCE_COLOR:-}" ]]; }; then fc="FORCE_COLOR=1 "; fi
         ssh "$STK_CANON_HOST" "${fc}sh -c '$RUN_PY' stk - $(_rq "$STK_CANON_PATH")" < "$helpers/dashboard.py"
     fi
+}
+
+# ---- subcommand: usage ------------------------------------------------------
+cmd_usage() {
+    local day="" since="" until="" json=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --since) require_arg "${2:-}" --since; since="$2"; shift 2;;
+            --until) require_arg "${2:-}" --until; until="$2"; shift 2;;
+            --json)  json=--json; shift;;
+            -*) die "usage: unknown flag '$1'";;
+            *) [[ -n "$1" && -z "$day" ]] || die "usage: unknown argument '$1' (one day, or --since and --until)"; day="$1"; shift;;
+        esac
+    done
+    [[ -z "$day" || -z "$since$until" ]] || die "usage: a day ('$day') or a range (--since, --until), not both"
+    _canon_check
+    local hint="stk sync pull"; [[ "$STK_CANON_MODE" == local ]] && hint="stk publish"
+    _py "$(_helpers_dir)/usage_report.py" --index="$CANON/index.jsonl" --hint="$hint" --projects="$CLAUDE_DIR/projects" --node="$(resolve_node)" \
+        --timezone="$STK_TIMEZONE" --day="$day" --since="$since" --until="$until" $json
 }
 
 # ---- subcommand: close ------------------------------------------------------
@@ -2314,6 +2343,7 @@ cmd_init() {
         kv remote_aliases "" "<empty>" "ssh aliases allowed as pilot (merge)"
         kv pilot_commands "" "<empty>" "remote piloting commands whose -u <alias> scan reads as a pilot candidate"
         kv doctor_remotes "" "<remote_aliases and known_nodes>" "hosts where doctor --remote looks for stk: name them if some remote_aliases are pilot targets only"
+        kv timezone "" "<the one of the system>" "time zone of the days of stk usage, by its IANA name (Europe/Rome)"
         kv naming_policy "$policy" warn "off: no name proposal or check; warn: the hook proposes, close reports and accepts (wip- and the lexicon refused anyway); error: close refuses (--force passes, except those two)"
         kv naming_map "" "<data_dir>/naming-map.yaml" "map of the subjects per folder (references/naming.md); sync pull copies it here from the canon"
         kv hook_ask_intent "" off "the hook asks for the session goal at the first turn (on|off)"
@@ -2455,6 +2485,7 @@ case "$cmd" in
     sync)  cmd_sync "$@";;
     index) cmd_index "$@";;
     publish) cmd_publish "$@";;
+    usage) cmd_usage "$@";;
     dashboard) cmd_dashboard "$@";;
     where) cmd_where "$@";;
     repo-status) cmd_repo_status "$@";;

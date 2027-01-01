@@ -3,7 +3,7 @@
 # record (references/schema.md). Run by `stk publish` on the local shard, before the sync:
 #   uv run --with pyyaml --python 3.12 -q python usage.py --shard <dir> --projects <dir>
 # Only the records whose transcript exists and changed since `measured_at` are measured, and once more
-# those of a fork measured up to 2.4.0, which have no `parent_calls`.
+# those with counts and no `by_hour`, measured up to 2.5.0. `stk usage` (usage_report.py) measures with the same rules.
 #
 # The tokens come from the transcript, the cost from the `cost-state` line the harness writes at
 # exit. Neither source is always complete (measured in issue #39), so they stay apart:
@@ -35,6 +35,14 @@ def is_num(x):
 
 def epoch(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def hour(stamp):
+    """the UTC hour of a timestamp, as ISO 8601 writes it, or "unknown": a call without a date belongs to no day"""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%dT%HZ")
+    except (AttributeError, ValueError, OverflowError):
+        return "unknown"
 
 
 def total(rows):
@@ -145,6 +153,12 @@ def measure(path):
     elif req:
         out["by_model"] = {m: total(c for m2, _, c, _ in req.values() if m2 == m)
                            for m in sorted({r[0] for r in req.values()})}
+        # the hour of the last line of the call, the one whose counts are taken. Hours and not days: what a day is
+        # depends on who asks, and once the transcript is gone it cannot be measured again
+        hours = {}
+        for m, _, c, at in req.values():
+            hours.setdefault(hour(at), {}).setdefault(m, []).append(c)
+        out["by_hour"] = {h: {m: total(hours[h][m]) for m in sorted(hours[h])} for h in sorted(hours)}
         if any(r[1] for r in req.values()):
             out["subagents"] = total(c for _, sub, c, _ in req.values() if sub)
     out["cost_state"] = cost_state(cost, after, req, known, copied, mixed)
@@ -187,7 +201,7 @@ def read_record(md):
     """(frontmatter dict, body, stamp of the file read); ValueError without a usable frontmatter"""
     st = stamp(md)
     parts = stkconfig.split_frontmatter(open(md, encoding="utf-8").read())
-    fm = yaml.safe_load(parts[0]) if parts else None
+    fm = yaml.load(parts[0], Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) if parts else None   # the same rules in C, ten times faster
     if not isinstance(fm, dict):
         raise ValueError("no frontmatter")
     return fm, parts[1], st
@@ -233,7 +247,8 @@ def update(md, usage):
     kept = bool(old.get("by_model")) and "by_model" not in usage and not none
     if kept:   # no counts any more: the earlier ones stay, the cost is the one of now
         whose = {"parent_calls": "included"} if "parent_calls" in usage else {}   # a fork measured up to 2.4.0
-        usage = {**whose, **{k: old[k] for k in ("source", "parent_calls", "by_model", "subagents") if k in old},
+        usage = {**whose, **{k: old[k] for k in ("source", "parent_calls", "by_model", "by_hour", "subagents") if k in old},
+                 **({"incomplete": usage["source"]} if usage["source"] == "unknown-format" else {}),   # calls that the counts do not have
                  "cost_state": usage["cost_state"], "measured_at": usage["measured_at"]}
     same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
     if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
@@ -271,7 +286,7 @@ def main():
             continue
         try:
             usage = read_record(md)[0].get("usage")
-            if not is_fresh(usage, path) or ("parent_calls" not in usage and is_fork(path)):
+            if not is_fresh(usage, path) or ("by_model" in usage and "by_hour" not in usage):
                 todo.append((md, path))
         except Exception as e:   # a broken record is reported and does not stop the others
             failed(md, e)
