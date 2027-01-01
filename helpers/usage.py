@@ -238,6 +238,44 @@ def is_fresh(usage, transcript):
     return all(int(os.path.getmtime(p)) < at for p in [transcript] + subagent_files(transcript))
 
 
+def well_formed(usage):
+    """whether its counts have the form that this file writes: a record can be edited by hand"""
+    try:
+        for c in [c for models in (usage.get("by_hour") or {}).values() for c in models.values()] + list((usage.get("by_model") or {}).values()):
+            sum(c[f] for f in FIELDS)
+        return all(isinstance(h, str) for h in usage.get("by_hour") or {})
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
+def keep_gone(old, new):
+    """the new measure, with what only the old one has: Claude Code deletes the files of the subagents one by one,
+    and a transcript can get shorter. Of an hour the larger count stays. A call that goes on past the hour, measured
+    in the middle, is then counted in both: one in a thousand crosses an hour, and a record has no ids to tell it by"""
+    if "by_model" not in new or not well_formed(old) or new.get("parent_calls") == "excluded" != old.get("parent_calls"):   # the last: what it had may be the parent's
+        return new
+    zero = dict.fromkeys(FIELDS, 0)
+    before = old.get("by_hour") or {"unknown": {m: {f: c[f] - new["by_model"].get(m, zero)[f] for f in FIELDS}
+                                                for m, c in (old.get("by_model") or {}).items()}}   # measured up to 2.5.0
+    hours = {h: dict(models) for h, models in new["by_hour"].items()}
+    for h, models in before.items():
+        for m, c in models.items():
+            now = hours.get(h, {}).get(m, zero)
+            if any(c[f] > now[f] for f in FIELDS):
+                hours.setdefault(h, {})[m] = {f: max(c[f], now[f]) for f in FIELDS}
+    if hours == new["by_hour"]:
+        return new
+    models = sorted({m for cells in hours.values() for m in cells})
+    out = {**new, "by_model": {m: total(cells[m] for cells in hours.values() if m in cells) for m in models},
+           "by_hour": {h: {m: hours[h][m] for m in sorted(hours[h])} for h in sorted(hours)}}
+    was = old["subagents"] if isinstance(old.get("subagents"), dict) and all(is_num(old["subagents"].get(f)) for f in FIELDS) else zero
+    whole = {name: total(u["by_model"].values()) for name, u in (("old", old), ("new", new), ("out", out))}
+    now = new.get("subagents", zero)
+    main = {f: max(whole["old"][f] - was[f], whole["new"][f] - now[f]) for f in FIELDS}
+    subs = {f: min(was[f] + now[f], max(was[f], whole["out"][f] - main[f])) for f in FIELDS}   # what is not of the main conversation
+    return {**out, "subagents": subs} if any(subs.values()) else out
+
+
 def update(md, usage):
     """writes the measure in the record: "updated", "unchanged", "kept" or "busy" """
     fm, body, st = read_record(md)   # read now, not before measuring: a close may have written meanwhile
@@ -250,6 +288,8 @@ def update(md, usage):
         usage = {**whose, **{k: old[k] for k in ("source", "parent_calls", "by_model", "by_hour", "subagents") if k in old},
                  **({"incomplete": usage["source"]} if usage["source"] == "unknown-format" else {}),   # calls that the counts do not have
                  "cost_state": usage["cost_state"], "measured_at": usage["measured_at"]}
+    else:
+        usage = keep_gone(old, usage)
     same = lambda u: {k: v for k, v in u.items() if k != "measured_at"}
     if same(old) == same(usage):     # only the time would change: a publish without news writes nothing
         return "unchanged"

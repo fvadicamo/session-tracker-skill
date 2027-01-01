@@ -52,12 +52,7 @@ def day_of(text, flag, today):
 def counts_of(row):
     """the `usage` of a row; what is not in the form that usage.py writes is a format not known"""
     u = row.get("usage") or {}
-    try:
-        for c in [c for models in (u.get("by_hour") or {}).values() for c in models.values()] + list((u.get("by_model") or {}).values()):
-            sum(c[f] for f in FIELDS)
-        return u
-    except (AttributeError, KeyError, TypeError):
-        return {"source": "unknown-format"}
+    return u if usage.well_formed(u) else {"source": "unknown-format"}
 
 
 def read_index(path):
@@ -183,7 +178,7 @@ def main():
             if got["source"] == "no-requests" and (not u.get("by_model") or ("parent_calls" in got and u.get("parent_calls") != "excluded")):
                 continue   # no calls, or those that the record of a fork had were the parent's
             if "by_model" in got:   # otherwise the record keeps what it had, as `publish` does
-                u, source, project = got, "transcript", row.get("project") or folder
+                u, source, project = usage.keep_gone(u, got), "transcript", row.get("project") or folder
             else:
                 if got["source"] != "no-requests":
                     unplaced.append((node, first, last, "unread"))
